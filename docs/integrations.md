@@ -2,9 +2,13 @@
 
 ## Autodiscovery
 
-`GET https://caswhois.apimgr.dev/api/autodiscover` provides service metadata
-and the client release information used by the companion CLI updater. For a
+`GET https://caswhois.apimgr.dev/api/autodiscover` provides a standard JSON
+envelope with service name/version, `api.current_version`, public URLs,
+exposed overlay addresses, CLI versions, and the minimum CLI version. For a
 self-hosted service, replace the official origin with your server's public URL.
+Onion requests receive an empty public URL list. The operator provisions the
+release files under `{data_dir}/cli` (or `cli.binary_download.dir`); the server
+publishes only platform binaries whose computed SHA-256 matches `sha256.txt`.
 
 ```bash
 curl -q -LSsf https://caswhois.apimgr.dev/api/autodiscover
@@ -37,10 +41,12 @@ use HTTP 503, while healthy and degraded responses use HTTP 200.
 
 ## Metrics
 
-Metrics are served at the configured `server.metrics.endpoint` when metrics
-are enabled (default `/metrics`). When a metrics token is configured, send it
-as a bearer token. Keep this endpoint on a trusted network and do not expose
-operator credentials in scrape configuration.
+Metrics are served at `/server/metrics` and `/metrics` when enabled. Each
+service has a separate bearer token in `secrets.yml`: `prometheus`, `grafana`,
+or `loki`. Set Prometheus's `authorization.credentials` from the Prometheus
+token; never put tokens in query strings or logs. The only unauthenticated
+option is `server.metrics.auth.allow_unauthenticated: true`, and it is allowed
+only behind a firewall that limits access to a trusted internal network.
 
 ## Well-known and crawler endpoints
 

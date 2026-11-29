@@ -2,9 +2,11 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/subtle"
 	"crypto/tls"
 	"encoding/binary"
+	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -89,7 +91,11 @@ type Server struct {
 	// logger manages the four required log files (PART 11).
 	logger *caslogger.Logger
 	// startTime is the server start time, used for uptime calculation.
-	startTime time.Time
+	startTime           time.Time
+	cliBinaryCacheMu    sync.RWMutex
+	cliBinaryCacheDir   string
+	cliBinaryCacheStamp string
+	cliBinaryCache      map[string]CLIBinaryInfo
 	// stats holds atomic runtime counters surfaced via /server/stats.
 	stats       serverStats
 	hotCounters hotCounterBuffer
@@ -97,6 +103,7 @@ type Server struct {
 	lookupService       *whois.LookupService
 	serverTokenHashOnce sync.Once
 	serverTokenHash     [32]byte
+	rateLimitHMACKey    []byte
 	// configManager polls server.yml for external edits and applies
 	// hot-reloadable settings in place, flagging restart-required ones
 	// (AI.md PART 8 — Smart Config Reload).
@@ -275,7 +282,6 @@ func New(cfg *config.ServerConfig, database *db.DB, lgr *caslogger.Logger) *Serv
 		Endpoint:        cfg.Metrics.Endpoint,
 		IncludeSystem:   cfg.Metrics.IncludeSystem,
 		IncludeRuntime:  cfg.Metrics.IncludeRuntime,
-		Token:           cfg.Metrics.Token,
 		DurationBuckets: cfg.Metrics.DurationBuckets,
 		SizeBuckets:     cfg.Metrics.SizeBuckets,
 	}
@@ -332,6 +338,20 @@ func New(cfg *config.ServerConfig, database *db.DB, lgr *caslogger.Logger) *Serv
 	} else if lookupSvc.HasRDAPData() {
 		log.Println("[WHOIS] RDAP bootstrap loaded — using RDAP-first strategy")
 	}
+	var rateLimitHMACKey []byte
+	if database != nil {
+		rateLimitHMACKey, err = database.AppSecret(context.Background(), "installation_secret")
+		if err != nil {
+			log.Printf("WARN: cannot load installation_secret for persistent rate-limit keys: %v", err)
+		}
+	}
+	if len(rateLimitHMACKey) == 0 {
+		rateLimitHMACKey = make([]byte, 32)
+		if _, err := rand.Read(rateLimitHMACKey); err != nil {
+			log.Printf("ERROR: cannot initialize rate-limit key: %v", err)
+			rateLimitHMACKey = nil
+		}
+	}
 
 	srv := &Server{
 		config:             cfg,
@@ -351,8 +371,16 @@ func New(cfg *config.ServerConfig, database *db.DB, lgr *caslogger.Logger) *Serv
 		logger:             lgr,
 		startTime:          time.Now(),
 		lookupService:      lookupSvc,
+		rateLimitHMACKey:   rateLimitHMACKey,
 	}
 	srv.getServerTokenHash()
+	srv.refreshCLIBinaryVersions()
+	if lgr != nil {
+		for _, key := range cfg.GeneratedSecrets {
+			lgr.WriteAudit(caslogger.AuditEntry{Category: "config", Action: "config.secret_generated", Details: key, Success: true})
+		}
+		cfg.GeneratedSecrets = nil
+	}
 
 	// Register built-in tasks if scheduler initialized.
 	if sched != nil {
@@ -477,6 +505,11 @@ func New(cfg *config.ServerConfig, database *db.DB, lgr *caslogger.Logger) *Serv
 			overrides := make(map[string]scheduler.TaskOverride, len(cfg.Scheduler.Tasks))
 			for id, tc := range cfg.Scheduler.Tasks {
 				ov := scheduler.TaskOverride{RetryOnFail: tc.RetryOnFail}
+				if tc.Timeout != "" {
+					if d, parseErr := time.ParseDuration(tc.Timeout); parseErr == nil {
+						ov.Timeout = d
+					}
+				}
 				if tc.RetryDelay != "" {
 					if d, parseErr := time.ParseDuration(tc.RetryDelay); parseErr == nil {
 						ov.RetryDelay = d
@@ -1117,14 +1150,18 @@ func (s *Server) setupRoutes() http.Handler {
 		s.addAPIRoute(r, control.method, control.path, control.operationID, "Local Tor control operation", "none", false, true, http.HandlerFunc(s.handleTorControl))
 	}
 
-	// Metrics endpoint (PART 20) — internal only, token-protected
+	// Metrics endpoints are internal and require per-service tokens by default.
 	if s.metrics != nil && s.config.Metrics.Enabled {
-		endpoint := s.config.Metrics.Endpoint
-		if endpoint == "" {
-			endpoint = "/metrics"
+		for _, base := range []string{"/server/metrics", s.config.APIBasePath() + "/server/metrics", "/api/metrics"} {
+			s.addMetricsRoutes(r, base)
 		}
-		s.addAPIRoute(r, http.MethodGet, endpoint, "metricsScrape", "Prometheus metrics scrape", "service", false, true, s.handleMetrics())
-		log.Printf("[Metrics] Endpoint enabled at %s", endpoint)
+		if s.config.Metrics.Root.Enabled {
+			s.addMetricsRoutes(r, "/metrics")
+		}
+		if custom := s.config.Metrics.Endpoint; custom != "" && custom != "/metrics" && custom != "/server/metrics" {
+			s.addAPIRoute(r, http.MethodGet, custom, "metricsScrape", "Prometheus metrics scrape", "service", false, true, s.handleMetricsService("prometheus"))
+		}
+		log.Printf("[Metrics] Service endpoints enabled")
 	}
 
 	// API base path from config (AI.md PART 14 — never hardcode v1)
@@ -1283,9 +1320,19 @@ func (s *Server) setupRoutes() http.Handler {
 
 	// Autodiscover endpoint (PART 32) — non-versioned, public
 	s.addAPIRoute(r, http.MethodGet, "/api/autodiscover", "autodiscover", "Server autodiscovery", "none", true, false, http.HandlerFunc(s.handleAutodiscover))
+	s.addAPIRouteStatus(r, http.MethodPost, apiBase+"/server/reports/{name}", "browserReport", "Receive browser reports", "none", false, false, http.StatusNoContent, http.HandlerFunc(s.handleBrowserReport))
 
 	// CLI binary download (PART 32) — public by default; streams prebuilt binaries
-	r.Get("/cli/binaries/*", s.handleCLIBinaryDownload)
+	if s.config.CLI.BinaryDownload.RequireAuth {
+		s.addAPIRoute(r, http.MethodGet, apiBase+"/cli/binaries/{filename}", "downloadCLIBinary", "Download CLI update", "operator", false, false, s.requireToken(s.handleCLIBinaryDownload))
+	} else {
+		s.addAPIRoute(r, http.MethodGet, apiBase+"/cli/binaries/{filename}", "downloadCLIBinary", "Download CLI update", "none", false, false, http.HandlerFunc(s.handleCLIBinaryDownload))
+	}
+	legacyCLIBinaryHandler := http.HandlerFunc(s.handleCLIBinaryDownload)
+	if s.config.CLI.BinaryDownload.RequireAuth {
+		legacyCLIBinaryHandler = s.requireToken(s.handleCLIBinaryDownload)
+	}
+	r.Method(http.MethodGet, "/cli/binaries/*", legacyCLIBinaryHandler)
 
 	// Locale JSON files (PART 30) — served for JS consumers; content from embedded i18n files
 	r.Get("/locales/*", s.handleLocaleJSON)
@@ -1308,6 +1355,13 @@ func (s *Server) setupRoutes() http.Handler {
 
 	// Catch-all 404 for all unmatched paths
 	r.NotFound(s.handleNotFound)
+	r.MethodNotAllowed(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isAPIRoute(s, r.URL.Path) {
+			writeRequestError(w, r, http.StatusMethodNotAllowed)
+			return
+		}
+		s.renderStatusError(w, r, http.StatusMethodNotAllowed)
+	}))
 
 	s.apiRouter = r
 	return s.offlineCacheSignal(s.baseURLRouter(apiContentNegotiation(r, s.apiRoutes)))
@@ -1339,7 +1393,7 @@ func (s *Server) setupMiddleware(handler http.Handler) http.Handler {
 	handler = s.languageMiddleware(handler)
 	// 4. Security response headers + Sec-Fetch validation (AI.md PART 11).
 	handler = SecFetchValidationMiddleware(handler)
-	handler = SecurityHeadersMiddleware(s.config.FQDN, s.config.APIVersion, s.config.TLS.Enabled, s.config.Debug)(handler)
+	handler = SecurityHeadersMiddleware(s.config.FQDN, s.config.APIVersion, s.config.TLS.Enabled, s.config.Debug, s.config.Web.Headers.NEL)(handler)
 	// 3. CORS headers for API paths — handles OPTIONS preflight before route handlers.
 	handler = CORSMiddleware(s.config.Cors, s.config.TrustedProxies.Additional)(handler)
 	// 2. Path traversal check and normalization.
@@ -1402,36 +1456,106 @@ func (s *Server) getPIDFilePath() string {
 // When metrics.token is set the Authorization header is validated with
 // constant-time comparison (AI.md PART 11) to prevent timing attacks.
 func (s *Server) handleMetrics() http.Handler {
-	handler := promhttp.Handler()
+	return s.handleMetricsService("prometheus")
+}
 
-	// If token is configured, require bearer authentication.
-	if s.config.Metrics.Token != "" {
-		expected := []byte("Bearer " + s.config.Metrics.Token)
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			// Constant-time comparison prevents timing oracle on the token.
-			got := []byte(r.Header.Get("Authorization"))
-			if subtle.ConstantTimeCompare(got, expected) != 1 {
+func (s *Server) addMetricsRoutes(router chi.Router, base string) {
+	operationPrefix := "metrics"
+	if base != "/server/metrics" {
+		operationPrefix += strings.ReplaceAll(base, "/", "_")
+	}
+	for _, service := range []string{"prometheus", "grafana", "loki"} {
+		path := base + "/" + service
+		operation := operationPrefix + strings.ToUpper(service[:1]) + service[1:]
+		s.addAPIRoute(router, http.MethodGet, path, operation, "Internal "+service+" metrics", "service", false, true, s.handleMetricsService(service))
+	}
+	s.addAPIRoute(router, http.MethodGet, base, operationPrefix+"Scrape", "Prometheus metrics scrape", "service", false, true, s.handleMetricsService("prometheus"))
+	s.addAPIRoute(router, http.MethodGet, base+"/{service}", operationPrefix+"Service", "Internal service metrics", "service", false, true, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.handleMetricsService(chi.URLParam(r, "service")).ServeHTTP(w, r)
+	}))
+}
+
+func (s *Server) handleMetricsService(service string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		token := ""
+		switch service {
+		case "prometheus":
+			token = s.config.Metrics.Auth.Tokens.Prometheus
+		case "grafana":
+			token = s.config.Metrics.Auth.Tokens.Grafana
+		case "loki":
+			token = s.config.Metrics.Auth.Tokens.Loki
+		default:
+			http.NotFound(w, r)
+			return
+		}
+		if !s.config.Metrics.Auth.AllowUnauthenticated {
+			expected := []byte("Bearer " + token)
+			if token == "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), expected) != 1 {
 				w.Header().Set("WWW-Authenticate", `Bearer realm="Metrics"`)
 				writeRequestError(w, r, http.StatusUnauthorized)
 				return
 			}
-
-			// Update system metrics before serving
-			if s.metrics != nil {
-				s.metrics.UpdateSystemMetrics()
-			}
-
-			handler.ServeHTTP(w, r)
-		})
-	}
-
-	// No authentication - update system metrics and serve
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		}
 		if s.metrics != nil {
 			s.metrics.UpdateSystemMetrics()
 		}
-		handler.ServeHTTP(w, r)
+		switch service {
+		case "prometheus":
+			promhttp.Handler().ServeHTTP(w, r)
+		case "grafana":
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			_ = json.NewEncoder(w).Encode(grafanaMetricsDashboard())
+		case "loki":
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			_ = json.NewEncoder(w).Encode(s.lokiStreams())
+		}
 	})
+}
+
+func grafanaMetricsDashboard() map[string]any {
+	metrics := []struct {
+		title, query, panelType string
+	}{
+		{"Request rate", "sum(rate(caswhois_http_requests_total[5m]))", "timeseries"},
+		{"HTTP errors", `sum(rate(caswhois_http_requests_total{status=~"5.."}[5m]))`, "timeseries"},
+		{"HTTP latency p95", "histogram_quantile(0.95, sum by (le) (rate(caswhois_http_request_duration_seconds_bucket[5m])))", "timeseries"},
+		{"Request and response sizes", "sum(rate(caswhois_http_request_size_bytes_sum[5m])) + sum(rate(caswhois_http_response_size_bytes_sum[5m]))", "timeseries"},
+		{"Active requests", "caswhois_http_active_requests", "stat"},
+		{"Database queries", "sum(rate(caswhois_db_queries_total[5m]))", "timeseries"},
+		{"Database query latency p95", "histogram_quantile(0.95, sum by (le) (rate(caswhois_db_query_duration_seconds_bucket[5m])))", "timeseries"},
+		{"Database connections", "caswhois_db_connections_open + caswhois_db_connections_in_use", "timeseries"},
+		{"Database errors and lock waits", "sum(rate(caswhois_db_errors_total[5m])) + rate(caswhois_db_busy_total[5m])", "timeseries"},
+		{"Database write wait p95", "histogram_quantile(0.95, rate(caswhois_db_write_wait_seconds_bucket[5m]))", "timeseries"},
+		{"Cache hits", "sum by (cache) (rate(caswhois_cache_hits_total[5m]))", "timeseries"},
+		{"Cache misses", "sum by (cache) (rate(caswhois_cache_misses_total[5m]))", "timeseries"},
+		{"Cache size", "sum(caswhois_cache_size)", "gauge"},
+		{"Cache evictions", "sum(rate(caswhois_cache_evictions_total[5m]))", "timeseries"},
+		{"Scheduler task outcomes", "sum by (status) (rate(caswhois_scheduler_tasks_total[5m]))", "timeseries"},
+		{"Scheduler failures", "sum by (error_type) (rate(caswhois_scheduler_task_failures_total[5m]))", "timeseries"},
+		{"Scheduler task duration p95", "histogram_quantile(0.95, sum by (le) (rate(caswhois_scheduler_task_duration_seconds_bucket[5m])))", "timeseries"},
+		{"Scheduler tasks running", "sum(caswhois_scheduler_tasks_running)", "stat"},
+		{"Scheduler last run", "max(caswhois_scheduler_last_run_timestamp)", "timeseries"},
+		{"Authentication attempts", "sum by (status) (rate(caswhois_auth_attempts_total[5m]))", "timeseries"},
+		{"Active authentication sessions", "caswhois_auth_sessions_active", "stat"},
+		{"Rate limit requests and blocks", "sum(rate(caswhois_ratelimit_requests_total[5m])) + sum(rate(caswhois_ratelimit_blocked_total[5m]))", "timeseries"},
+		{"Blocked contact submissions", "sum(rate(caswhois_contact_blocked_total[5m]))", "timeseries"},
+		{"System CPU", "caswhois_system_cpu_percent", "gauge"},
+		{"System memory", "caswhois_system_memory_bytes", "gauge"},
+		{"Runtime goroutines", "caswhois_system_goroutines", "timeseries"},
+	}
+	panels := make([]map[string]any, 0, len(metrics))
+	for index, item := range metrics {
+		panels = append(panels, map[string]any{
+			"id": index + 1, "title": item.title, "type": item.panelType, "datasource": map[string]any{"type": "prometheus", "uid": "${datasource}"},
+			"targets": []map[string]any{{"expr": item.query, "refId": "A"}}, "gridPos": map[string]int{"h": 8, "w": 12, "x": (index % 2) * 12, "y": (index / 2) * 8},
+		})
+	}
+	return map[string]any{
+		"__inputs":  []map[string]any{{"name": "DS_PROMETHEUS", "type": "datasource", "pluginId": "prometheus", "pluginName": "Prometheus"}},
+		"dashboard": map[string]any{"id": nil, "uid": "whois-metrics", "title": "WHOIS Server Metrics", "schemaVersion": 42, "version": 1, "panels": panels, "templating": map[string]any{"list": []map[string]any{{"name": "datasource", "type": "datasource", "query": "prometheus", "current": map[string]any{"text": "Prometheus", "value": "${DS_PROMETHEUS}"}}}}},
+		"overwrite": true,
+	}
 }
 
 // handleSecurityTxt serves security.txt file (AI.md PART 14)

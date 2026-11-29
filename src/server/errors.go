@@ -23,18 +23,19 @@ type APIResponse struct {
 
 // Standard error codes (per AI.md PART 14)
 const (
-	ErrBadRequest       = "BAD_REQUEST"
-	ErrValidationFailed = "VALIDATION_FAILED"
-	ErrUnauthorized     = "UNAUTHORIZED"
-	ErrTokenExpired     = "TOKEN_EXPIRED"
-	ErrTokenInvalid     = "TOKEN_INVALID"
-	ErrForbidden        = "FORBIDDEN"
-	ErrNotFound         = "NOT_FOUND"
-	ErrMethodNotAllowed = "METHOD_NOT_ALLOWED"
-	ErrConflict         = "CONFLICT"
-	ErrRateLimited      = "RATE_LIMITED"
-	ErrServerError      = "SERVER_ERROR"
-	ErrMaintenance      = "MAINTENANCE"
+	ErrBadRequest           = "BAD_REQUEST"
+	ErrValidationFailed     = "VALIDATION_FAILED"
+	ErrUnauthorized         = "UNAUTHORIZED"
+	ErrTokenExpired         = "TOKEN_EXPIRED"
+	ErrTokenInvalid         = "TOKEN_INVALID"
+	ErrForbidden            = "FORBIDDEN"
+	ErrNotFound             = "NOT_FOUND"
+	ErrMethodNotAllowed     = "METHOD_NOT_ALLOWED"
+	ErrUnsupportedMediaType = "UNSUPPORTED_MEDIA_TYPE"
+	ErrConflict             = "CONFLICT"
+	ErrRateLimited          = "RATE_LIMITED"
+	ErrServerError          = "SERVER_ERROR"
+	ErrMaintenance          = "MAINTENANCE"
 	// ErrCSRFFailed is returned when a mutating request's CSRF token is
 	// missing or does not match the csrf_token cookie (AI.md PART 16 —
 	// CSRF Protection, double-submit cookie pattern).
@@ -113,6 +114,8 @@ func errorTranslationKey(code string) string {
 		return "errors.not_found"
 	case ErrMethodNotAllowed:
 		return "errors.method_not_allowed"
+	case ErrUnsupportedMediaType:
+		return "errors.unsupported_media_type"
 	case ErrConflict:
 		return "errors.conflict"
 	case ErrRateLimited:
@@ -177,6 +180,8 @@ func mapErrorCodeToStatus(code string) int {
 		return http.StatusNotFound
 	case ErrMethodNotAllowed:
 		return http.StatusMethodNotAllowed
+	case ErrUnsupportedMediaType:
+		return http.StatusUnsupportedMediaType
 	case ErrConflict:
 		return http.StatusConflict
 	case ErrRateLimited:
@@ -204,6 +209,8 @@ func statusToErrorCode(status int) string {
 		return ErrNotFound
 	case http.StatusMethodNotAllowed:
 		return ErrMethodNotAllowed
+	case http.StatusUnsupportedMediaType:
+		return ErrUnsupportedMediaType
 	case http.StatusConflict:
 		return ErrConflict
 	case http.StatusTooManyRequests:

@@ -67,7 +67,9 @@
     "mode": "Modus",
     "status": "Status",
     "checks": "Prüfungen",
-    "check": {"unknown": "Prüfung: {key}"},
+    "check": {
+      "unknown": "Prüfung: {key}"
+    },
     "geoip": "GeoIP",
     "build": "Build",
     "go_version": "Go",
@@ -143,7 +145,8 @@
     "server_error_message": "Diese Anfrage konnte nicht abgeschlossen werden.",
     "maintenance_message": "Diese Anfrage konnte nicht abgeschlossen werden.",
     "home_action": "Zur Startseite",
-    "help_action": "Hilfe öffnen"
+    "help_action": "Hilfe öffnen",
+    "unsupported_media_type": "Nicht unterstützter Medientyp"
   },
   "theme": {
     "toggle": "Farbschema umschalten",
@@ -277,7 +280,7 @@
     "last_updated": "Zuletzt aktualisiert",
     "summary_heading": "Zusammenfassung",
     "point_stored_title": "Was wir speichern",
-    "point_stored_desc": "Anfrageprotokolle, Ratenbegrenzungszähler und Kontodaten, die für den Betrieb des Dienstes erforderlich sind.",
+    "point_stored_desc": "Abfragedatensätze, Ratenbegrenzungszähler und für den Dienst erforderliche Owner-Token-Daten.",
     "point_sold_title": "Was wir nicht verkaufen",
     "point_sold_desc": "Wir verkaufen keine personenbezogenen Daten.",
     "point_sold_link": "Lesen Sie unsere vollständige Richtlinie zur Datenweitergabe",
@@ -297,6 +300,11 @@
     "data_collection_heading": "Welche Daten wir erfassen",
     "data_usage_heading": "Wie wir Daten verwenden",
     "data_security_heading": "Datensicherheit",
+    "collection_content": "**Wir erheben nur Daten, die für den Dienst erforderlich sind:**\n\n**Nutzungsdaten (mit Einwilligung):**\n- Besuchte Seiten und genutzte Funktionen\n- Browser- und Gerätetyp\n- Ungefährer Standort (Land/Region aus der IP-Adresse)\n\n**Technische Informationen:**\n- IP-Adresse (für Sicherheit und Missbrauchsabwehr)\n- Kennungen von API-Tokens (gehasht, niemals im Klartext gespeichert)\n\n**Wir erheben KEINE:**\n- Zahlungsdaten (sofern der Dienst sie nicht ausdrücklich benötigt)\n- Präzisen Standort\n- Daten von anderen Websites oder Apps",
+    "usage_content": "**Ihre Daten werden ausschließlich verwendet, um:**\n\n- **Den Dienst bereitzustellen:** Authentifizierung und Kernfunktionen\n- **Das Nutzungserlebnis zu verbessern:** Leistung, Fehlerbehebungen und Verbesserungen\n- **Die Sicherheit zu gewährleisten:** Missbrauch und Betrug verhindern und den Dienst schützen\n- **Zu kommunizieren:** Dienstmeldungen und Sicherheitswarnungen; Produktneuigkeiten nur mit Einwilligung\n\n**Ihre Daten werden NIEMALS:**\n- An Dritte verkauft\n- Für gezielte Werbung verwendet\n- Ohne ausdrückliche Einwilligung weitergegeben, außer wenn gesetzlich erforderlich",
+    "usage_content_if_sold": "**Ihre Daten können verwendet werden, um:**\n\n- **Den Dienst bereitzustellen:** Authentifizierung und Kernfunktionen\n- **Das Nutzungserlebnis zu verbessern:** Leistung, Fehlerbehebungen und Verbesserungen\n- **Die Sicherheit zu gewährleisten:** Missbrauch und Betrug verhindern und den Dienst schützen\n- **Zu kommunizieren:** Dienstmeldungen und Sicherheitswarnungen; Produktneuigkeiten nur mit Einwilligung\n- **Daten mit Dritten zu teilen:** zu Analyse-, Werbe- oder anderen unten beschriebenen Zwecken\n\n**Ihre Rechte:**\n- Sie können dem Datenverkauf über die CCPA-Option auf der Einstellungsseite widersprechen\n- Mit Ihrem Owner-Token können Sie erstellte Ressourcen löschen und die Löschung anderer Daten über den Datenschutzkontakt beantragen\n- Weitere Informationen enthält der Abschnitt „Ihre Rechte“",
+    "security_content_tls": "**So schützen wir Ihre Daten:**\n\n- Alle Daten werden auf diesem Server gespeichert (nicht bei Drittanbieter-Clouds, sofern nicht anders angegeben)\n- API-Tokens werden als SHA-256-Hashes gespeichert; verschlüsselte Kopien bleiben nur bei erforderlicher Wiederherstellung erhalten\n- Verbindungen sind mit HTTPS/TLS verschlüsselt\n- Regelmäßige Sicherheitsprüfungen und Aktualisierungen\n- Zugriffskontrollen und Prüfprotokolle für Betreiberaktionen",
+    "security_content_plain": "**So schützen wir Ihre Daten:**\n\n- Alle Daten werden auf diesem Server gespeichert (nicht bei Drittanbieter-Clouds, sofern nicht anders angegeben)\n- API-Tokens werden als SHA-256-Hashes gespeichert; verschlüsselte Kopien bleiben nur bei erforderlicher Wiederherstellung erhalten\n- Diese Website wird derzeit ohne TLS bereitgestellt\n- Regelmäßige Sicherheitsprüfungen und Aktualisierungen\n- Zugriffskontrollen und Prüfprotokolle für Betreiberaktionen",
     "data_storage_heading": "Datenspeicherung",
     "data_storage_intro": "Daten werden in unserer Datenbank gespeichert und nur so lange wie nötig aufbewahrt.",
     "data_shared_when_heading": "Wann wir Daten weitergeben",
@@ -534,6 +542,7 @@
   },
   "terms": {
     "title": "Nutzungsbedingungen",
+    "default_content": "Mit der Nutzung von {app_name} stimmen Sie diesen Bedingungen zu. Wenn Sie nicht zustimmen, dürfen Sie den Dienst nicht nutzen.\n\n## Zulässige Nutzung\nNutzen Sie den Dienst ausschließlich für rechtmäßige WHOIS-, RDAP-, IP- und ASN-Abfragen. Schädigen Sie keine anderen, umgehen Sie weder Ratenbegrenzungen noch Zugriffskontrollen und führen Sie keine Tests außerhalb der Sicherheitsrichtlinie unter /server/security/policy durch. Beachten Sie die Bedingungen der abgefragten Registries und Registrare.\n\n## Haftung\nDer Dienst wird ohne Gewährleistung bereitgestellt. Soweit gesetzlich zulässig, haftet der Betreiber nicht für Schäden aus der Nutzung, einschließlich unrichtiger Daten externer Registries.\n\n## Änderungen\nDiese Bedingungen können geändert werden. Der auf dieser Seite veröffentlichte Text gilt ab seiner Veröffentlichung.\n\n## Anwendbares Recht\nEs gilt das Recht der Vereinigten Staaten ohne Rücksicht auf Kollisionsnormen, sofern der Betreiber in seinen eigenen Bedingungen keine andere Rechtsordnung nennt.",
     "acceptance_heading": "Annahme der Bedingungen",
     "acceptance_desc": "Durch die Nutzung von",
     "acceptance_suffix": "stimmen Sie diesen Nutzungsbedingungen zu."

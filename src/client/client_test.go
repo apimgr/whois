@@ -14,6 +14,7 @@ import (
 
 	"github.com/apimgr/whois/src/client/config"
 	"github.com/apimgr/whois/src/client/lookup"
+	"github.com/apimgr/whois/src/common/i18n"
 )
 
 func TestResolveColor_Always(t *testing.T) {
@@ -172,7 +173,7 @@ func TestShowVersion_NoPanic(t *testing.T) {
 	old := os.Stdout
 	_, w, _ := os.Pipe()
 	os.Stdout = w
-	showVersion()
+	showVersion("")
 	_ = w.Close()
 	os.Stdout = old
 }
@@ -202,6 +203,11 @@ func TestShowHelp_ContainsUsage(t *testing.T) {
 	}
 	if !strings.Contains(out, "domain") {
 		t.Error("showHelp should contain 'domain' command")
+	}
+	for _, language := range i18n.SupportedLanguages() {
+		if !strings.Contains(out, language) {
+			t.Errorf("showHelp does not list supported language %q", language)
+		}
 	}
 }
 
@@ -323,21 +329,24 @@ func TestRunUpdateCommand_BranchSet(t *testing.T) {
 	cfg := &config.CLIConfig{Format: "text"}
 
 	oldOut := os.Stdout
+	oldErr := os.Stderr
 	r, w, _ := os.Pipe()
 	os.Stdout = w
-	runUpdateCommand("branch=beta", cfg, config.ConfigPath())
+	os.Stderr = w
+	code := runUpdateCommand("branch=beta", cfg, config.ConfigPath())
 	_ = w.Close()
 	os.Stdout = oldOut
+	os.Stderr = oldErr
 
 	var buf bytes.Buffer
 	_, _ = buf.ReadFrom(r)
 	out := buf.String()
 
-	if cfg.UpdateChannel != "beta" {
-		t.Errorf("UpdateChannel = %q, want %q", cfg.UpdateChannel, "beta")
+	if code == 0 {
+		t.Error("unsupported branch command returned success")
 	}
-	if !strings.Contains(out, "beta") {
-		t.Errorf("output should mention channel name, got: %q", out)
+	if !strings.Contains(out, "Unknown update command") {
+		t.Errorf("output should explain that branch selection is unsupported, got: %q", out)
 	}
 }
 
@@ -610,10 +619,13 @@ func TestPrintResult_Error_ExitCode(t *testing.T) {
 func TestRun_Version(t *testing.T) {
 	r, w, _ := os.Pipe()
 	old := os.Stdout
+	oldErr := os.Stderr
 	os.Stdout = w
+	os.Stderr = w
 	code := run([]string{"--version"})
 	_ = w.Close()
 	os.Stdout = old
+	os.Stderr = oldErr
 	var buf bytes.Buffer
 	_, _ = buf.ReadFrom(r)
 	if code != 0 {
@@ -640,11 +652,11 @@ func TestRun_ShortVersion(t *testing.T) {
 	_ = buf
 }
 
-// TestRun_InvalidFlag verifies that an unknown flag returns exit code 1.
+// TestRun_InvalidFlag verifies that an unknown flag returns the usage exit code.
 func TestRun_InvalidFlag(t *testing.T) {
 	code := run([]string{"--this-flag-does-not-exist"})
-	if code != 1 {
-		t.Errorf("run(unknown flag) = %d, want 1", code)
+	if code != 2 {
+		t.Errorf("run(unknown flag) = %d, want 2", code)
 	}
 }
 
@@ -1171,17 +1183,20 @@ func TestRun_Update_Branch(t *testing.T) {
 
 	r, w, _ := os.Pipe()
 	old := os.Stdout
+	oldErr := os.Stderr
 	os.Stdout = w
+	os.Stderr = w
 	code := run([]string{"--update", "branch=beta"})
 	_ = w.Close()
 	os.Stdout = old
+	os.Stderr = oldErr
 	var buf bytes.Buffer
 	_, _ = buf.ReadFrom(r)
-	if code != 0 {
-		t.Errorf("run --update branch=beta = %d, want 0", code)
+	if code == 0 {
+		t.Errorf("run --update branch=beta = %d, want an error", code)
 	}
-	if !strings.Contains(buf.String(), "beta") {
-		t.Errorf("update branch output should mention 'beta', got: %q", buf.String())
+	if !strings.Contains(buf.String(), "Unknown update command") {
+		t.Errorf("update branch output should explain unsupported command, got: %q", buf.String())
 	}
 }
 
@@ -1456,7 +1471,7 @@ func TestRunUpdateCommand_CheckWithServer(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/autodiscover" {
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = fmt.Fprintf(w, `{"api_version":"v1","base_url":"http://%s","cli_versions":{},"cli_min_version":"v0.0.0"}`, r.Host)
+			_, _ = fmt.Fprintf(w, `{"ok":true,"data":{"name":"caswhois","version":"v1.0.0","api":{"current_version":"v1"},"urls":["http://%s"],"cli_versions":{},"cli_min_version":"v0.0.0"}}`, r.Host)
 			return
 		}
 		http.NotFound(w, r)
@@ -1491,7 +1506,7 @@ func TestRunUpdateCommand_EmptyDefaultsToYes(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/autodiscover" {
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = fmt.Fprintf(w, `{"api_version":"v1","base_url":"http://%s","cli_versions":{},"cli_min_version":"v0.0.0"}`, r.Host)
+			_, _ = fmt.Fprintf(w, `{"ok":true,"data":{"name":"caswhois","version":"v1.0.0","api":{"current_version":"v1"},"urls":["http://%s"],"cli_versions":{},"cli_min_version":"v0.0.0"}}`, r.Host)
 			return
 		}
 		http.NotFound(w, r)

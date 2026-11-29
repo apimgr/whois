@@ -156,11 +156,11 @@ func TestEnsureWebhookSecretsGeneratesAndPersistsPrivateKeys(t *testing.T) {
 	cfg := Default()
 	cfg.ConfigDir = t.TempDir()
 	cfg.Contact.Admin.Webhooks.Generic = "https://hooks.example.test/notify"
-	changed, err := ensureWebhookSecrets(cfg)
+	generated, err := ensureWebhookSecrets(cfg)
 	if err != nil {
 		t.Fatalf("ensure webhook signing secret: %v", err)
 	}
-	if !changed || cfg.Contact.Admin.Webhooks.GenericSecret == "" {
+	if len(generated) != 1 || generated[0] != "server.contact.admin.webhooks.generic_secret" || cfg.Contact.Admin.Webhooks.GenericSecret == "" {
 		t.Fatal("configured webhook did not receive a signing secret")
 	}
 	decoded, err := base64.StdEncoding.DecodeString(cfg.Contact.Admin.Webhooks.GenericSecret)
@@ -194,6 +194,13 @@ func TestDefaultI18nRegistry(t *testing.T) {
 	}
 	if err := normalizeI18nConfig(&cfg.I18n); err != nil {
 		t.Fatalf("default i18n config is invalid: %v", err)
+	}
+	encoded, err := yaml.Marshal(cfg.I18n)
+	if err != nil {
+		t.Fatalf("marshal default i18n config: %v", err)
+	}
+	if !strings.Contains(string(encoded), "available_languages:") || strings.Contains(string(encoded), "supported:") {
+		t.Fatalf("i18n config keys = %s, want available_languages", encoded)
 	}
 }
 
@@ -724,6 +731,12 @@ func TestLoadServerConfigWithValidYAML(t *testing.T) {
 	if cfg.Update.Branch != "beta" {
 		t.Errorf("cfg.Update.Branch = %q, want %q", cfg.Update.Branch, "beta")
 	}
+	if cfg.Pages.Help.MCP == "" || !strings.Contains(cfg.Pages.Help.MCP, "whoisLookup") {
+		t.Errorf("cfg.Pages.Help.MCP = %q, want the project-specific default", cfg.Pages.Help.MCP)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "yaml.d", "pages.yml")); err != nil {
+		t.Errorf("yaml.d/pages.yml was not created: %v", err)
+	}
 }
 
 // TestLoadServerConfigInvalidYAML verifies malformed YAML is ignored safely.
@@ -807,6 +820,17 @@ func TestLoadServerConfigAutoGeneratesToken(t *testing.T) {
 	if len(cfg.ServerToken) != 36 {
 		t.Errorf("auto-generated token length = %d, want 36", len(cfg.ServerToken))
 	}
+	metricTokens := []string{cfg.Metrics.Auth.Tokens.Prometheus, cfg.Metrics.Auth.Tokens.Grafana, cfg.Metrics.Auth.Tokens.Loki}
+	for index, token := range metricTokens {
+		if !strings.HasPrefix(token, "mtr_") || len(token) != 36 {
+			t.Errorf("metrics token %d = %q, want a 36-character mtr_ token", index, token)
+		}
+		for previous := 0; previous < index; previous++ {
+			if token == metricTokens[previous] {
+				t.Errorf("metrics token %d duplicates service token %d", index, previous)
+			}
+		}
+	}
 
 	// Token must have been persisted back so the next load reads the same token
 	reloaded, err := LoadServerConfig(dir)
@@ -815,6 +839,27 @@ func TestLoadServerConfigAutoGeneratesToken(t *testing.T) {
 	}
 	if reloaded.ServerToken != cfg.ServerToken {
 		t.Errorf("persisted token mismatch: first=%q second=%q", cfg.ServerToken, reloaded.ServerToken)
+	}
+	if reloaded.Metrics.Auth.Tokens != cfg.Metrics.Auth.Tokens {
+		t.Errorf("persisted metrics token mismatch: first=%#v second=%#v", cfg.Metrics.Auth.Tokens, reloaded.Metrics.Auth.Tokens)
+	}
+	configData, err := os.ReadFile(filepath.Join(dir, "server.yml"))
+	if err != nil {
+		t.Fatalf("read server.yml: %v", err)
+	}
+	for _, token := range metricTokens {
+		if strings.Contains(string(configData), token) {
+			t.Error("server.yml contains a metrics service token")
+		}
+	}
+	secretsData, err := os.ReadFile(filepath.Join(dir, "secrets.yml"))
+	if err != nil {
+		t.Fatalf("read secrets.yml: %v", err)
+	}
+	for _, token := range metricTokens {
+		if !strings.Contains(string(secretsData), token) {
+			t.Error("secrets.yml is missing a metrics service token")
+		}
 	}
 }
 
@@ -1466,6 +1511,13 @@ func TestGenerateDefaultConfig(t *testing.T) {
 	if strings.Contains(content, secretFile.Server.Security.EncryptionKey) {
 		t.Error("server.yml contains the encryption key")
 	}
+	pages, err := os.ReadFile(filepath.Join(dir, "yaml.d", "pages.yml"))
+	if err != nil {
+		t.Fatalf("ReadFile default pages config: %v", err)
+	}
+	if !strings.Contains(string(pages), "server:") || !strings.Contains(string(pages), "pages:") || !strings.Contains(string(pages), "mcp:") || !strings.Contains(string(pages), "whoisLookup") {
+		t.Fatalf("default pages config does not contain project MCP guidance: %s", pages)
+	}
 }
 
 // TestGenerateDefaultConfigIdempotent verifies that calling GenerateDefaultConfig
@@ -1495,6 +1547,29 @@ func TestGenerateDefaultConfigIdempotent(t *testing.T) {
 	// File content must be identical — second call is a no-op
 	if string(first) != string(second) {
 		t.Error("GenerateDefaultConfig second call overwrote existing server.yml")
+	}
+}
+
+func TestEnsureDefaultPagesConfigPreservesOperatorConfig(t *testing.T) {
+	dir := t.TempDir()
+	pagesDir := filepath.Join(dir, "yaml.d")
+	if err := os.MkdirAll(pagesDir, 0700); err != nil {
+		t.Fatalf("create pages config directory: %v", err)
+	}
+	path := filepath.Join(pagesDir, "pages.yml")
+	want := []byte("server:\n  pages:\n    help:\n      mcp: operator guidance\n")
+	if err := os.WriteFile(path, want, 0600); err != nil {
+		t.Fatalf("write operator pages config: %v", err)
+	}
+	if err := ensureDefaultPagesConfig(dir, DefaultMCPHelpContent); err != nil {
+		t.Fatalf("ensure default pages config: %v", err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read operator pages config: %v", err)
+	}
+	if string(got) != string(want) {
+		t.Fatalf("operator pages config changed: got %q, want %q", got, want)
 	}
 }
 

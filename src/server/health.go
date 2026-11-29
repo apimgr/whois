@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"net/http"
 	"os"
@@ -154,6 +155,10 @@ var healthPageTmpl = mustParseTemplate("health", "page/health.tmpl")
 // assets while the application retries database startup. The returned cleanup
 // function releases the temporary in-memory cache and rate limiters.
 func NewMaintenanceReadOnlyHandler(cfg *config.ServerConfig) (http.Handler, func()) {
+	rateLimitHMACKey := make([]byte, 32)
+	if _, err := rand.Read(rateLimitHMACKey); err != nil {
+		rateLimitHMACKey = nil
+	}
 	read := cfg.RateLimit.Read
 	if read.Requests <= 0 || read.Window <= 0 {
 		read = config.RateLimitEndpointConfig{Requests: 120, Window: 60}
@@ -185,6 +190,7 @@ func NewMaintenanceReadOnlyHandler(cfg *config.ServerConfig) (http.Handler, func
 		writeLimiter:       ratelimit.New(write.Requests, time.Duration(write.Window)*time.Second),
 		healthLimiter:      ratelimit.New(health.Requests, time.Duration(health.Window)*time.Second),
 		globalBurstLimiter: ratelimit.New(global, time.Minute),
+		rateLimitHMACKey:   rateLimitHMACKey,
 		strictLimiter:      ratelimit.New(strict.Requests, time.Duration(strict.Window)*time.Second),
 		authFailureLimiter: ratelimit.New(authFailures.Requests, time.Duration(authFailures.Window)*time.Second),
 		startTime:          time.Now(),

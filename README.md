@@ -65,6 +65,12 @@ caswhois is a production-ready WHOIS service shipped as a single static binary:
 
 ---
 
+## Supported Languages
+
+The server and CLI ship the same eight complete interface languages: Arabic (`ar`), German (`de`), English (`en`), Spanish (`es`), French (`fr`), Italian (`it`), Japanese (`ja`), and Chinese (`zh`). The language selector and CLI `--lang` option use this same supported set. See the [translation guide](docs/translating.md) for the file format, review process, glossary, and contributor credits.
+
+---
+
 ## Production Deployment
 
 ### Docker (Recommended)
@@ -304,8 +310,11 @@ curl -q -LSsf -H "Accept: application/json" https://caswhois.apimgr.dev/api/v1/w
 
 Metrics endpoint (internal use only):
 ```bash
-curl -q -LSsf https://caswhois.apimgr.dev/metrics
+curl -q -LSsf -H "Authorization: Bearer $PROMETHEUS_TOKEN" https://caswhois.apimgr.dev/metrics
 ```
+Prometheus, Grafana, and Loki have separate generated tokens in `secrets.yml`.
+The Loki endpoint serves bounded, sanitized recent entries from `app.log`.
+Keep all metrics routes behind a trusted-network firewall.
 
 ---
 

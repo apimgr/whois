@@ -47,8 +47,10 @@ WHOIS retrieval prefers RDAP and falls back to WHOIS. Successful normalized reco
 ## Server endpoints
 
 `GET https://caswhois.apimgr.dev/api/autodiscover` is a public, unversioned
-discovery endpoint. It returns the server's configured API version and
-supported versions; clients use that value to build versioned request paths.
+discovery endpoint returning the standard `{"ok":true,"data":{...}}` envelope.
+The data includes `name`, `version`, `api.current_version`, public `urls`,
+exposed overlay addresses, and the operator-provisioned CLI versions and
+minimum version. A request through Tor receives no public URL list.
 For a self-hosted service, replace the official origin with your server's
 public URL.
 
@@ -60,6 +62,10 @@ public URL.
 | POST | `https://caswhois.apimgr.dev/api/v1/server/schedulers/run` | Operator | Trigger a scheduler task |
 | GET | `https://caswhois.apimgr.dev/api/v1/server/backups` | Operator | Backup status |
 | POST | `https://caswhois.apimgr.dev/api/v1/server/backups/run` | Operator | Trigger a backup |
+| POST | `https://caswhois.apimgr.dev/api/v1/server/reports/csp` | Public | Receive legacy CSP reports (`application/csp-report`) |
+| POST | `https://caswhois.apimgr.dev/api/v1/server/reports/nel` | Public | Receive NEL reports (`application/reports+json`) |
+| POST | `https://caswhois.apimgr.dev/api/v1/server/reports/default` | Public | Receive modern browser reports (`application/reports+json`) |
+| GET | `https://caswhois.apimgr.dev/api/v1/cli/binaries/{filename}` | Public by default | Download an operator-provisioned CLI update |
 | POST | `https://caswhois.apimgr.dev/api/v1/server/mcp` | Owner or operator | MCP Streamable HTTP endpoint; aliases: `/api/mcp`, `/mcp` |
 | GET | `https://caswhois.apimgr.dev/api/v1/server/about` | Public | About-page content |
 | GET | `https://caswhois.apimgr.dev/api/v1/server/privacy` | Public | Privacy policy data |
@@ -85,6 +91,12 @@ public URL.
 | GET, POST | `https://caswhois.apimgr.dev/api/v1/server/preferences` | Public | Read or update this browser's appearance, language, consent, and privacy preferences |
 | GET | `https://caswhois.apimgr.dev/api/v1/server/preferences/sync` | Public | Export the current appearance, language, and privacy preferences as a URL and code |
 | GET | `https://caswhois.apimgr.dev/api/v1/server/preferences/sync/import` | Public | Apply preferences supplied as query values or a sync code |
+
+Browser report routes accept only their specified media types. CSP reports use
+`application/csp-report`; NEL and default-group reports use
+`application/reports+json`. Valid or malformed reports receive an empty `204`
+response when under the shared limits. Unsupported media types receive `415`,
+and rate-limited requests receive an empty `429` response with `Retry-After`.
 
 Linked-token creation accepts `scope: "read"` or `scope: "read-write"` and
 defaults to `read-write`; token-list and creation responses include each
@@ -147,11 +159,16 @@ curl -q -LSsf -X POST https://caswhois.apimgr.dev/api/v1/server/mcp \
   --data '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}'
 ```
 
-The metrics endpoint is configured by `server.metrics.endpoint` and is
-available when `server.metrics.enabled` is true. If `server.metrics.token` is
-configured, send that metrics token as a bearer token; it is separate from the
-operator token. Rate-limit counters use bounded `limit` and `status` labels;
-they never expose client IP addresses or token values.
+Metrics are available when `server.metrics.enabled` is true. Prometheus is
+served from `/server/metrics` and `/server/metrics/prometheus`; Grafana and Loki
+use `/server/metrics/grafana` and `/server/metrics/loki`. The same handlers are
+available under `/api/v1/server/metrics[/{service}]`, `/api/metrics[/{service}]`,
+and the enabled root aliases `/metrics[/{service}]`. Each service has its own
+Bearer token in `secrets.yml`; query-string tokens are rejected. The only
+unauthenticated option is `server.metrics.auth.allow_unauthenticated: true`,
+which is permitted only on a firewalled internal network. Rate-limit counters
+use bounded `limit` and `status` labels; they never expose client IP addresses
+or token values.
 
 ## Responses and limits
 

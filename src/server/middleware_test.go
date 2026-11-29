@@ -5,6 +5,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/apimgr/whois/src/config"
 )
 
 // ---------------------------------------------------------------------------
@@ -356,6 +358,26 @@ func TestSecurityHeadersMiddleware_NoFQDN(t *testing.T) {
 
 	if rr.Header().Get("Reporting-Endpoints") != "" {
 		t.Error("Reporting-Endpoints must not be set without a FQDN")
+	}
+}
+
+func TestSecurityHeadersMiddleware_NELConfiguration(t *testing.T) {
+	newHandler := func(nel config.NELConfig) *httptest.ResponseRecorder {
+		mw := SecurityHeadersMiddleware("example.com", "v1", false, false, nel)
+		rr := httptest.NewRecorder()
+		mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})).ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/", nil))
+		return rr
+	}
+
+	disabled := newHandler(config.NELConfig{Enabled: false})
+	if disabled.Header().Get("NEL") != "" || strings.Contains(disabled.Header().Get("Reporting-Endpoints"), `nel=`) {
+		t.Fatalf("NEL headers emitted while disabled: %v", disabled.Header())
+	}
+
+	custom := newHandler(config.NELConfig{Enabled: true, MaxAgeSeconds: 7200, IncludeSubdomains: false, SampleRate: 0.25})
+	want := `{"report_to":"nel","max_age":7200,"include_subdomains":false,"failure_fraction":0.25}`
+	if got := custom.Header().Get("NEL"); got != want {
+		t.Fatalf("NEL = %q, want %q", got, want)
 	}
 }
 

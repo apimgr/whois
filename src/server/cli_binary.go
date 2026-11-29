@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/apimgr/whois/src/common/i18n"
+	caslogger "github.com/apimgr/whois/src/logger"
 )
 
 // handleCLIBinaryDownload serves prebuilt caswhois-cli binaries.
@@ -25,7 +26,7 @@ func (s *Server) handleCLIBinaryDownload(w http.ResponseWriter, r *http.Request)
 
 	// Extract binary filename from the URL path.
 	// Strip the route prefix to get the filename.
-	name := strings.TrimPrefix(r.URL.Path, "/cli/binaries/")
+	name := r.URL.Path[strings.LastIndex(r.URL.Path, "/cli/binaries/")+len("/cli/binaries/"):]
 	name = filepath.Base(name)
 
 	// Reject empty, dotfile, or path-traversal attempts.
@@ -40,13 +41,25 @@ func (s *Server) handleCLIBinaryDownload(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	binPath := filepath.Join(s.config.DataDir, "cli-binaries", name)
+	dir := s.config.CLI.BinaryDownload.Dir
+	if dir == "" {
+		dir = filepath.Join(s.config.DataDir, "cli")
+	}
+	binPath := filepath.Join(dir, name)
 
 	// Check existence before opening to produce a clean 404.
 	info, err := os.Stat(binPath)
 	if err != nil || info.IsDir() {
 		SendError(w, ErrNotFound, "binary not found")
 		return
+	}
+	if s.logger != nil && r.Method == http.MethodGet {
+		versionData, _ := os.ReadFile(filepath.Join(dir, "version.txt"))
+		s.logger.WriteAudit(caslogger.AuditEntry{
+			Category: "cli", Action: "cli.update_started", ActorIP: extractClientIP(r, s.config.TrustedProxies.Additional),
+			TargetType: "binary", TargetID: strings.TrimPrefix(name, "caswhois-cli-"),
+			Details: fmt.Sprintf("version=%q", strings.TrimSpace(string(versionData))), Success: true,
+		})
 	}
 
 	// Serve the binary with an appropriate Content-Type and disposition.

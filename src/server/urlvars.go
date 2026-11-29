@@ -150,7 +150,7 @@ func (s *Server) GetURLVars(r *http.Request) (proto, fqdn, port string) {
 		}
 	}
 	if proto == "" {
-		if s.config.TLS.Enabled {
+		if r.TLS != nil || s.config.TLS.Enabled {
 			proto = "https"
 		} else {
 			proto = "http"

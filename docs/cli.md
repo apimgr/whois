@@ -9,7 +9,7 @@ The main server binary. All flags are optional; defaults are loaded from `server
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
 | `-h`, `--help` | — | — | Print help and exit |
-| `-v`, `--version` | — | — | Print version info and exit |
+| `-v`, `--version` | — | — | Print local version and, when configured, server version and major-version compatibility warning |
 | `--status` | — | — | Health check; exit 0=healthy, 1=unhealthy |
 | `--mode` | string | `production` | Run mode: `production` or `development` |
 | `--config DIR` | string | OS default | Config directory |
@@ -137,11 +137,17 @@ To print the shell's initialization command instead, use `caswhois --shell init 
 
 `caswhois-cli` supports `domain`, `ip`, `asn`, `lookup`, and `validate` commands, or a query directly for automatic type detection. `--server URL` selects the server; `--token` or `--token-file` supplies an API token when an endpoint requires one. Output formats are `json`, `table`, and `plain`. See `caswhois-cli --help` for the flags and environment variables accepted by the installed version.
 
-The client reads the server's API version from
-`https://caswhois.apimgr.dev/api/autodiscover` on its first lookup or
-validation request, then uses that version for the lifetime of the client
-process. For another server, the client uses the origin supplied with
-`--server` or `CASWHOIS_SERVER`.
+The client checks the configured server's autodiscovery endpoint on each
+invocation. `cli.yml` controls `update.auto`; when enabled, a non-interactive
+invocation installs an available update automatically. Interactive runs ask
+before installing. The client follows the server's release channel and has no
+local update-channel setting. `--version` also prints the server version when
+a server is configured and warns if the major versions differ.
+
+CLI release binaries are provisioned by the operator under `{data_dir}/cli`
+or the configured `cli.binary_download.dir`. The server publishes only files
+whose checksums match `sha256.txt`. An empty release directory means the
+server advertises no CLI update.
 
 ## Version Output
 

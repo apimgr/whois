@@ -61,7 +61,7 @@ func TestSecurityAPIListsConfiguredDisclosureChannels(t *testing.T) {
 	if response.Data.Contacts[0].Type != "github" || response.Data.Contacts[0].Value != "https://github.com/apimgr/whois/security/advisories/new" {
 		t.Errorf("first contact = %#v, want GitHub reporting channel", response.Data.Contacts[0])
 	}
-	if response.Data.Contacts[1].Type != "contact_form" || !strings.HasPrefix(response.Data.Contacts[1].Value, "http://whois.example.test/server/contact?security_id=") {
+	if response.Data.Contacts[1].Type != "contact_form" || !strings.HasPrefix(response.Data.Contacts[1].Value, "https://whois.example.test/server/contact?security_id=") {
 		t.Errorf("second contact = %#v, want generated instance report URL", response.Data.Contacts[1])
 	}
 	if response.Data.Contacts[2].Type != "email" || response.Data.Contacts[2].Value != "mailto:security@example.test" {
@@ -129,6 +129,9 @@ func TestRegisteredServerPagesUseSharedShell(t *testing.T) {
 			}
 			body := recorder.Body.String()
 			assertRenderedPageConformance(t, path, body)
+			if path == "/server/terms" && !strings.Contains(body, "Operator terms text") {
+				t.Error("terms page did not render the configured operator terms")
+			}
 			if hub, isSubPage := registeredHubs[path]; isSubPage {
 				if count := strings.Count(body, `class="breadcrumb"`); count != 1 || !strings.Contains(body, `class="breadcrumb" aria-label="Breadcrumb"><a href="`+hub+`"`) {
 					t.Errorf("%s must have one breadcrumb to %s", path, hub)
@@ -157,6 +160,59 @@ func TestRegisteredServerPagesUseSharedShell(t *testing.T) {
 				t.Error("skip links do not precede site announcements")
 			}
 		})
+	}
+}
+
+func TestLegalPagesRenderLocalizedBuiltInContent(t *testing.T) {
+	s := newTestServer(t)
+	handler := s.languageMiddleware(s.setupRoutes())
+
+	for _, path := range []string{"/server/privacy?lang=es", "/server/terms?lang=es"} {
+		t.Run(path, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			req.Header.Set("Accept", "text/html")
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, req)
+			if recorder.Code != http.StatusOK {
+				t.Fatalf("GET %s status = %d: %s", path, recorder.Code, recorder.Body.String())
+			}
+			body := recorder.Body.String()
+			if !strings.Contains(body, "lang=\"es\"") {
+				t.Fatalf("GET %s did not render the selected language", path)
+			}
+			if path == "/server/privacy?lang=es" {
+				if !strings.Contains(body, "Recopilamos solo lo necesario") || strings.Contains(body, "We collect only what is necessary") {
+					t.Error("privacy collection content was not rendered in Spanish")
+				}
+			} else if !strings.Contains(body, "Al utilizar caswhois") || !strings.Contains(body, "leyes de Estados Unidos") || strings.Contains(body, "By using caswhois") {
+				t.Error("default terms content was not localized or does not state the specified jurisdiction")
+			}
+		})
+	}
+}
+
+func TestTermsPageUsesLanguageSpecificOperatorContent(t *testing.T) {
+	s := newTestServer(t)
+	s.config.Branding.Content.Terms = config.ContentOverride{
+		Format: "markdown",
+		Body: map[string]string{
+			"en": "# English operator terms",
+			"es": "# Condiciones del operador en español",
+		},
+	}
+	handler := s.languageMiddleware(s.setupRoutes())
+	req := httptest.NewRequest(http.MethodGet, "/server/terms?lang=es", nil)
+	req.Header.Set("Accept", "text/html")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, req)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("GET /server/terms?lang=es status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+	if !strings.Contains(recorder.Body.String(), "Condiciones del operador en español") {
+		t.Fatal("terms page did not select the localized operator content")
+	}
+	if strings.Contains(recorder.Body.String(), "English operator terms") {
+		t.Fatal("terms page rendered content from the wrong language")
 	}
 }
 

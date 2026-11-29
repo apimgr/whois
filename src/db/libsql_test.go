@@ -80,6 +80,7 @@ func TestDatabaseObjectName(t *testing.T) {
 	}{
 		{driver: "sqlite", name: "api_tokens", want: "api_tokens"},
 		{driver: "libsql", name: "api_tokens", want: "srv_api_tokens"},
+		{driver: "libsql", name: "server_state", want: "srv_server_state"},
 		{driver: "turso", name: "idx_api_tokens_primary", want: "srv_idx_api_tokens_primary"},
 		{driver: "libsql", name: "srv_api_tokens", want: "srv_api_tokens"},
 		{driver: "libsql", name: "token_hash", want: "token_hash"},
@@ -101,6 +102,11 @@ func TestRewriteLibSQLQueryPrefixesSchemaObjects(t *testing.T) {
 	want = `SELECT name FROM sqlite_master WHERE name = 'srv_api_tokens' AND type = 'table'`
 	if got := rewriteLibSQLQuery(query); got != want {
 		t.Fatalf("rewriteLibSQLQuery(metadata) = %q, want %q", got, want)
+	}
+	query = `INSERT INTO server_state (key, value) VALUES (?, ?)`
+	want = `INSERT INTO srv_server_state (key, value) VALUES (?, ?)`
+	if got := rewriteLibSQLQuery(query); got != want {
+		t.Fatalf("rewriteLibSQLQuery(server_state) = %q, want %q", got, want)
 	}
 }
 

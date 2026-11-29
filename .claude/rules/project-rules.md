@@ -1,0 +1,30 @@
+# Project Rules (PART 2, 3, 4)
+
+⚠️ **These rules are NON-NEGOTIABLE. Violations are bugs.** ⚠️
+
+## CRITICAL - NEVER DO
+- Add generated attribution or co-author credits.
+- Put runtime artifacts or secrets in the repository.
+
+## CRITICAL - ALWAYS DO
+- Follow license and attribution rules.
+- Keep project structure and OS-specific paths consistent with the specification.
+- Keep source and documentation within this repository.
+
+## KEY DECISIONS (pre-answered)
+| Question | Answer | Spec Reference |
+|----------|--------|----------------|
+| Where do implementation requirements live? | AI.md | PART 2-4 |
+| Where does product intent live? | IDEA.md | PART 2-4 |
+
+## TERMINOLOGY
+| Term | Meaning |
+|------|---------|
+| Runtime data | Execution artifacts, not project source |
+| Project root | Git top-level directory |
+
+## QUICK REFERENCE
+Keep source, docs, tests, and configuration in their prescribed project paths; do not commit runtime data. IDEA.md holds product intent, and AI.md holds implementation rules.
+
+---
+For complete details, see AI.md PART 2, 3, 4

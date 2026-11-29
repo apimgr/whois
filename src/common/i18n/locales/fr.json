@@ -67,7 +67,9 @@
     "mode": "Mode",
     "status": "Statut",
     "checks": "Vérifications",
-    "check": {"unknown": "Vérification : {key}"},
+    "check": {
+      "unknown": "Vérification : {key}"
+    },
     "geoip": "GéoIP",
     "build": "Build",
     "go_version": "Go",
@@ -143,7 +145,8 @@
     "server_error_message": "Cette demande n’a pas pu aboutir.",
     "maintenance_message": "Cette demande n’a pas pu aboutir.",
     "home_action": "Accueil",
-    "help_action": "Consulter l’aide"
+    "help_action": "Consulter l’aide",
+    "unsupported_media_type": "Type de média non pris en charge"
   },
   "theme": {
     "toggle": "Changer le thème de couleur",
@@ -277,7 +280,7 @@
     "last_updated": "Dernière mise à jour",
     "summary_heading": "Résumé",
     "point_stored_title": "Ce que nous stockons",
-    "point_stored_desc": "Journaux de requêtes, compteurs de limitation de débit et données de compte nécessaires au fonctionnement du service.",
+    "point_stored_desc": "Historique des recherches, compteurs de limitation et données de jetons propriétaire nécessaires au fonctionnement du service.",
     "point_sold_title": "Ce que nous vendons",
     "point_sold_desc": "Nous ne vendons pas de données personnelles.",
     "point_sold_link": "Consultez notre politique complète de partage des données",
@@ -297,6 +300,11 @@
     "data_collection_heading": "Données que nous collectons",
     "data_usage_heading": "Comment nous utilisons les données",
     "data_security_heading": "Sécurité des données",
+    "collection_content": "**Nous recueillons uniquement les données nécessaires au service :**\n\n**Informations d’utilisation (avec consentement) :**\n- Pages consultées et fonctionnalités utilisées\n- Type de navigateur et d’appareil\n- Localisation approximative (pays ou région déduite de l’adresse IP)\n\n**Informations techniques :**\n- Adresse IP (pour la sécurité et la prévention des abus)\n- Identifiants des jetons API (hachés, jamais conservés en clair)\n\n**Nous ne recueillons PAS :**\n- Informations de paiement (sauf nécessité explicite du service)\n- Localisation précise\n- Données provenant d’autres sites ou applications",
+    "usage_content": "**Vos données sont utilisées uniquement pour :**\n\n- **Fournir le service :** authentification et fonctionnalités principales\n- **Améliorer l’expérience :** performances, corrections et améliorations\n- **Assurer la sécurité :** prévenir les abus et la fraude, protéger le service\n- **Communiquer :** actualités du service et alertes de sécurité ; actualités produit avec votre consentement\n\n**Vos données ne sont JAMAIS :**\n- Vendues à des tiers\n- Utilisées pour de la publicité ciblée\n- Partagées sans votre consentement explicite, sauf obligation légale",
+    "usage_content_if_sold": "**Vos données peuvent être utilisées pour :**\n\n- **Fournir le service :** authentification et fonctionnalités principales\n- **Améliorer l’expérience :** performances, corrections et améliorations\n- **Assurer la sécurité :** prévenir les abus et la fraude, protéger le service\n- **Communiquer :** actualités du service et alertes de sécurité ; actualités produit avec votre consentement\n- **Partager avec des tiers :** analyse, publicité ou autres finalités indiquées ci-dessous\n\n**Vos droits :**\n- Vous pouvez vous opposer à la vente de données avec l’option CCPA sur la page des préférences\n- Vous pouvez supprimer vos ressources avec votre jeton propriétaire et demander la suppression d’autres données via le contact de confidentialité\n- Consultez la section « Vos droits » pour plus de détails",
+    "security_content_tls": "**Comment nous protégeons vos données :**\n\n- Toutes les données sont stockées sur ce serveur (et non dans un cloud tiers, sauf indication contraire)\n- Les jetons API sont stockés sous forme de hachages SHA-256 ; les copies chiffrées ne sont conservées que si la récupération est nécessaire\n- Les connexions sont chiffrées par HTTPS/TLS\n- Audits de sécurité et mises à jour réguliers\n- Contrôles d’accès et journal d’audit des actions de l’opérateur",
+    "security_content_plain": "**Comment nous protégeons vos données :**\n\n- Toutes les données sont stockées sur ce serveur (et non dans un cloud tiers, sauf indication contraire)\n- Les jetons API sont stockés sous forme de hachages SHA-256 ; les copies chiffrées ne sont conservées que si la récupération est nécessaire\n- Ce site est actuellement servi sans TLS\n- Audits de sécurité et mises à jour réguliers\n- Contrôles d’accès et journal d’audit des actions de l’opérateur",
     "data_storage_heading": "Stockage des données",
     "data_storage_intro": "Les données sont stockées dans notre base de données et conservées uniquement le temps nécessaire.",
     "data_shared_when_heading": "Quand nous partageons des données",
@@ -534,6 +542,7 @@
   },
   "terms": {
     "title": "Conditions d'utilisation",
+    "default_content": "En utilisant {app_name}, vous acceptez ces conditions. Si vous ne les acceptez pas, n’utilisez pas le service.\n\n## Utilisation acceptable\nUtilisez le service uniquement pour des recherches WHOIS, RDAP, IP et ASN licites. N’abusez pas d’autrui, ne contournez pas les limites de requêtes ou les contrôles d’accès et ne réalisez pas de tests au-delà de la politique de sécurité publiée sur /server/security/policy. Respectez les conditions des registres consultés.\n\n## Responsabilité\nLe service est fourni en l’état, sans garantie d’aucune sorte. Dans la mesure permise par la loi, l’opérateur ne saurait être tenu responsable des pertes résultant de son utilisation, notamment des inexactitudes des données de registres externes.\n\n## Modifications\nCes conditions peuvent être modifiées. Le texte publié sur cette page s’applique dès sa publication.\n\n## Droit applicable\nLe droit des États-Unis s’applique, sans égard aux règles de conflit de lois, sauf si l’opérateur indique une autre juridiction dans ses propres conditions.",
     "acceptance_heading": "Acceptation des conditions",
     "acceptance_desc": "En utilisant",
     "acceptance_suffix": "vous acceptez ces conditions d'utilisation."

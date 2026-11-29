@@ -1,0 +1,31 @@
+# Frontend Rules (PART 16)
+
+⚠️ **These rules are NON-NEGOTIABLE. Violations are bugs.** ⚠️
+
+## CRITICAL - NEVER DO
+- Ship a server page that contradicts IDEA.md.
+- Render unescaped untrusted content.
+
+## CRITICAL - ALWAYS DO
+- Keep all server-rendered pages complete, accessible, localized, and responsive.
+- Keep page metadata, navigation, and behavior aligned with shipped routes.
+- Use the four permitted viewport breakpoints: 640, 768, 1024, and 1280 px; build core forms and navigation to work without JavaScript.
+- Translate legal page bodies as well as their headings and controls.
+
+## KEY DECISIONS (pre-answered)
+| Question | Answer | Spec Reference |
+|----------|--------|----------------|
+| What defines page behavior? | IDEA.md plus AI.md requirements | PART 16 |
+| Are server pages in scope? | Yes | PART 16 |
+
+## TERMINOLOGY
+| Term | Meaning |
+|------|---------|
+| Server page | HTML rendered by the application |
+| A11Y | Accessibility requirements |
+
+## QUICK REFERENCE
+Review every page route, template, static asset, translation, and integration behavior.
+
+---
+For complete details, see AI.md PART 16

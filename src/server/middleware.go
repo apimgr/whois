@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -231,7 +232,19 @@ const permissionsPolicy = "accelerometer=(), ambient-light-sensor=(), battery=()
 // apiVersion is the API version string (e.g. "v1"); sslEnabled enables HSTS;
 // debugMode switches CSP to report-only mode.
 // MUST be FOURTH in middleware chain (after CORS, PathSecurity, RequestID).
-func SecurityHeadersMiddleware(fqdn, apiVersion string, sslEnabled, debugMode bool) func(http.Handler) http.Handler {
+func SecurityHeadersMiddleware(fqdn, apiVersion string, sslEnabled, debugMode bool, configuredNEL ...config.NELConfig) func(http.Handler) http.Handler {
+	nel := config.NELConfig{Enabled: true, MaxAgeSeconds: 2592000, IncludeSubdomains: true, SampleRate: 1.0}
+	if len(configuredNEL) > 0 {
+		nel = configuredNEL[0]
+	}
+	if nel.MaxAgeSeconds <= 0 {
+		nel.MaxAgeSeconds = 2592000
+	}
+	if nel.SampleRate < 0 {
+		nel.SampleRate = 0
+	} else if nel.SampleRate > 1 {
+		nel.SampleRate = 1
+	}
 	// Build CSP once at setup time (PART 11 — report endpoint uses FQDN).
 	reportEndpoint := ""
 	cspReportURI := ""
@@ -244,7 +257,11 @@ func SecurityHeadersMiddleware(fqdn, apiVersion string, sslEnabled, debugMode bo
 		cspReportURI = reportEndpoint + "/csp"
 		reportingEndpoints = `default="` + reportEndpoint + `/default"`
 		reportToHeader = `{"group":"default","max_age":10886400,"endpoints":[{"url":"` + reportEndpoint + `/default"}]}`
-		nelHeader = `{"report_to":"default","max_age":2592000,"include_subdomains":true}`
+		if nel.Enabled {
+			reportingEndpoints += `, nel="` + reportEndpoint + `/nel"`
+			reportToHeader += `, {"group":"nel","max_age":10886400,"endpoints":[{"url":"` + reportEndpoint + `/nel"}]}`
+			nelHeader = fmt.Sprintf(`{"report_to":"nel","max_age":%d,"include_subdomains":%t,"failure_fraction":%g}`, nel.MaxAgeSeconds, nel.IncludeSubdomains, nel.SampleRate)
+		}
 	}
 
 	// CSP directive — style-src allows 'unsafe-inline' for inline styles in Go templates.
@@ -306,7 +323,9 @@ func SecurityHeadersMiddleware(fqdn, apiVersion string, sslEnabled, debugMode bo
 			if reportingEndpoints != "" {
 				w.Header().Set("Reporting-Endpoints", reportingEndpoints)
 				w.Header().Set("Report-To", reportToHeader)
-				w.Header().Set("NEL", nelHeader)
+				if nel.Enabled {
+					w.Header().Set("NEL", nelHeader)
+				}
 			}
 
 			// HSTS — emitted only when SSL is active (PART 11 / RFC 6797).
@@ -376,6 +395,10 @@ func RateLimitMiddleware(limiter *ratelimit.Limiter, limit, window int) func(htt
 
 func (s *Server) configuredRateLimitMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/server/reports/") {
+			next.ServeHTTP(w, r)
+			return
+		}
 		limiter := s.ratelimit
 		limit := s.config.RateLimit.Read
 		if isHealthRoute(r.URL.Path) {
@@ -412,11 +435,23 @@ func (s *Server) allowRateLimit(ctx context.Context, bucket string, fallback *ra
 	defer func() {
 		s.metrics.RecordRateLimit(bucket, allowed)
 	}()
+	if requests <= 0 {
+		requests = 60
+	}
+	if window <= 0 {
+		window = time.Minute
+	}
+	if len(s.rateLimitHMACKey) == 0 {
+		return false
+	}
+	mac := hmac.New(sha256.New, s.rateLimitHMACKey)
+	_, _ = mac.Write([]byte(bucket + "\x00" + clientKey))
+	key := fmt.Sprintf("%x", mac.Sum(nil))
 	memoryFallback := func() bool {
 		if fallback == nil {
 			return false
 		}
-		fallbackKey := bucket + ":" + clientKey
+		fallbackKey := bucket + ":" + key
 		if !consume {
 			return !fallback.IsLimitedWithLimit(fallbackKey, requests, window)
 		}
@@ -428,20 +463,12 @@ func (s *Server) allowRateLimit(ctx context.Context, bucket string, fallback *ra
 	if s.database == nil || s.database.Read() == nil {
 		return memoryFallback()
 	}
-	if requests <= 0 {
-		requests = 60
-	}
-	if window <= 0 {
-		window = time.Minute
-	}
-	sum := sha256.Sum256([]byte(bucket + "\x00" + clientKey))
-	key := fmt.Sprintf("%x", sum[:])
 	if s.config.Cache.Type == "redis" || s.config.Cache.Type == "valkey" {
 		if backend, ok := s.cache.(cache.RateLimitCache); ok {
 			allowed, err := backend.AllowRateLimit(ctx, key, requests, window, consume)
 			if err == nil {
 				if allowed && consume && (bucket == "strict" || bucket == "auth_failure") && fallback != nil {
-					_ = fallback.Allow(bucket + ":" + clientKey)
+					_ = fallback.Allow(bucket + ":" + key)
 				}
 				return allowed
 			}

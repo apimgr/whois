@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"net/http/httptest"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -316,8 +317,16 @@ func TestLocaleDateAndTimeFormatting(t *testing.T) {
 	if got := FormatDate(instant, "en", eastern); got != "01/05/2026" {
 		t.Errorf("FormatDate() = %q, want 01/05/2026", got)
 	}
-	if got := FormatTime(instant, "ar", eastern); !strings.Contains(got, "٩:٠٣ ص") {
+	if got := FormatTimeInZone(instant, "ar", "America/New_York"); !strings.Contains(got, "٩:٠٣ ص") {
 		t.Errorf("Arabic FormatTime() = %q, want localized 9:03 AM", got)
+	}
+	t.Setenv("TZ", "Asia/Tokyo")
+	request := httptest.NewRequest("GET", "http://example.onion/", nil)
+	if got := FormatTime(request, instant, "en"); got != "2:03 PM" {
+		t.Errorf("FormatTime(Tor request) = %q, want UTC 2:03 PM", got)
+	}
+	if got := FormatTime(nil, instant, "en"); got != "11:03 PM" {
+		t.Errorf("FormatTime(nil) = %q, want configured Tokyo 11:03 PM", got)
 	}
 	if got := FormatDateTime(instant, "ar", eastern); !strings.Contains(got, "٠٥/٠١/٢٠٢٦") {
 		t.Errorf("Arabic FormatDateTime() = %q, want localized date", got)

@@ -116,15 +116,9 @@ func (sm *ServiceManager) Install() error {
 		}
 		// Prompt for escalation
 		fmt.Println("Service installation requires administrator privileges.")
-		fmt.Print("Escalate? [Y/n]: ")
-		var response string
-		if _, err := fmt.Scanln(&response); err != nil && err != io.EOF {
-			return fmt.Errorf("read escalation confirmation: %w", err)
+		if err := confirmEscalation(); err != nil {
+			return err
 		}
-		if response != "" && response != "y" && response != "Y" {
-			return fmt.Errorf("escalation declined")
-		}
-		// Re-exec with elevated privileges
 		return ExecElevated(os.Args)
 	}
 
@@ -149,12 +143,8 @@ func (sm *ServiceManager) Uninstall() error {
 	if sm.isSystemServiceInstalled() && !IsElevated() {
 		if CanEscalate() {
 			fmt.Println("Service uninstallation requires administrator privileges.")
-			fmt.Print("Escalate? [Y/n]: ")
-			if _, err := fmt.Scanln(&response); err != nil && err != io.EOF {
-				return fmt.Errorf("read escalation confirmation: %w", err)
-			}
-			if response != "" && response != "y" && response != "Y" {
-				return fmt.Errorf("escalation declined")
+			if err := confirmEscalation(); err != nil {
+				return err
 			}
 			return ExecElevated(os.Args)
 		}
@@ -207,13 +197,8 @@ func (sm *ServiceManager) Disable() error {
 	if sm.isSystemServiceInstalled() && !IsElevated() {
 		if CanEscalate() {
 			fmt.Println("Service disable requires administrator privileges.")
-			fmt.Print("Escalate? [Y/n]: ")
-			var response string
-			if _, err := fmt.Scanln(&response); err != nil && err != io.EOF {
-				return fmt.Errorf("read escalation confirmation: %w", err)
-			}
-			if response != "" && response != "y" && response != "Y" {
-				return fmt.Errorf("escalation declined")
+			if err := confirmEscalation(); err != nil {
+				return err
 			}
 			return ExecElevated(os.Args)
 		}

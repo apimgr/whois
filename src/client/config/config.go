@@ -12,12 +12,18 @@ import (
 
 // CLIConfig holds the CLI configuration
 type CLIConfig struct {
-	Server        string `yaml:"server"`
-	Token         string `yaml:"token"`
-	Format        string `yaml:"format"`
-	Lang          string `yaml:"lang"`
-	UpdateChannel string `yaml:"update_channel"`
-	Debug         bool   `yaml:"debug"`
+	Server        string          `yaml:"server"`
+	Token         string          `yaml:"token"`
+	Format        string          `yaml:"format"`
+	Lang          string          `yaml:"lang"`
+	UpdateChannel string          `yaml:"-"`
+	Update        CLIUpdateConfig `yaml:"update"`
+	Debug         bool            `yaml:"debug"`
+}
+
+type CLIUpdateConfig struct {
+	Auto          bool   `yaml:"auto"`
+	CheckInterval string `yaml:"check_interval"`
 }
 
 // getOS returns the current operating system name; overridable in tests.
@@ -113,6 +119,7 @@ func Load() (*CLIConfig, error) {
 func LoadFrom(path string) (*CLIConfig, error) {
 	cfg := &CLIConfig{
 		Format: "table",
+		Update: CLIUpdateConfig{CheckInterval: "per_invocation"},
 	}
 
 	data, err := readFile(path)
@@ -122,6 +129,9 @@ func LoadFrom(path string) (*CLIConfig, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := os.Chmod(path, 0600); err != nil {
+		return nil, err
+	}
 
 	if err := yaml.Unmarshal(data, cfg); err != nil {
 		return nil, err
@@ -129,6 +139,9 @@ func LoadFrom(path string) (*CLIConfig, error) {
 
 	if cfg.Format == "" {
 		cfg.Format = "table"
+	}
+	if cfg.Update.CheckInterval == "" {
+		cfg.Update.CheckInterval = "per_invocation"
 	}
 
 	return cfg, nil
@@ -151,5 +164,8 @@ func SaveTo(path string, cfg *CLIConfig) error {
 		return err
 	}
 
-	return os.WriteFile(path, data, 0644)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		return err
+	}
+	return os.Chmod(path, 0600)
 }

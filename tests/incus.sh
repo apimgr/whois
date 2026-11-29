@@ -226,7 +226,7 @@ check_json "registrant search returns its JSON envelope" "$API_ROOT/whois/search
 
 echo "=== Open API Smoke Test ==="
 # No token needed for the public endpoints; MCP, metrics and token routes are checked separately (a missing token answers 401)
-if curl -q -LSsf http://localhost:$(port)/server/healthz | grep '"status"' >/dev/null; then pass "Health endpoint works"; else fail "Health endpoint"; fi
+if healthz | jq -e '.status' >/dev/null; then pass "Health endpoint works"; else fail "Health endpoint"; fi
 
 echo "=== Operator-token Authorization ==="
 CONF_ROOT="/etc/${INTERNAL_ORG}/${INTERNAL_NAME}"

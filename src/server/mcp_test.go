@@ -217,7 +217,7 @@ func TestMCPHelpAPIUsesLiveToolsAndRequestURL(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
 		t.Fatalf("decode MCP help response: %v", err)
 	}
-	if !response.Data.Enabled || response.Data.URL != "http://whois.example.test/api/v1/server/mcp" || len(response.Data.Aliases) != 2 {
+	if !response.Data.Enabled || response.Data.URL != "https://whois.example.test/api/v1/server/mcp" || len(response.Data.Aliases) != 2 {
 		t.Fatalf("MCP help endpoint data = %#v", response.Data)
 	}
 	if response.Data.Auth.Scheme != "Bearer" || response.Data.Project == "" {
@@ -225,7 +225,7 @@ func TestMCPHelpAPIUsesLiveToolsAndRequestURL(t *testing.T) {
 	}
 	found := false
 	for _, tool := range response.Data.Tools {
-		if tool.Name == "whoisLookup" {
+		if tool.Name == "whoisLookup" && tool.Description != "" {
 			found = true
 		}
 	}

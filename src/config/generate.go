@@ -48,6 +48,15 @@ func GenerateWebhookSecret() (string, error) {
 
 // GenerateToken generates the operator token: "adm_" + 32 base62 chars.
 func GenerateToken() (string, error) {
+	return generatePrefixedToken("adm")
+}
+
+// GenerateMetricsToken generates one per-service metrics token.
+func GenerateMetricsToken() (string, error) {
+	return generatePrefixedToken("mtr")
+}
+
+func generatePrefixedToken(prefix string) (string, error) {
 	b := make([]byte, 32)
 	for i := range b {
 		n, err := rand.Int(rand.Reader, big.NewInt(int64(len(tokenAlphabet))))
@@ -56,7 +65,7 @@ func GenerateToken() (string, error) {
 		}
 		b[i] = tokenAlphabet[n.Int64()]
 	}
-	return "adm_" + string(b), nil
+	return prefix + "_" + string(b), nil
 }
 
 func GenerateDefaultConfig(configDir string) error {
@@ -125,10 +134,53 @@ func GenerateDefaultConfig(configDir string) error {
 	if err := writeServerSecrets(filepath.Join(configDir, "secrets.yml"), token, encryptionKey); err != nil {
 		return fmt.Errorf("failed to write secrets file: %w", err)
 	}
+	if err := ensureDefaultPagesConfig(configDir, serverConfig.Pages.Help.MCP); err != nil {
+		return fmt.Errorf("failed to write default pages config: %w", err)
+	}
 	if newToken {
 		fmt.Printf("Generated operator token: %s\n", token)
 	}
 
+	return nil
+}
+
+func ensureDefaultPagesConfig(configDir, mcpHelp string) error {
+	dropDir := filepath.Join(configDir, "yaml.d")
+	if err := os.MkdirAll(dropDir, 0700); err != nil {
+		return err
+	}
+	if err := os.Chmod(dropDir, 0700); err != nil {
+		return err
+	}
+	data, err := yaml.Marshal(map[string]any{
+		"server": map[string]any{
+			"pages": map[string]any{
+				"help": map[string]any{"mcp": mcpHelp},
+			},
+		},
+	})
+	if err != nil {
+		return err
+	}
+	path := filepath.Join(dropDir, "pages.yml")
+	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if os.IsExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if _, err = file.Write(data); err == nil {
+		err = file.Sync()
+	}
+	closeErr := file.Close()
+	if err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		_ = os.Remove(path)
+		return err
+	}
 	return nil
 }
 

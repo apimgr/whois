@@ -25,6 +25,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/apimgr/whois/src/common/constants"
+	"github.com/apimgr/whois/src/common/i18n"
 	"github.com/apimgr/whois/src/config"
 	"github.com/apimgr/whois/src/db"
 	"github.com/apimgr/whois/src/logger"
@@ -160,14 +161,15 @@ func runCLI(args []string) int {
 	fs.BoolVar(&noColor, "no-color", false, "Disable color output")
 	fs.BoolVar(&yesFlag, "yes", false, "Confirm destructive maintenance operations")
 	fs.StringVar(&colorFlag, "color", "auto", "Color output (auto|yes|no)")
-	fs.StringVar(&langFlag, "lang", "", "Language for output (default: auto from LANG env)")
+	fs.StringVar(&langFlag, "lang", "", fmt.Sprintf("Language for output (%s; default: auto from LANG env)", strings.Join(i18n.SupportedLanguages(), "/")))
 	fs.StringVar(&shellCmd, "shell", "", "Shell integration (completions|init|--help) [SHELL]")
 	fs.StringVar(&serviceCmd, "service", "", "Service management (--install|--uninstall|--disable|start|stop|restart|reload|status|--help)")
 	fs.StringVar(&maintenanceCmd, "maintenance", "", "Maintenance operations (backup|restore|update|mode|setup|pgp|token|data|compliance|--help)")
 	fs.StringVar(&updateCmd, "update", "", "Update operations (check|yes|branch {stable|beta|daily}|--help)")
 
 	if err := fs.Parse(args); err != nil {
-		return 1
+		fmt.Fprintf(os.Stderr, "Run '%s --help' for usage.\n", binaryName)
+		return 2
 	}
 
 	// --no-color flag takes precedence; map it to the colorFlag "no" value.
@@ -804,7 +806,7 @@ func runSubcommand(subcmd, binaryName string, remainingArgs []string) int {
 
 	fmt.Fprintf(os.Stderr, "Unknown subcommand: %s\n", subcmd)
 	fmt.Fprintf(os.Stderr, "Run '%s --help' for usage.\n", binaryName)
-	return 1
+	return 2
 }
 
 // runMigrate runs database schema migrations (migrate subcommand).
@@ -921,7 +923,7 @@ func runSchedulerSubcmd(args []string) int {
 			fmt.Fprintln(os.Stderr, "Usage: caswhois scheduler run <task-id>")
 			return 1
 		}
-		if err := sched.RunTaskNow(taskArgs[0]); err != nil {
+		if err := sched.RunTaskNowCLI(taskArgs[0]); err != nil {
 			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			return 1
 		}
@@ -1170,7 +1172,7 @@ func printHelp(binaryName string) {
 	fmt.Printf("      --debug                       Enable debug mode\n")
 	fmt.Printf("      --i2p[=BOOL]                  Enable I2P eepsite (also accepts --i2p=false)\n")
 	fmt.Printf("      --color {auto|yes|no}         Color output (default: auto)\n")
-	fmt.Printf("      --lang CODE                   Language for output (default: auto)\n\n")
+	fmt.Printf("      --lang CODE                   Language for output: %s (default: auto)\n\n", strings.Join(i18n.SupportedLanguages(), "/"))
 	fmt.Printf("Service Management:\n")
 	fmt.Printf("      --service CMD                 Service management (--install|--uninstall|--disable|start|stop|restart|reload|status|--help)\n\n")
 	fmt.Printf("Maintenance:\n")

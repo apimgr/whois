@@ -29,7 +29,9 @@ func openTasksDB(t *testing.T) *sql.DB {
 		next_run   DATETIME,
 		run_count  INTEGER NOT NULL DEFAULT 0,
 		fail_count INTEGER NOT NULL DEFAULT 0,
-		enabled    INTEGER NOT NULL DEFAULT 1
+		enabled    INTEGER NOT NULL DEFAULT 1,
+		locked_by  TEXT,
+		locked_at  INTEGER
 	)`)
 	if err != nil {
 		t.Fatalf("create scheduler_tasks: %v", err)
@@ -118,6 +120,13 @@ func TestRegisterBuiltInTasks_IDs(t *testing.T) {
 		if _, err := s.GetTask(id); err != nil {
 			t.Errorf("built-in task %q not registered: %v", id, err)
 		}
+	}
+	logRotation, err := s.GetTask("log_rotation")
+	if err != nil {
+		t.Fatalf("get log_rotation: %v", err)
+	}
+	if !logRotation.UTC {
+		t.Error("log_rotation must use UTC regardless of the scheduler timezone")
 	}
 }
 
@@ -376,7 +385,8 @@ func TestTaskHealthCheck_ClosedDB(t *testing.T) {
 		id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', schedule TEXT NOT NULL DEFAULT '',
 		last_run DATETIME, last_status TEXT NOT NULL DEFAULT '', last_error TEXT NOT NULL DEFAULT '',
 		next_run DATETIME, run_count INTEGER NOT NULL DEFAULT 0,
-		fail_count INTEGER NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 1
+		fail_count INTEGER NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 1,
+		locked_by TEXT, locked_at INTEGER
 	)`)
 	if err != nil {
 		t.Fatalf("create table: %v", err)

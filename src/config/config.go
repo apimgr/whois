@@ -207,13 +207,25 @@ type LimitsConfig struct {
 // WebConfig holds top-level web-layer settings (AI.md PART 16).
 // In server.yml this lives under the top-level web: key (sibling to server:).
 type WebConfig struct {
-	UI UIConfig `yaml:"ui"`
+	UI      UIConfig         `yaml:"ui"`
+	Headers WebHeadersConfig `yaml:"headers"`
 	// Security holds public coordinated-disclosure settings (AI.md PART 11).
 	Security WebSecurityConfig `yaml:"security"`
 	// Footer holds footer customization settings (AI.md PART 16 — web.footer.*).
 	Footer FooterConfig `yaml:"footer"`
 	// Announcements holds site-wide announcement banner settings (AI.md PART 16 — web.announcements.*).
 	Announcements AnnouncementConfig `yaml:"announcements"`
+}
+
+type WebHeadersConfig struct {
+	NEL NELConfig `yaml:"nel"`
+}
+
+type NELConfig struct {
+	Enabled           bool    `yaml:"enabled"`
+	MaxAgeSeconds     int     `yaml:"max_age_seconds"`
+	IncludeSubdomains bool    `yaml:"include_subdomains"`
+	SampleRate        float64 `yaml:"sample_rate"`
 }
 
 type UIConfig struct {
@@ -275,6 +287,16 @@ type AnnouncementMessage struct {
 type ConfigFile struct {
 	Server ServerConfig `yaml:"server"`
 	Web    WebConfig    `yaml:"web"`
+	CLI    CLIConfig    `yaml:"cli"`
+}
+
+type CLIConfig struct {
+	BinaryDownload CLIBinaryDownloadConfig `yaml:"binary_download"`
+}
+
+type CLIBinaryDownloadConfig struct {
+	Dir         string `yaml:"dir"`
+	RequireAuth bool   `yaml:"require_auth"`
 }
 
 // CompressionConfig holds response compression settings (AI.md PART 12).
@@ -294,7 +316,7 @@ type TrustedProxiesConfig struct {
 // I18nConfig holds internationalization settings (AI.md PART 12).
 type I18nConfig struct {
 	DefaultLanguage string   `yaml:"default_language"`
-	Supported       []string `yaml:"supported"`
+	Supported       []string `yaml:"available_languages"`
 }
 
 var requiredI18nLanguages = []string{"en", "es", "fr", "ar", "de", "it"}
@@ -380,7 +402,8 @@ type UpdateConfig struct {
 	// eligible for the update_check task once it is this many days old.
 	// 0 = adopt releases immediately. Manual `--update check`/`--update yes`
 	// always ignore this window.
-	DeferDays int `yaml:"defer_days"`
+	DeferDays     int    `yaml:"defer_days"`
+	CLIMinVersion string `yaml:"cli_min_version"`
 }
 
 // MaintenanceSelfHealingConfig controls automatic recovery from critical
@@ -421,6 +444,7 @@ type MaintenanceConfig struct {
 
 // TorConfig holds Tor hidden service settings (AI.md PART 31 — server.tor.*).
 type TorConfig struct {
+	Expose     bool   `yaml:"expose"`
 	Binary     string `yaml:"binary"`
 	UseNetwork bool   `yaml:"use_network"`
 	// AllowUserPreference enables SOCKS proxy port so end-users can route their
@@ -468,33 +492,6 @@ type PrivacyConfig struct {
 	Cookies    CookieCategories `yaml:"cookies"`
 	ThirdParty ThirdPartyConfig `yaml:"third_party"`
 }
-
-const (
-	privacyDataUsage = `**Your data is used solely to:**
-
-- **Provide the service:** Authentication, core functionality
-- **Improve the experience:** Performance optimization, bug fixes, feature improvements
-- **Ensure security:** Prevent abuse, detect fraud, protect the service
-- **Communicate:** Service updates, security alerts, and (with consent) product news
-
-**Your data is NEVER:**
-- Sold to third parties
-- Used for targeted advertising
-- Shared without your explicit consent (except as required by law)`
-
-	privacyDataUsageIfSold = `**Your data may be used to:**
-
-- **Provide the service:** Authentication, core functionality
-- **Improve the experience:** Performance optimization, bug fixes, feature improvements
-- **Ensure security:** Prevent abuse, detect fraud, protect the service
-- **Communicate:** Service updates, security alerts, and (with consent) product news
-- **Third-party sharing:** Your data may be shared with or sold to third parties for analytics, advertising, or other purposes as described below
-
-**Your rights:**
-- You can opt out of data sales with the CCPA opt-out on the preferences page (/server/preferences)
-- You can delete the resources you created at any time with your owner token, and request deletion of other data through the contact details on the privacy page
-- See "Your Rights" section below for details`
-)
 
 // DataPolicy controls data handling and CCPA compliance (AI.md PART 12).
 type DataPolicy struct {
@@ -595,11 +592,11 @@ func (p *PrivacyConfig) GetAnalyticsDescription() string {
 
 // GetDataUsageContent returns the privacy page data-usage section
 // appropriate for the Sold setting.
-func (p *PrivacyConfig) GetDataUsageContent() string {
+func (p *PrivacyConfig) GetDataUsageContent(language string) string {
 	if p.Data.Sold {
-		return privacyDataUsageIfSold
+		return i18n.Translate(language, "privacy.usage_content_if_sold")
 	}
-	return privacyDataUsage
+	return i18n.Translate(language, "privacy.usage_content")
 }
 
 // IsCCPAApplicable returns true if CCPA "Do Not Sell" disclosure is required.
@@ -661,6 +658,16 @@ type HelpPageConfig struct {
 	MCP     string `yaml:"mcp"`
 }
 
+// DefaultMCPHelpContent documents the WHOIS tools available to MCP clients.
+const DefaultMCPHelpContent = `## Example prompts
+
+- "Look up google.com and summarize the registrar, creation and expiry dates, nameservers, and lookup source." Use **whoisLookup** for automatic query detection, or **domainLookup**, **ipLookup**, or **asnLookup** when the query type is known. RDAP is preferred, with WHOIS fallback; successful results are stored in the local dataset and may be served from cache.
+- "Check whether 8.8.8.8 is a valid lookup query without contacting an upstream registry." Use **validateQuery** for syntax checks; it does not perform a lookup.
+- "Search the local dataset for records registered to Google LLC." Use **ownerSearch** with the owner query parameter. It searches locally stored registrant name, organization, and email fields and does not make an upstream query.
+- "Show the supported registry servers and current service statistics." Use **listWhoisServers** and **getStats** for public service information. Use **getHealth** for the public health check.
+
+Operator-token tools include **bulkLookup** for batches of up to 100 queries, **listSchedulerTasks** for scheduler status, **runSchedulerTask** to trigger one task, **listBackups** for backup status, and **createBackup** to start a backup. These tools are hidden from owner tokens. MCP exposes tools only; this project does not publish MCP resources or prompts.`
+
 // CacheConfig holds cache backend settings (AI.md PART 12 — server.cache.*).
 // Cache is optional and defaults to in-process memory; Valkey/Redis is
 // supported for persistence across restarts.
@@ -689,19 +696,39 @@ type CacheConfig struct {
 
 // MetricsConfig holds Prometheus metrics settings (AI.md PART 20 — server.metrics.*).
 type MetricsConfig struct {
-	Enabled        bool   `yaml:"enabled"`
-	Endpoint       string `yaml:"endpoint"`
-	IncludeSystem  bool   `yaml:"include_system"`
-	IncludeRuntime bool   `yaml:"include_runtime"`
-	// Token is the optional Bearer token required to scrape /metrics.
-	// Empty = no auth (rely on firewall).
-	Token string `yaml:"token"`
+	Enabled        bool              `yaml:"enabled"`
+	Endpoint       string            `yaml:"endpoint"`
+	IncludeSystem  bool              `yaml:"include_system"`
+	IncludeRuntime bool              `yaml:"include_runtime"`
+	Root           MetricsRootConfig `yaml:"root"`
+	Auth           MetricsAuthConfig `yaml:"auth"`
+	Loki           MetricsLokiConfig `yaml:"loki"`
 	// DurationBuckets are the Prometheus histogram buckets (seconds) used for
 	// request/task duration metrics. Empty = built-in PART 20 defaults.
 	DurationBuckets []float64 `yaml:"duration_buckets"`
 	// SizeBuckets are the Prometheus histogram buckets (bytes) used for
 	// request/response size metrics. Empty = built-in PART 20 defaults.
 	SizeBuckets []float64 `yaml:"size_buckets"`
+}
+
+type MetricsRootConfig struct {
+	Enabled bool `yaml:"enabled"`
+}
+
+type MetricsAuthConfig struct {
+	AllowUnauthenticated bool          `yaml:"allow_unauthenticated"`
+	Tokens               MetricsTokens `yaml:"tokens"`
+}
+
+type MetricsTokens struct {
+	Prometheus string `yaml:"prometheus"`
+	Grafana    string `yaml:"grafana"`
+	Loki       string `yaml:"loki"`
+}
+
+type MetricsLokiConfig struct {
+	MaxEntries int    `yaml:"max_entries"`
+	MaxAge     string `yaml:"max_age"`
 }
 
 // DatabaseConfig holds database connection settings (AI.md PART 10 — server.database.*).
@@ -885,6 +912,7 @@ type NotificationsConfig struct {
 type TaskConfig struct {
 	// Schedule is a cron expression overriding the task's built-in schedule.
 	Schedule string `yaml:"schedule"`
+	Timeout  string `yaml:"timeout"`
 	// Enabled overrides whether the task runs. Persisted enable/disable state
 	// (via the "scheduler enable/disable" CLI or scheduler_tasks table) wins
 	// after first run.
@@ -981,10 +1009,11 @@ type ServerConfig struct {
 	BaseURL string `yaml:"baseurl"`
 
 	// Path settings.
-	ConfigDir string `yaml:"config_dir"`
-	DataDir   string `yaml:"data_dir"`
-	LogDir    string `yaml:"log_dir"`
-	CacheDir  string `yaml:"cache_dir"`
+	ConfigDir        string   `yaml:"config_dir"`
+	DataDir          string   `yaml:"data_dir"`
+	LogDir           string   `yaml:"log_dir"`
+	CacheDir         string   `yaml:"cache_dir"`
+	GeneratedSecrets []string `yaml:"-"`
 	// Database settings (AI.md PART 10 — server.database.*)
 	Database DatabaseConfig `yaml:"database"`
 	// Security secrets are loaded from secrets.yml and never written to server.yml.
@@ -1006,6 +1035,7 @@ type ServerConfig struct {
 	// Web is populated from the top-level web: key by ConfigFile;
 	// stored here so handlers can access it via s.config.Web.
 	Web WebConfig `yaml:"-"`
+	CLI CLIConfig `yaml:"-"`
 
 	// Request size and timeout limits (AI.md PART 12)
 	Limits LimitsConfig `yaml:"limits"`
@@ -1104,6 +1134,7 @@ func Default() *ServerConfig {
 		tagline = envTagline
 	}
 	return &ServerConfig{
+		Web:      WebConfig{Headers: WebHeadersConfig{NEL: NELConfig{Enabled: true, MaxAgeSeconds: 2592000, IncludeSubdomains: true, SampleRate: 1.0}}},
 		Security: SecurityConfig{EncryptionKeyVersion: 1, Reports: SecurityReportsConfig{RetentionDays: 365}},
 		// Port 0 triggers random selection in range 64000-64999 on first run
 		Port:       0,
@@ -1200,12 +1231,12 @@ func Default() *ServerConfig {
 			ExemptPaths: []string{},
 		},
 		Metrics: MetricsConfig{
-			Enabled:        true,
-			Endpoint:       "/metrics",
-			IncludeSystem:  true,
-			IncludeRuntime: true,
-			// No token by default — restrict by firewall
-			Token:           "",
+			Enabled:         true,
+			Endpoint:        "/metrics",
+			IncludeSystem:   true,
+			IncludeRuntime:  true,
+			Root:            MetricsRootConfig{Enabled: true},
+			Loki:            MetricsLokiConfig{MaxEntries: 1000, MaxAge: "1h"},
 			DurationBuckets: []float64{0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10},
 			SizeBuckets:     []float64{100, 1000, 10000, 100000, 1000000, 10000000},
 		},
@@ -1407,7 +1438,7 @@ func Default() *ServerConfig {
 				Antispam:       AntispamConfig{Honeypot: true, MinFillSeconds: 3, MaxAgeSeconds: 43200, PerIP: 5, PerEmail: 3, Global: 60, Window: "1h", MaxLinks: 10, RejectMarkup: true, BlockedWords: []string{}, BlockedEmailDomains: []string{}},
 				SuccessMessage: "Thank you for your message. We'll respond soon.",
 			},
-			Help: HelpPageConfig{Content: ""},
+			Help: HelpPageConfig{Content: "", MCP: DefaultMCPHelpContent},
 		},
 		Logs: DefaultLogsConfig(),
 		Scheduler: SchedulerConfig{
@@ -1501,7 +1532,7 @@ func LoadServerConfig(configDir string) (*ServerConfig, error) {
 	// Parse YAML — server.yml uses a top-level server: wrapper (AI.md PART 5).
 	// The web: sibling section is merged into cfg.Web after unmarshaling.
 	cfgDefault := Default()
-	cf := ConfigFile{Server: *cfgDefault}
+	cf := ConfigFile{Server: *cfgDefault, Web: cfgDefault.Web}
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	if err := decoder.Decode(&cf); err != nil {
 		return nil, fmt.Errorf("failed to parse config: %w", err)
@@ -1521,8 +1552,15 @@ func LoadServerConfig(configDir string) (*ServerConfig, error) {
 	}
 	// Propagate web: section into ServerConfig so handlers can access cfg.Web.
 	cfg.Web = cf.Web
+	cfg.CLI = cf.CLI
+	if cfg.CLI.BinaryDownload.Dir == "" {
+		cfg.CLI.BinaryDownload.Dir = filepath.Join(cfg.DataDir, "cli")
+	}
 	if migrationErr := migrateConfigLayout(configDir); migrationErr != nil {
 		fmt.Printf("WARNING: config area migration skipped: %v\n", migrationErr)
+	}
+	if err := ensureDefaultPagesConfig(configDir, cfg.Pages.Help.MCP); err != nil {
+		return nil, fmt.Errorf("create default pages config: %w", err)
 	}
 	serverToken := cfg.ServerToken
 	serverEncryptionKey := cfg.Security.EncryptionKey
@@ -1539,6 +1577,19 @@ func LoadServerConfig(configDir string) (*ServerConfig, error) {
 	}
 	if secretEncryptionKey != "" {
 		cfg.Security.EncryptionKey = secretEncryptionKey
+	}
+	metricTokens, metricErr := readMetricsTokens(secretsPath)
+	if metricErr != nil {
+		fmt.Printf("WARNING: ignoring invalid secrets.yml metrics tokens: %v\n", metricErr)
+	}
+	if metricTokens.Prometheus != "" {
+		cfg.Metrics.Auth.Tokens.Prometheus = metricTokens.Prometheus
+	}
+	if metricTokens.Grafana != "" {
+		cfg.Metrics.Auth.Tokens.Grafana = metricTokens.Grafana
+	}
+	if metricTokens.Loki != "" {
+		cfg.Metrics.Auth.Tokens.Loki = metricTokens.Loki
 	}
 	if serverToken != "" || serverEncryptionKey != "" {
 		if saveErr := cfg.SaveSecrets(configDir); saveErr != nil {
@@ -1567,6 +1618,7 @@ func LoadServerConfig(configDir string) (*ServerConfig, error) {
 			return nil, fmt.Errorf("generate server token: %w", err)
 		}
 		cfg.ServerToken = tok
+		cfg.GeneratedSecrets = append(cfg.GeneratedSecrets, "server.token")
 		fmt.Printf("Generated operator token: %s\n", tok)
 		// Persist the token to secrets.yml; Save also removes a legacy server.yml copy.
 		if saveErr := cfg.SaveSecrets(configDir); saveErr != nil {
@@ -1582,15 +1634,43 @@ func LoadServerConfig(configDir string) (*ServerConfig, error) {
 			return nil, fmt.Errorf("generate encryption key: %w", err)
 		}
 		cfg.Security.EncryptionKey = secret
+		cfg.GeneratedSecrets = append(cfg.GeneratedSecrets, "server.security.encryption_key")
 		if saveErr := cfg.SaveSecrets(configDir); saveErr != nil {
 			return nil, fmt.Errorf("persist encryption key: %w", saveErr)
 		}
 	}
-	webhookSecretsChanged, err := ensureWebhookSecrets(cfg)
+	metricsSecretsChanged := false
+	for _, item := range []struct {
+		key   string
+		token *string
+	}{
+		{key: "prometheus", token: &cfg.Metrics.Auth.Tokens.Prometheus},
+		{key: "grafana", token: &cfg.Metrics.Auth.Tokens.Grafana},
+		{key: "loki", token: &cfg.Metrics.Auth.Tokens.Loki},
+	} {
+		token := item.token
+		if *token != "" {
+			continue
+		}
+		generated, err := GenerateMetricsToken()
+		if err != nil {
+			return nil, fmt.Errorf("generate metrics service token: %w", err)
+		}
+		*token = generated
+		cfg.GeneratedSecrets = append(cfg.GeneratedSecrets, "server.metrics.auth.tokens."+item.key)
+		metricsSecretsChanged = true
+	}
+	if metricsSecretsChanged {
+		if saveErr := cfg.SaveSecrets(configDir); saveErr != nil {
+			return nil, fmt.Errorf("persist metrics service tokens: %w", saveErr)
+		}
+	}
+	webhookSecrets, err := ensureWebhookSecrets(cfg)
 	if err != nil {
 		return nil, err
 	}
-	if webhookSecretsChanged {
+	cfg.GeneratedSecrets = append(cfg.GeneratedSecrets, webhookSecrets...)
+	if len(webhookSecrets) > 0 {
 		if saveErr := cfg.SaveSecrets(configDir); saveErr != nil {
 			return nil, fmt.Errorf("persist contact webhook secrets: %w", saveErr)
 		}
@@ -1604,38 +1684,43 @@ func LoadServerConfig(configDir string) (*ServerConfig, error) {
 	return cfg, nil
 }
 
-func ensureWebhookSecrets(cfg *ServerConfig) (bool, error) {
+func ensureWebhookSecrets(cfg *ServerConfig) ([]string, error) {
 	if cfg == nil {
-		return false, nil
+		return nil, nil
 	}
-	roles := []*ContactRoleConfig{&cfg.Contact.Admin, &cfg.Contact.Security, &cfg.Contact.Abuse, &cfg.Contact.General}
-	changed := false
+	roles := []struct {
+		name string
+		cfg  *ContactRoleConfig
+	}{{"admin", &cfg.Contact.Admin}, {"security", &cfg.Contact.Security}, {"abuse", &cfg.Contact.Abuse}, {"general", &cfg.Contact.General}}
+	var generated []string
 	for _, role := range roles {
-		webhooks := &role.Webhooks
+		roleConfig := role.cfg
+		webhooks := &roleConfig.Webhooks
 		for _, item := range []struct {
+			name   string
 			url    *string
 			secret *string
 		}{
-			{&webhooks.Telegram, &webhooks.TelegramSecret},
-			{&webhooks.Discord, &webhooks.DiscordSecret},
-			{&webhooks.Slack, &webhooks.SlackSecret},
-			{&webhooks.Mattermost, &webhooks.MattermostSecret},
-			{&webhooks.Pushover, &webhooks.PushoverSecret},
-			{&webhooks.Gotify, &webhooks.GotifySecret},
-			{&webhooks.Generic, &webhooks.GenericSecret},
+			{"telegram", &webhooks.Telegram, &webhooks.TelegramSecret},
+			{"discord", &webhooks.Discord, &webhooks.DiscordSecret},
+			{"slack", &webhooks.Slack, &webhooks.SlackSecret},
+			{"mattermost", &webhooks.Mattermost, &webhooks.MattermostSecret},
+			{"pushover", &webhooks.Pushover, &webhooks.PushoverSecret},
+			{"gotify", &webhooks.Gotify, &webhooks.GotifySecret},
+			{"generic", &webhooks.Generic, &webhooks.GenericSecret},
 		} {
 			if strings.TrimSpace(*item.url) == "" || strings.TrimSpace(*item.secret) != "" {
 				continue
 			}
 			secret, err := GenerateWebhookSecret()
 			if err != nil {
-				return false, fmt.Errorf("generate contact webhook secret: %w", err)
+				return nil, fmt.Errorf("generate contact webhook secret: %w", err)
 			}
 			*item.secret = secret
-			changed = true
+			generated = append(generated, "server.contact."+role.name+".webhooks."+item.name+"_secret")
 		}
 	}
-	return changed, nil
+	return generated, nil
 }
 
 func yamlHasI2PEnabled(data []byte) bool {
@@ -2096,6 +2181,29 @@ func readOperatorToken(path string) (string, error) {
 		return "", fmt.Errorf("parse secrets file: %w", err)
 	}
 	return secrets.Server.Token, nil
+}
+
+func readMetricsTokens(path string) (MetricsTokens, error) {
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return MetricsTokens{}, nil
+	}
+	if err != nil {
+		return MetricsTokens{}, fmt.Errorf("read secrets file: %w", err)
+	}
+	var secrets struct {
+		Server struct {
+			Metrics struct {
+				Auth struct {
+					Tokens MetricsTokens `yaml:"tokens"`
+				} `yaml:"auth"`
+			} `yaml:"metrics"`
+		} `yaml:"server"`
+	}
+	if err := yaml.Unmarshal(data, &secrets); err != nil {
+		return MetricsTokens{}, fmt.Errorf("parse secrets file: %w", err)
+	}
+	return secrets.Server.Metrics.Auth.Tokens, nil
 }
 
 // ReadOperatorToken reads the existing operator token without creating or

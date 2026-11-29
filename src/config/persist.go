@@ -41,7 +41,7 @@ func (c *ServerConfig) Save(configDir string) error {
 	if err != nil {
 		return err
 	}
-	cf := ConfigFile{Server: *c, Web: c.Web}
+	cf := ConfigFile{Server: *c, Web: c.Web, CLI: c.CLI}
 	b, err := yaml.Marshal(cf)
 	if err != nil {
 		return err
@@ -90,6 +90,13 @@ func (c *ServerConfig) Save(configDir string) error {
 			areas["branding"]["web"] = map[string]any{"ui": ui}
 		}
 	}
+	cli, _ := doc["cli"].(map[string]any)
+	if len(cli) > 0 {
+		if areas["maintenance"] == nil {
+			areas["maintenance"] = map[string]any{}
+		}
+		areas["maintenance"]["cli"] = cli
+	}
 	for area, body := range areas {
 		data, e := yaml.Marshal(body)
 		if e != nil {
@@ -107,6 +114,7 @@ func marshalNodeConfig(c *ServerConfig) ([]byte, error) {
 	copy.ServerToken = ""
 	copy.Security.EncryptionKey = ""
 	copy.Pages.Contact.CaptchaSecretKey = ""
+	copy.Metrics.Auth.Tokens = MetricsTokens{}
 	b, err := yaml.Marshal(ConfigFile{Server: copy})
 	if err != nil {
 		return nil, err

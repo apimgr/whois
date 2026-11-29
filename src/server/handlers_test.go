@@ -55,6 +55,7 @@ func newTestServer(t *testing.T) *Server {
 	})
 	return &Server{
 		config:             cfg,
+		rateLimitHMACKey:   []byte("server-test-rate-limit-key"),
 		cache:              cache.NewMemoryCache(1*1024*1024, 5*time.Minute),
 		ratelimit:          readLimit,
 		writeLimiter:       writeLimit,

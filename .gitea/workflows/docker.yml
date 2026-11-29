@@ -5,8 +5,11 @@ on:
     branches: [main]
     tags:
       - 'v*'
-      - '*.*.*'
       - '*-beta'
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.claude/**'
   schedule:
     - cron: '0 4 * * *'
   workflow_dispatch:
@@ -64,7 +67,7 @@ jobs:
             echo "OFFICIAL_SITE=${{ secrets.OFFICIAL_SITE }}" >> $GITEA_ENV
           fi
           echo "YYMM=$(date +"%y%m")" >> $GITEA_ENV
-          if [[ "${{ gitea.ref }}" == refs/tags/* ]]; then
+          if [[ "${{ gitea.ref }}" == refs/tags/v* ]]; then
             VERSION="${GITEA_REF_NAME}"
             # Strip 'v' prefix
             echo "VERSION=${VERSION#v}" >> $GITEA_ENV
@@ -88,11 +91,9 @@ jobs:
             TAGS="$TAGS,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.VERSION }}"
             TAGS="$TAGS,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest"
             TAGS="$TAGS,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ env.YYMM }}"
-          else
-            # Beta branch also gets beta tag
-            if [[ "${{ gitea.ref }}" == refs/heads/beta ]]; then
-              TAGS="$TAGS,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:beta"
-            fi
+          elif [[ "${{ gitea.ref }}" == refs/tags/*-beta ]]; then
+            # A beta tag gets the rolling beta alias.
+            TAGS="$TAGS,${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:beta"
           fi
 
           echo "tags=$TAGS" >> $GITEA_OUTPUT
@@ -146,7 +147,7 @@ jobs:
 
   build-devel:
     runs-on: ubuntu-26.04
-    if: gitea.event_name == 'schedule' || gitea.event_name == 'workflow_dispatch' || (gitea.event_name == 'push' && gitea.ref == 'refs/heads/main')
+    if: (gitea.event_name == 'schedule' || gitea.event_name == 'workflow_dispatch' || gitea.event_name == 'push') && (gitea.ref == 'refs/heads/main')
     permissions:
       contents: read
       packages: write

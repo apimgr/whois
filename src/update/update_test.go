@@ -816,17 +816,17 @@ func TestPerformUpdate_CheckForUpdatesError(t *testing.T) {
 // TestDownloadBinary_HappyPath verifies downloadBinary creates an executable temp file.
 func TestDownloadBinary_HappyPath(t *testing.T) {
 	content := []byte("binary content here")
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(content)
 	}))
 	defer srv.Close()
 
-	path, err := downloadBinary(srv.URL + "/caswhois-linux-amd64")
+	path, err := downloadBinaryWithClient(srv.URL+"/caswhois-linux-amd64", srv.Client())
 	if err != nil {
 		t.Fatalf("downloadBinary: %v", err)
 	}
-	defer func() { _ = os.Remove(path) }()
+	defer cleanupDownloadedBinary(path)
 
 	info, err := os.Stat(path)
 	if err != nil {
@@ -850,12 +850,12 @@ func TestDownloadBinary_HappyPath(t *testing.T) {
 
 // TestDownloadBinary_404 verifies downloadBinary returns error on 404.
 func TestDownloadBinary_404(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 	}))
 	defer srv.Close()
 
-	_, err := downloadBinary(srv.URL + "/nonexistent-binary")
+	_, err := downloadBinaryWithClient(srv.URL+"/nonexistent-binary", srv.Client())
 	if err == nil {
 		t.Error("downloadBinary on 404 expected error, got nil")
 	}
@@ -863,12 +863,12 @@ func TestDownloadBinary_404(t *testing.T) {
 
 // TestDownloadBinary_ServerError verifies downloadBinary returns error on 500.
 func TestDownloadBinary_ServerError(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer srv.Close()
 
-	_, err := downloadBinary(srv.URL + "/error-binary")
+	_, err := downloadBinaryWithClient(srv.URL+"/error-binary", srv.Client())
 	if err == nil {
 		t.Error("downloadBinary on 500 expected error, got nil")
 	}
@@ -1203,25 +1203,26 @@ func TestReleaseJSONRoundTrip(t *testing.T) {
 
 func TestCheckCLIUpdates_NewerVersionAvailable(t *testing.T) {
 	platformKey := fmt.Sprintf("%s-%s", runtime.GOOS, runtime.GOARCH)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/autodiscover" {
 			http.NotFound(w, r)
 			return
 		}
-		resp := AutodiscoverResponse{
-			APIVersion: "v1",
-			BaseURL:    "http://" + r.Host,
+		resp := autodiscoverEnvelope{OK: true, Data: AutodiscoverResponse{
+			API:     AutodiscoverAPI{CurrentVersion: "v1"},
+			URLs:    []string{"https://" + r.Host},
+			Version: "v2.0.0",
 			CLIVersions: map[string]CLIBinaryInfo{
 				platformKey: {Version: "v2.0.0", SHA256: strings.Repeat("a", 64)},
 			},
 			CLIMinVersion: "v1.0.0",
-		}
+		}}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(resp)
 	}))
 	defer srv.Close()
 
-	info, err := CheckCLIUpdates(srv.URL, "v1.0.0")
+	info, err := checkCLIUpdates(srv.URL, "v1.0.0", srv.Client())
 	if err != nil {
 		t.Fatalf("CheckCLIUpdates: %v", err)
 	}
@@ -1236,23 +1237,52 @@ func TestCheckCLIUpdates_NewerVersionAvailable(t *testing.T) {
 	}
 }
 
+func TestCheckCLIUpdates_RejectsMissingOrMalformedChecksum(t *testing.T) {
+	platformKey := fmt.Sprintf("%s-%s", runtime.GOOS, runtime.GOARCH)
+	for _, checksum := range []string{"", "not-a-checksum", strings.Repeat("a", 63)} {
+		t.Run(fmt.Sprintf("checksum_%d", len(checksum)), func(t *testing.T) {
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				resp := autodiscoverEnvelope{OK: true, Data: AutodiscoverResponse{
+					API:  AutodiscoverAPI{CurrentVersion: "v1"},
+					URLs: []string{"https://" + r.Host},
+					CLIVersions: map[string]CLIBinaryInfo{
+						platformKey: {Version: "v2.0.0", SHA256: checksum},
+					},
+				}}
+				_ = json.NewEncoder(w).Encode(resp)
+			}))
+			defer srv.Close()
+
+			if _, err := checkCLIUpdates(srv.URL, "v1.0.0", srv.Client()); err == nil || !strings.Contains(err.Error(), "invalid CLI SHA-256 checksum") {
+				t.Fatalf("checkCLIUpdates error = %v, want invalid checksum error", err)
+			}
+		})
+	}
+}
+
+func TestCheckCLIUpdates_PublicEntryRequiresHTTPS(t *testing.T) {
+	if _, err := CheckCLIUpdates("http://updates.example.test", "v1.0.0"); err == nil || !strings.Contains(err.Error(), "secure server URL required") {
+		t.Fatalf("CheckCLIUpdates over HTTP error = %v, want HTTPS enforcement error", err)
+	}
+}
+
 func TestCheckCLIUpdates_AlreadyUpToDate(t *testing.T) {
 	platformKey := fmt.Sprintf("%s-%s", runtime.GOOS, runtime.GOARCH)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		resp := AutodiscoverResponse{
-			APIVersion: "v1",
-			BaseURL:    "http://" + r.Host,
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		resp := autodiscoverEnvelope{OK: true, Data: AutodiscoverResponse{
+			API:  AutodiscoverAPI{CurrentVersion: "v1"},
+			URLs: []string{"https://" + r.Host},
 			CLIVersions: map[string]CLIBinaryInfo{
 				platformKey: {Version: "v1.0.0", SHA256: strings.Repeat("b", 64)},
 			},
 			CLIMinVersion: "v1.0.0",
-		}
+		}}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(resp)
 	}))
 	defer srv.Close()
 
-	info, err := CheckCLIUpdates(srv.URL, "v1.0.0")
+	info, err := checkCLIUpdates(srv.URL, "v1.0.0", srv.Client())
 	if err != nil {
 		t.Fatalf("CheckCLIUpdates: %v", err)
 	}
@@ -1262,49 +1292,49 @@ func TestCheckCLIUpdates_AlreadyUpToDate(t *testing.T) {
 }
 
 func TestCheckCLIUpdates_ServerError(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
 	defer srv.Close()
 
-	_, err := CheckCLIUpdates(srv.URL, "v1.0.0")
+	_, err := checkCLIUpdates(srv.URL, "v1.0.0", srv.Client())
 	if err == nil {
 		t.Error("CheckCLIUpdates with server error expected error, got nil")
 	}
 }
 
 func TestCheckCLIUpdates_NoPlatformBinary(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		resp := AutodiscoverResponse{
-			APIVersion: "v1",
-			BaseURL:    "http://" + r.Host,
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		resp := autodiscoverEnvelope{OK: true, Data: AutodiscoverResponse{
+			API:  AutodiscoverAPI{CurrentVersion: "v1"},
+			URLs: []string{"https://" + r.Host},
 			CLIVersions: map[string]CLIBinaryInfo{
 				"plan9-mips64": {Version: "v2.0.0", SHA256: "abc"},
 			},
 			CLIMinVersion: "v1.0.0",
-		}
+		}}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(resp)
 	}))
 	defer srv.Close()
 
-	_, err := CheckCLIUpdates(srv.URL, "v1.0.0")
-	if err == nil {
-		t.Error("CheckCLIUpdates with no platform binary expected error, got nil")
+	info, err := checkCLIUpdates(srv.URL, "v1.0.0", srv.Client())
+	if err != nil {
+		t.Fatalf("CheckCLIUpdates with no published platform binary: %v", err)
 	}
-	if !strings.Contains(err.Error(), "no CLI binary available") {
-		t.Errorf("error = %q, want 'no CLI binary available' message", err.Error())
+	if info.Available || info.LatestVersion != "" {
+		t.Errorf("no platform binary returned update info %#v, want no update", info)
 	}
 }
 
 func TestCheckCLIUpdates_InvalidJSON(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = fmt.Fprint(w, "not valid json {{{")
 	}))
 	defer srv.Close()
 
-	_, err := CheckCLIUpdates(srv.URL, "v1.0.0")
+	_, err := checkCLIUpdates(srv.URL, "v1.0.0", srv.Client())
 	if err == nil {
 		t.Error("CheckCLIUpdates with invalid JSON expected error, got nil")
 	}
@@ -1313,27 +1343,9 @@ func TestCheckCLIUpdates_InvalidJSON(t *testing.T) {
 // --- PerformCLIUpdate tests --------------------------------------------------
 
 func TestPerformCLIUpdate_AlreadyUpToDate(t *testing.T) {
-	platformKey := fmt.Sprintf("%s-%s", runtime.GOOS, runtime.GOARCH)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		resp := AutodiscoverResponse{
-			APIVersion: "v1",
-			BaseURL:    "http://" + r.Host,
-			CLIVersions: map[string]CLIBinaryInfo{
-				platformKey: {Version: "v1.0.0", SHA256: strings.Repeat("c", 64)},
-			},
-			CLIMinVersion: "v1.0.0",
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(resp)
-	}))
-	defer srv.Close()
-
-	err := PerformCLIUpdate(srv.URL, "v1.0.0")
-	if err == nil {
-		t.Error("PerformCLIUpdate when already up to date expected error, got nil")
-	}
-	if !strings.Contains(err.Error(), "already on latest version") {
-		t.Errorf("error = %q, want 'already on latest version' message", err.Error())
+	err := PerformCLIUpdate("http://updates.example.test", "v1.0.0")
+	if err == nil || !strings.Contains(err.Error(), "secure server URL required") {
+		t.Errorf("PerformCLIUpdate over HTTP error = %v, want HTTPS enforcement error", err)
 	}
 }
 
@@ -1353,8 +1365,8 @@ func TestPerformCLIUpdate_CheckError(t *testing.T) {
 
 func TestAutodiscoverResponse_JSONRoundTrip(t *testing.T) {
 	original := AutodiscoverResponse{
-		APIVersion: "v1",
-		BaseURL:    "https://example.com",
+		API:  AutodiscoverAPI{CurrentVersion: "v1"},
+		URLs: []string{"https://example.com"},
 		CLIVersions: map[string]CLIBinaryInfo{
 			"linux-amd64":  {Version: "v1.2.3", SHA256: strings.Repeat("a", 64)},
 			"darwin-arm64": {Version: "v1.2.3", SHA256: strings.Repeat("b", 64)},
@@ -1372,11 +1384,11 @@ func TestAutodiscoverResponse_JSONRoundTrip(t *testing.T) {
 		t.Fatalf("json.Unmarshal: %v", err)
 	}
 
-	if got.APIVersion != original.APIVersion {
-		t.Errorf("APIVersion = %q, want %q", got.APIVersion, original.APIVersion)
+	if got.API.CurrentVersion != original.API.CurrentVersion {
+		t.Errorf("API.CurrentVersion = %q, want %q", got.API.CurrentVersion, original.API.CurrentVersion)
 	}
-	if got.BaseURL != original.BaseURL {
-		t.Errorf("BaseURL = %q, want %q", got.BaseURL, original.BaseURL)
+	if len(got.URLs) != 1 || got.URLs[0] != original.URLs[0] {
+		t.Errorf("URLs = %v, want %v", got.URLs, original.URLs)
 	}
 	if len(got.CLIVersions) != 2 {
 		t.Errorf("CLIVersions count = %d, want 2", len(got.CLIVersions))

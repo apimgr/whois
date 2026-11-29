@@ -19,14 +19,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/apimgr/whois/src/config"
 	caslogger "github.com/apimgr/whois/src/logger"
 	"github.com/apimgr/whois/src/swagger"
 	"github.com/go-chi/chi/v5"
 )
 
 const mcpProtocolVersion = "2026-07-28"
-
-const defaultMCPProjectContent = `WHOIS lookups accept a domain, IPv4 or IPv6 address, or ASN. Use whoisLookup for automatic detection, or domainLookup, ipLookup, and asnLookup when the query type is known. validateQuery checks syntax without making an upstream request. ownerSearch searches the local lookup history and does not query registries. listWhoisServers and getStats return public service data. Operator credentials also expose bulkLookup, listSchedulerTasks, and listBackups. Lookups follow the configured endpoint limits and may return cached registry data.`
 
 type mcpHelpPageData struct {
 	translatablePageData
@@ -191,7 +190,7 @@ func filterMCPReadTools(tools []mcpTool) []mcpTool {
 func (s *Server) mcpHelpContent(r *http.Request) (string, string, string, []mcpTool, string) {
 	project := strings.TrimSpace(s.config.Pages.Help.MCP)
 	if project == "" {
-		project = defaultMCPProjectContent
+		project = config.DefaultMCPHelpContent
 	}
 	baseURL := s.BuildURL(r, s.config.APIBasePath()+"/server/mcp")
 	apiAlias := s.BuildURL(r, "/api/mcp")
@@ -207,7 +206,7 @@ func (s *Server) handleMCPHelpPage(w http.ResponseWriter, r *http.Request) {
 		ClaudeCommand: fmt.Sprintf("claude mcp add --transport http %s %s --header \"Authorization: Bearer $MCP_TOKEN\"", mcpShellQuote("caswhois"), mcpShellQuote(baseURL)),
 		ClientConfig:  fmt.Sprintf(`{"mcpServers":{"caswhois":{"type":"http","url":%q,"headers":{"Authorization":"Bearer $MCP_TOKEN"}}}}`, baseURL),
 		VerifyCommand: fmt.Sprintf("curl -X POST %s -H \"Authorization: Bearer $MCP_TOKEN\" -H %s -H %s -H %s -H %s --data %s", mcpShellQuote(baseURL), mcpShellQuote("Content-Type: application/json"), mcpShellQuote("Accept: application/json"), mcpShellQuote("MCP-Protocol-Version: "+mcpProtocolVersion), mcpShellQuote("Mcp-Method: tools/list"), mcpShellQuote(`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}`)),
-		Tools:         tools, Project: markdownToHTML(project),
+		Tools:         tools, Project: markdownToHTMLSection(project),
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := s.renderTemplate(mcpHelpTmpl, w, r, page); err != nil {
@@ -306,7 +305,11 @@ func (s *Server) mcpTools(r *http.Request, operator bool) []mcpTool {
 				}
 			}
 			annotations := map[string]any{"readOnlyHint": candidate.method == http.MethodGet, "destructiveHint": candidate.method == http.MethodDelete, "idempotentHint": candidate.method == http.MethodPut || candidate.method == http.MethodDelete}
-			tools = append(tools, mcpTool{Name: op.OperationID, Description: op.Description, InputSchema: map[string]any{"type": "object", "properties": properties, "required": required, "additionalProperties": false}, Annotations: annotations, Method: candidate.method, Path: apiBase + basePath, Properties: properties, PathArgs: paths, QueryArgs: queries, Required: required, Operator: operatorOnly})
+			description := strings.TrimSpace(op.Description)
+			if description == "" {
+				description = strings.TrimSpace(op.Summary)
+			}
+			tools = append(tools, mcpTool{Name: op.OperationID, Description: description, InputSchema: map[string]any{"type": "object", "properties": properties, "required": required, "additionalProperties": false}, Annotations: annotations, Method: candidate.method, Path: apiBase + basePath, Properties: properties, PathArgs: paths, QueryArgs: queries, Required: required, Operator: operatorOnly})
 		}
 	}
 	sort.Slice(tools, func(i, j int) bool { return tools[i].Name < tools[j].Name })

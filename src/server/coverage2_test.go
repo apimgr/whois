@@ -302,25 +302,25 @@ func TestGetPIDFilePath(t *testing.T) {
 	}
 }
 
-// TestHandleMetricsNoTokenServesMetrics verifies /metrics returns 200 when no token is configured.
-func TestHandleMetricsNoTokenServesMetrics(t *testing.T) {
+// TestHandleMetricsRequiresServiceToken verifies metrics is protected by default.
+func TestHandleMetricsRequiresServiceToken(t *testing.T) {
 	s := newTestServer(t)
-	s.config.Metrics.Token = ""
+	s.config.Metrics.Auth.Tokens.Prometheus = "metrics-test-token"
 
 	h := s.handleMetrics()
 	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, req)
 
-	if rr.Code != http.StatusOK {
-		t.Errorf("status = %d, want 200 for unauthenticated metrics", rr.Code)
+	if rr.Code != http.StatusUnauthorized {
+		t.Errorf("status = %d, want 401 without the service token", rr.Code)
 	}
 }
 
 // TestHandleMetricsWithTokenMissingAuth verifies /metrics returns 401 when token is required but missing.
 func TestHandleMetricsWithTokenMissingAuth(t *testing.T) {
 	s := newTestServer(t)
-	s.config.Metrics.Token = "secretmetrics"
+	s.config.Metrics.Auth.Tokens.Prometheus = "secretmetrics"
 
 	h := s.handleMetrics()
 	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
@@ -339,7 +339,7 @@ func TestHandleMetricsWithTokenMissingAuth(t *testing.T) {
 func TestHandleMetricsWithTokenValidAuth(t *testing.T) {
 	s := newTestServer(t)
 	tok := "secretmetrics"
-	s.config.Metrics.Token = tok
+	s.config.Metrics.Auth.Tokens.Prometheus = tok
 
 	h := s.handleMetrics()
 	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)

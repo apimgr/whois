@@ -882,15 +882,13 @@ func TestHandleAutodiscoverGet(t *testing.T) {
 	}
 
 	data := decodeDataMap(t, resp)
-	if data["api_version"] != "v9" {
-		t.Errorf("api_version = %v, want v9", data["api_version"])
+	api, ok := data["api"].(map[string]any)
+	if !ok || api["current_version"] != "v9" {
+		t.Errorf("api.current_version = %v, want v9", api)
 	}
-	versions, ok := data["api_versions"].([]any)
-	if !ok || len(versions) != 1 || versions[0] != "v9" {
-		t.Errorf("api_versions = %v, want [v9]", data["api_versions"])
-	}
-	if data["base_url"] == nil || data["base_url"] == "" {
-		t.Error("base_url missing from autodiscover response")
+	urls, ok := data["urls"].([]any)
+	if !ok || len(urls) == 0 || urls[0] != "http://localhost:8080" {
+		t.Errorf("urls = %v, want request origin first", data["urls"])
 	}
 }
 
@@ -910,6 +908,7 @@ func TestHandleAutodiscoverMethodNotAllowed(t *testing.T) {
 // TestHandleAutodiscoverXForwardedProto verifies X-Forwarded-Proto sets https in base_url.
 func TestHandleAutodiscoverXForwardedProto(t *testing.T) {
 	s := newTestServer(t)
+	s.config.TrustedProxies.Additional = []string{"192.0.2.1"}
 	req := httptest.NewRequest(http.MethodGet, "/api/autodiscover", nil)
 	req.Host = "example.com"
 	req.Header.Set("X-Forwarded-Proto", "https")
@@ -919,9 +918,9 @@ func TestHandleAutodiscoverXForwardedProto(t *testing.T) {
 
 	resp := decodeAPIResponse(t, rr.Body.String())
 	data := decodeDataMap(t, resp)
-	baseURL, _ := data["base_url"].(string)
-	if !strings.HasPrefix(baseURL, "https://") {
-		t.Errorf("base_url = %q, want https:// prefix when X-Forwarded-Proto: https", baseURL)
+	urls, _ := data["urls"].([]any)
+	if len(urls) == 0 || !strings.HasPrefix(urls[0].(string), "https://") {
+		t.Errorf("urls = %v, want trusted forwarded proto honored", urls)
 	}
 }
 

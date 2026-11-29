@@ -114,6 +114,12 @@ timeout -k 30 "$DOCKER_TIMEOUT" docker run --rm --no-healthcheck --name "$CONTAI
         chmod 0700 "$CONFIG_DIR" "$DATA_DIR" "$LOG_DIR"
         adduser -D -H -s /sbin/nologin "$INTERNAL_NAME"
         chown -R "$INTERNAL_NAME:$INTERNAL_NAME" "$TEST_ROOT"
+        cat >"$CONFIG_DIR/server.yml" <<'METRICS_TEST_CONFIG'
+server:
+  metrics:
+    auth:
+      allow_unauthenticated: true
+METRICS_TEST_CONFIG
         SERVER="/binaries/$INTERNAL_NAME"
         CLI="/binaries/$INTERNAL_NAME-cli"
         PORT=64580
@@ -241,7 +247,7 @@ timeout -k 30 "$DOCKER_TIMEOUT" docker run --rm --no-healthcheck --name "$CONTAI
         check "operator-only bulk route rejects invalid token" test "$(http_status -X POST -H 'Authorization: Bearer invalid' -H 'Content-Type: application/json' -d '{}' "$BASE/api/v1/whois/bulk")" = 401
         check "operator-only scheduler route accepts operator token" curl_checked -H "Authorization: Bearer $TOKEN" "$BASE/api/v1/server/schedulers"
         check "operator-only bulk route accepts operator token" operator_bulk
-        check "metrics endpoint" curl_checked "$BASE/metrics"
+        check "public metrics endpoint" curl_checked "$BASE/metrics"
         if [ "$FAILURES" -ne 0 ]; then
             echo "ERROR: $FAILURES Docker integration check(s) failed" >&2
             exit 1

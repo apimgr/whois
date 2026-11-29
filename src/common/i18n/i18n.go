@@ -4,6 +4,8 @@ import (
 	"embed"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -349,14 +351,47 @@ func FormatDate(value time.Time, lang string, zone ...*time.Location) string {
 	return localizedTime(value, lang, "format.date", "01/02/2006", zone)
 }
 
-// FormatTime formats a time with the locale's embedded reference layout.
-func FormatTime(value time.Time, lang string, zone ...*time.Location) string {
-	return localizedTime(value, lang, "format.time", "3:04 PM", zone)
+// FormatTime formats a time in UTC for Tor requests and in the configured
+// server timezone for ordinary requests.
+func FormatTime(r *http.Request, value time.Time, lang string) string {
+	zone := serverLocation()
+	if r != nil {
+		host := r.Host
+		if requestHost, _, err := strings.Cut(host, ":"); err {
+			host = requestHost
+		}
+		if strings.HasSuffix(strings.ToLower(host), ".onion") {
+			zone = time.UTC
+		}
+	}
+	return localizedTime(value, lang, "format.time", "3:04 PM", []*time.Location{zone})
 }
 
 // FormatDateTime formats a date and time with the locale's embedded layout.
 func FormatDateTime(value time.Time, lang string, zone ...*time.Location) string {
 	return localizedTime(value, lang, "format.datetime", "01/02/2006 3:04 PM", zone)
+}
+
+// FormatTimeInZone formats a time using an explicit IANA timezone. Invalid or
+// empty zones use the application default and never inherit the host timezone.
+func FormatTimeInZone(value time.Time, lang, zone string) string {
+	location, err := time.LoadLocation(zone)
+	if err != nil {
+		location = serverLocation()
+	}
+	return localizedTime(value, lang, "format.time", "3:04 PM", []*time.Location{location})
+}
+
+func serverLocation() *time.Location {
+	zone := strings.TrimSpace(os.Getenv("TZ"))
+	if zone == "" {
+		zone = "America/New_York"
+	}
+	location, err := time.LoadLocation(zone)
+	if err != nil {
+		location, _ = time.LoadLocation("America/New_York")
+	}
+	return location
 }
 
 // lookupKey traverses a nested map using dot-separated key segments.

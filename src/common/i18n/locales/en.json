@@ -67,7 +67,9 @@
     "mode": "Mode",
     "status": "Status",
     "checks": "Checks",
-    "check": {"unknown": "Check: {key}"},
+    "check": {
+      "unknown": "Check: {key}"
+    },
     "geoip": "GeoIP",
     "build": "Build",
     "go_version": "Go",
@@ -143,7 +145,8 @@
     "server_error_message": "This request could not be completed.",
     "maintenance_message": "This request could not be completed.",
     "home_action": "Go to home",
-    "help_action": "Visit help"
+    "help_action": "Visit help",
+    "unsupported_media_type": "Unsupported media type"
   },
   "theme": {
     "toggle": "Toggle colour scheme",
@@ -324,7 +327,7 @@
     "last_updated": "Last updated",
     "summary_heading": "Summary",
     "point_stored_title": "What we store",
-    "point_stored_desc": "Query logs, rate-limit counters, and account data needed to operate the service.",
+    "point_stored_desc": "Query records, rate-limit counters, and owner-token data needed to operate the service.",
     "point_sold_title": "What we sell",
     "point_sold_desc": "We do not sell personal data.",
     "point_sold_link": "See our full data-sharing policy",
@@ -344,6 +347,11 @@
     "data_collection_heading": "Data We Collect",
     "data_usage_heading": "How We Use Data",
     "data_security_heading": "Data Security",
+    "collection_content": "**We collect only what is necessary to provide our service:**\n\n**Usage Information (with consent):**\n- Pages visited and features used\n- Browser type and device information\n- Approximate location (country/region from IP, not precise)\n\n**Technical Information:**\n- IP address (for security and abuse prevention)\n- API token identifiers (hashed, never stored in plain text)\n\n**We do NOT collect:**\n- Payment information (unless explicitly required by the service)\n- Precise location data\n- Data from other websites or apps",
+    "usage_content": "**Your data is used solely to:**\n\n- **Provide the service:** Authentication, core functionality\n- **Improve the experience:** Performance optimization, bug fixes, feature improvements\n- **Ensure security:** Prevent abuse, detect fraud, protect the service\n- **Communicate:** Service updates, security alerts, and (with consent) product news\n\n**Your data is NEVER:**\n- Sold to third parties\n- Used for targeted advertising\n- Shared without your explicit consent (except as required by law)",
+    "usage_content_if_sold": "**Your data may be used to:**\n\n- **Provide the service:** Authentication, core functionality\n- **Improve the experience:** Performance optimization, bug fixes, feature improvements\n- **Ensure security:** Prevent abuse, detect fraud, protect the service\n- **Communicate:** Service updates, security alerts, and (with consent) product news\n- **Third-party sharing:** Your data may be shared with or sold to third parties for analytics, advertising, or other purposes as described below\n\n**Your rights:**\n- You can opt out of data sales with the CCPA opt-out on the preferences page (`/server/preferences`)\n- You can delete the resources you created at any time with your owner token, and request deletion of other data through the contact details on the privacy page\n- See \"Your Rights\" section below for details",
+    "security_content_tls": "**How we protect your data:**\n\n- All data is stored on this server (not third-party cloud services unless specified)\n- API tokens are stored as SHA-256 hashes; encrypted copies are retained only where token recovery is required\n- Connections are encrypted with HTTPS/TLS\n- Regular security audits and updates\n- Access controls and audit logging for operator actions",
+    "security_content_plain": "**How we protect your data:**\n\n- All data is stored on this server (not third-party cloud services unless specified)\n- API tokens are stored as SHA-256 hashes; encrypted copies are retained only where token recovery is required\n- This site is currently served without TLS\n- Regular security audits and updates\n- Access controls and audit logging for operator actions",
     "data_storage_heading": "Data Storage",
     "data_storage_intro": "Data is stored in our database and retained only as long as necessary.",
     "data_shared_when_heading": "When We Share Data",
@@ -581,6 +589,7 @@
   },
   "terms": {
     "title": "Terms of Service",
+    "default_content": "By using {app_name}, you agree to these terms. If you do not agree, do not use the service.\n\n## Acceptable use\nUse the service only for lawful WHOIS, RDAP, IP, and ASN lookups. Do not abuse other people, bypass rate limits or access controls, or test beyond the security policy at /server/security/policy. Follow the terms of upstream registries and registrars.\n\n## Liability\nThe service is provided as is, without warranty of any kind. To the extent permitted by law, the operator is not liable for loss arising from its use, including inaccuracies in data returned by upstream registries.\n\n## Changes\nThese terms may change. The current text on this page applies from the moment it is published.\n\n## Governing law\nThese terms are governed by the laws of the United States, without regard to conflict-of-law rules, unless the operator’s own terms text names another jurisdiction.",
     "acceptance_heading": "Acceptance of Terms",
     "acceptance_desc": "By using",
     "acceptance_suffix": "you agree to these terms of service."

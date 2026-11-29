@@ -133,7 +133,16 @@ func (db *DB) ensureSchema(ctx context.Context) error {
 	if err := db.migrateWhoisRecords(ctx); err != nil {
 		return err
 	}
+	if err := db.migrateSchedulerSchema(ctx); err != nil {
+		return err
+	}
 	statements := []string{
+		// Persistent non-secret application state (AI.md PART 10).
+		`CREATE TABLE IF NOT EXISTS server_state (
+			key        TEXT PRIMARY KEY,
+			value      TEXT NOT NULL,
+			updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+		)`,
 		// Configuration key-value store (dot-notation keys, JSON-encoded values)
 		`CREATE TABLE IF NOT EXISTS config (
 			key        TEXT PRIMARY KEY,
@@ -221,7 +230,9 @@ func (db *DB) ensureSchema(ctx context.Context) error {
 			last_status TEXT,
 			last_error  TEXT,
 			run_count   INTEGER NOT NULL DEFAULT 0,
-			fail_count  INTEGER NOT NULL DEFAULT 0
+			fail_count  INTEGER NOT NULL DEFAULT 0,
+			locked_by   TEXT,
+			locked_at   INTEGER
 		)`,
 
 		// Per-run execution history for scheduler tasks
@@ -383,6 +394,108 @@ func (db *DB) ensureSchema(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// migrateSchedulerSchema creates canonical scheduler tables before migrating
+// template-owned legacy column names and fields. It runs before indexes in
+// ensureSchema so indexes always reference the canonical columns.
+func (db *DB) migrateSchedulerSchema(ctx context.Context) error {
+	for _, statement := range []string{
+		`CREATE TABLE IF NOT EXISTS scheduler_tasks (
+			id TEXT PRIMARY KEY, name TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
+			schedule TEXT NOT NULL, last_run INTEGER, next_run INTEGER, last_status TEXT,
+			last_error TEXT, run_count INTEGER NOT NULL DEFAULT 0, fail_count INTEGER NOT NULL DEFAULT 0,
+			locked_by TEXT, locked_at INTEGER
+		)`,
+		`CREATE TABLE IF NOT EXISTS scheduler_history (
+			id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL, started_at INTEGER NOT NULL,
+			finished_at INTEGER, status TEXT NOT NULL, error TEXT, duration_ms INTEGER
+		)`,
+	} {
+		if err := db.ExecWrite(ctx, statement); err != nil {
+			return fmt.Errorf("create scheduler schema: %w", err)
+		}
+	}
+
+	for _, rename := range []struct {
+		table string
+		old   string
+		new   string
+	}{
+		{table: "scheduler_tasks", old: "task_id", new: "id"},
+		{table: "scheduler_tasks", old: "task_name", new: "name"},
+		{table: "scheduler_history", old: "ran_at", new: "started_at"},
+	} {
+		columns, err := db.schemaColumns(ctx, rename.table)
+		if err != nil {
+			return err
+		}
+		if columns[rename.old] && !columns[rename.new] {
+			query := `ALTER TABLE ` + quoteIdentifier(rename.table) + ` RENAME COLUMN ` + quoteIdentifier(rename.old) + ` TO ` + quoteIdentifier(rename.new)
+			if err := db.ExecWrite(ctx, query); err != nil {
+				return fmt.Errorf("rename %s.%s to %s: %w", rename.table, rename.old, rename.new, err)
+			}
+		}
+	}
+
+	for _, column := range []struct {
+		table   string
+		name    string
+		typeSQL string
+	}{
+		{table: "scheduler_tasks", name: "name", typeSQL: `TEXT NOT NULL DEFAULT ''`},
+		{table: "scheduler_tasks", name: "enabled", typeSQL: `INTEGER NOT NULL DEFAULT 1`},
+		{table: "scheduler_tasks", name: "schedule", typeSQL: `TEXT NOT NULL DEFAULT ''`},
+		{table: "scheduler_tasks", name: "last_run", typeSQL: `INTEGER`},
+		{table: "scheduler_tasks", name: "next_run", typeSQL: `INTEGER`},
+		{table: "scheduler_tasks", name: "last_status", typeSQL: `TEXT`},
+		{table: "scheduler_tasks", name: "last_error", typeSQL: `TEXT`},
+		{table: "scheduler_tasks", name: "run_count", typeSQL: `INTEGER NOT NULL DEFAULT 0`},
+		{table: "scheduler_tasks", name: "fail_count", typeSQL: `INTEGER NOT NULL DEFAULT 0`},
+		{table: "scheduler_tasks", name: "locked_by", typeSQL: `TEXT`},
+		{table: "scheduler_tasks", name: "locked_at", typeSQL: `INTEGER`},
+		{table: "scheduler_history", name: "task_id", typeSQL: `TEXT NOT NULL DEFAULT ''`},
+		{table: "scheduler_history", name: "started_at", typeSQL: `INTEGER NOT NULL DEFAULT 0`},
+		{table: "scheduler_history", name: "finished_at", typeSQL: `INTEGER`},
+		{table: "scheduler_history", name: "status", typeSQL: `TEXT NOT NULL DEFAULT 'interrupted'`},
+		{table: "scheduler_history", name: "error", typeSQL: `TEXT`},
+		{table: "scheduler_history", name: "duration_ms", typeSQL: `INTEGER`},
+	} {
+		columns, err := db.schemaColumns(ctx, column.table)
+		if err != nil {
+			return err
+		}
+		if columns[column.name] {
+			continue
+		}
+		query := `ALTER TABLE ` + quoteIdentifier(column.table) + ` ADD COLUMN ` + quoteIdentifier(column.name) + ` ` + column.typeSQL
+		if err := db.ExecWrite(ctx, query); err != nil && !IsColumnExistsError(err) {
+			return fmt.Errorf("add %s.%s: %w", column.table, column.name, err)
+		}
+	}
+	return nil
+}
+
+func (db *DB) schemaColumns(ctx context.Context, table string) (map[string]bool, error) {
+	rows, err := db.Read().QueryContext(ctx, `PRAGMA table_info(`+quoteIdentifier(table)+`)`)
+	if err != nil {
+		return nil, fmt.Errorf("inspect %s columns: %w", table, err)
+	}
+	defer func() { _ = rows.Close() }()
+	columns := make(map[string]bool)
+	for rows.Next() {
+		var cid, notNull, primaryKey int
+		var name, dataType string
+		var defaultValue any
+		if err := rows.Scan(&cid, &name, &dataType, &notNull, &defaultValue, &primaryKey); err != nil {
+			return nil, fmt.Errorf("read %s columns: %w", table, err)
+		}
+		columns[name] = true
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate %s columns: %w", table, err)
+	}
+	return columns, nil
 }
 
 func (db *DB) migrateAPITokenScopes(ctx context.Context) error {

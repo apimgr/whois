@@ -55,12 +55,13 @@ func (s *Scheduler) RegisterBuiltInTasks() error {
 		return fmt.Errorf("failed to register secret_rotation: %w", err)
 	}
 
-	// log_rotation — Daily at midnight (REQUIRED)
+	// log_rotation — Daily at midnight UTC (REQUIRED)
 	if err := s.Register(&Task{
 		ID:       "log_rotation",
 		Name:     "Log Rotation",
 		Schedule: "0 0 * * *",
 		Enabled:  true,
+		UTC:      true,
 		Handler:  s.taskLogRotation,
 		RetryPolicy: &RetryPolicy{
 			MaxRetries: 3,

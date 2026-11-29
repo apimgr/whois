@@ -606,6 +606,62 @@ func TestEnsureSchema_Idempotent(t *testing.T) {
 	}
 }
 
+func TestEnsureSchemaMigratesCanonicalSchedulerColumns(t *testing.T) {
+	legacy, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "server.db"))
+	if err != nil {
+		t.Fatalf("open legacy database: %v", err)
+	}
+	legacy.SetMaxOpenConns(1)
+	defer func() { _ = legacy.Close() }()
+	for _, statement := range []string{
+		`CREATE TABLE scheduler_tasks (task_id TEXT PRIMARY KEY, task_name TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, schedule TEXT NOT NULL, last_run INTEGER, next_run INTEGER, last_status TEXT, last_error TEXT, run_count INTEGER NOT NULL DEFAULT 0, fail_count INTEGER NOT NULL DEFAULT 0)`,
+		`INSERT INTO scheduler_tasks (task_id, task_name, schedule, last_status) VALUES ('daily', 'Daily task', '0 0 * * *', 'success')`,
+		`CREATE TABLE scheduler_history (id TEXT PRIMARY KEY, task_id TEXT NOT NULL, ran_at INTEGER NOT NULL, status TEXT NOT NULL, error TEXT, duration_ms INTEGER)`,
+		`INSERT INTO scheduler_history (id, task_id, ran_at, status) VALUES ('history-id', 'daily', 1234, 'success')`,
+	} {
+		if _, err := legacy.Exec(statement); err != nil {
+			t.Fatalf("create legacy scheduler schema: %v", err)
+		}
+	}
+	database := &DB{readDB: legacy, writeDB: legacy, Driver: "sqlite"}
+	if err := database.ensureSchema(context.Background()); err != nil {
+		t.Fatalf("migrate legacy scheduler schema: %v", err)
+	}
+
+	var taskID, name, schedule, status string
+	var lockedBy sql.NullString
+	var lockedAt sql.NullInt64
+	if err := legacy.QueryRow(`SELECT id, name, schedule, last_status, locked_by, locked_at FROM scheduler_tasks`).Scan(&taskID, &name, &schedule, &status, &lockedBy, &lockedAt); err != nil {
+		t.Fatalf("read migrated task: %v", err)
+	}
+	if taskID != "daily" || name != "Daily task" || schedule != "0 0 * * *" || status != "success" || lockedBy.Valid || lockedAt.Valid {
+		t.Fatalf("migrated task = (%q, %q, %q, %q, %v, %v)", taskID, name, schedule, status, lockedBy, lockedAt)
+	}
+	var historyID, historyTaskID, historyStatus string
+	var startedAt int64
+	var finishedAt sql.NullInt64
+	if err := legacy.QueryRow(`SELECT id, task_id, started_at, status, finished_at FROM scheduler_history`).Scan(&historyID, &historyTaskID, &startedAt, &historyStatus, &finishedAt); err != nil {
+		t.Fatalf("read migrated history: %v", err)
+	}
+	if historyID != "history-id" || historyTaskID != "daily" || startedAt != 1234 || historyStatus != "success" || finishedAt.Valid {
+		t.Fatalf("migrated history = (%q, %q, %d, %q, %v)", historyID, historyTaskID, startedAt, historyStatus, finishedAt)
+	}
+	for table, legacyColumns := range map[string][]string{"scheduler_tasks": {"task_id", "task_name"}, "scheduler_history": {"ran_at"}} {
+		columns, err := database.schemaColumns(context.Background(), table)
+		if err != nil {
+			t.Fatalf("inspect migrated %s: %v", table, err)
+		}
+		for _, column := range legacyColumns {
+			if columns[column] {
+				t.Errorf("legacy column %s.%s remains after canonical rename", table, column)
+			}
+		}
+	}
+	if err := database.ensureSchema(context.Background()); err != nil {
+		t.Fatalf("repeat schema migration: %v", err)
+	}
+}
+
 func TestEnsureSchema_TablesExist(t *testing.T) {
 	database := openTempDB(t)
 
@@ -617,6 +673,7 @@ func TestEnsureSchema_TablesExist(t *testing.T) {
 		"rate_limit_events",
 		"audit_log",
 		"app_secrets",
+		"server_state",
 		"scheduler_tasks",
 		"scheduler_history",
 		"backups",

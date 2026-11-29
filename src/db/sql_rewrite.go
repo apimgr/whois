@@ -14,7 +14,7 @@ const libSQLDriverName = "apimgr-libsql"
 var schemaObjectNames = map[string]struct{}{
 	"api_tokens": {}, "api_tokens_legacy": {}, "app_secrets": {}, "audit_log": {}, "backups": {},
 	"captcha_challenges": {}, "config": {}, "config_meta": {}, "owners": {},
-	"rate_limit_events": {}, "rate_limits": {}, "scheduler_history": {},
+	"rate_limit_events": {}, "rate_limits": {}, "scheduler_history": {}, "server_state": {},
 	"scheduler_tasks": {}, "security_reports": {}, "security_thanks": {},
 	"whois_records":         {},
 	"idx_api_tokens_active": {}, "idx_api_tokens_hash": {}, "idx_api_tokens_linked_owner_name": {}, "idx_api_tokens_resource": {},

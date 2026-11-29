@@ -7,6 +7,11 @@ ordered YAML files in `yaml.d/` (for example `branding.yml`, `contact.yml`, and
 `maintenance.yml`). Generated application secrets are stored in the database's
 `app_secrets` table.
 
+First run also creates `yaml.d/pages.yml` with the WHOIS-specific default for
+`server.pages.help.mcp`. Edit that key to customize the `#project` section on
+`/server/help/mcp`; supported page changes hot-reload. Default generation never
+overwrites an existing `yaml.d/pages.yml`.
+
 ## Configuration precedence
 
 Command-line flags override environment variables, which override merged file
@@ -77,11 +82,12 @@ operating system, container mode, or available services.
 | `server.contact` (`contact.yml`) | `admin`, `security`, `abuse`, and `general` each have `email` and `webhooks`; webhook destinations are `telegram`, `discord`, `slack`, `mattermost`, `pushover`, `gotify`, and `generic`. `dpo.name` and `dpo.email` supply the public DPO page. Contact destinations and webhook URLs are private configuration. |
 | `server.privacy` (`privacy.yml`) | `data.sold`, `data.stored_on_server`, `data.sharing[]` (`condition`, `when`, `data`); `retention.period`, `retention.export_available`, `retention.deletion_available`; `consent.show_until_acknowledged`, `default_enabled`, `message`, `message_if_sold`, `policy.text`, `policy.url`, `buttons.decline`, `buttons.accept`, `position`, `show_preferences`, `preferences_text`; `cookies.essential`, `.preferences`, `.analytics` each have `enabled` and `description`, and analytics also has `description_suffix_not_sold` and `description_suffix_sold`; `third_party.services[]` has `name`, `purpose`, `data_sent`, and `policy_url`. Built-in privacy statements are project content, not config. `server.compliance.enabled` is stored in the privacy area and requires encrypted backups. |
 | `server.tracking` (`privacy.yml`) | `type` (`umami`, `simple`, `cloudflare`, or empty), `id`, and `url` configure optional site analytics. |
+| `web.headers.nel` (`web.yml`) | `enabled`, `max_age_seconds`, `include_subdomains`, and `sample_rate` configure Network Error Logging response headers. Defaults are enabled, 2,592,000 seconds, include subdomains, and sample rate `1.0`; reporting headers are emitted only when `server.fqdn` is set. |
 | `server.csrf` (`web.yml`) | `enabled`, `token_length`, `cookie_name`, `header_name`, `secure` (`auto`, `true`, or `false`), and `exempt_paths`. CSRF is enabled by default for browser forms. |
 | `server.cors` (`web.yml`) | `allowed_origins`, `allow_credentials`, and `max_age`. Credentials are never combined with wildcard origins. |
 | `server.compression` (`web.yml`) | `enabled`, `level` (1–9), and MIME `types` control HTTP response compression. |
 | `server.healthz` (`web.yml`) | `root.enabled` controls the optional `/healthz` alias; `/server/healthz` remains available. |
-| `server.i18n` (`web.yml`) | `default_language` and `supported`; supported languages must include the required locale set and the default must be enabled. |
+| `server.i18n` (`web.yml`) | `default_language` and `available_languages`; supported languages must include the required locale set and the default must be enabled. |
 | `web.security` (`web.yml`) | `report_url`, `expires`, and Markdown `policy` control the public vulnerability reporting links and policy. |
 | `web.footer` (`web.yml`) | `custom_html`: empty uses the standard footer, whitespace disables the optional branding row, and non-empty content is sanitized before rendering. |
 | `web.announcements` (`web.yml`) | `enabled` and `messages[]`; each message has `id`, `type`, `title`, `message`, `start`, `end`, and `dismissible`. Times are ISO 8601; an empty bound is unbounded. |
@@ -90,10 +96,11 @@ operating system, container mode, or available services.
 | `server.geoip` (`security.yml`) | `enabled`, `dir`, `deny_countries`, `allow_countries`, and `databases.asn`, `.country`, `.city`, `.whois` configure GeoIP controls and datasets. |
 | `server.limits` (`security.yml`) | `max_body_size`, `read_timeout`, `write_timeout`, and `idle_timeout` set request and connection limits. |
 | `server.reverse_whois` (`app.yml`) | `provider` (`securitytrails`, `whoxy`, `viewdns`, or empty), `api_key` (credential), and `max_results`. Local records are searched before an optional provider. |
-| `server.metrics` (`metrics.yml`) | `enabled`, `endpoint`, `include_system`, `include_runtime`, `token`, `duration_buckets`, and `size_buckets` configure Prometheus scraping. The token is a credential; empty means network access must be restricted externally. |
+| `server.metrics` (`metrics.yml`) | `enabled`, `root.enabled`, `endpoint`, `auth.allow_unauthenticated`, per-service `auth.tokens`, `loki.max_entries`, `loki.max_age`, `include_system`, `include_runtime`, `duration_buckets`, and `size_buckets` configure metrics. Prometheus, Grafana, and Loki tokens are generated into `secrets.yml`; authentication is required by default. Loki serves bounded, sanitized entries from `app.log`. Only set `allow_unauthenticated: true` behind a firewall that restricts access to a trusted network. |
 | `server.logs` (`logs.yml`) | `level`; `access`, `server`, `error`, `app`, `auth`, `audit`, `security`, and `debug` each have `enabled`, `filename`, `format`, `custom`, `rotate`, `keep`, and `compress`. `format` is log-type specific. |
 | `server.notifications` (`notifications.yml`) | `webui.position`, `.duration` (success/info toast seconds), and `.warning_duration` (warning toast seconds); either duration can be `0` for manual dismissal. Error toasts never auto-dismiss. Also configures `email.smtp.host`, `.port`, `.username`, `.password`, `.tls`; `email.from.name`, `.email`; and `email.events.startup`, `shutdown`, `backup_complete`, `backup_failed`, `ssl_expiring`, `ssl_renewed`, `ssl_renewal_failed`, `security_alert`, `scheduler_error`, `update_available`, `update_installed`. SMTP credentials are private. |
-| `server.scheduler` (`maintenance.yml`) | `timezone`, `catch_up_window`, `max_retries`, `retry_delay`, `backoff`, and `tasks.<task-id>`. Task overrides have `schedule`, `enabled`, `retry_on_fail`, `retry_delay`, `verify`, `retention`, and `restart_on_fail`; persisted task state may take precedence after first run. |
+| `server.scheduler` (`maintenance.yml`) | `timezone`, `catch_up_window`, `max_retries`, `retry_delay`, `backoff`, and `tasks.<task-id>`. Task overrides have `schedule`, `timeout`, `enabled`, `retry_on_fail`, `retry_delay`, `verify`, `retention`, and `restart_on_fail`; persisted task state may take precedence after first run. |
+| `cli.binary_download` (`maintenance.yml`) | Top-level `cli.binary_download.dir` selects the operator-provisioned CLI release directory (default `{data_dir}/cli`); `require_auth` optionally requires the operator bearer token. `server.update.cli_min_version` can require a minimum CLI version. |
 | `server.backup` (`maintenance.yml`) | `dir` and `retention.max_backups`, `keep_weekly`, `keep_monthly`, `keep_yearly`, `max_total_size`. The size cap accepts a percentage or absolute size and overrides count limits. Set the separate archive password at `server.backup.encryption_password` in `secrets.yml`; it is encrypted at rest. |
 | `server.maintenance` (`maintenance.yml`) | `self_healing.retry_interval`, `.max_attempts`; `cleanup.disk_threshold`, `.log_retention_days`, `.backup_keep_count`; `notify.on_enter`, `.on_exit`. Self-healing is always enabled; a zero attempt cap means retry indefinitely. |
 | `server.update` (`maintenance.yml`) | `branch` (`stable`, `beta`, or `daily`), `auto_install`, and `defer_days` (0–365). Automatic installation is off by default. |
@@ -115,7 +122,7 @@ files must not be used to store credentials.
 | `server.cache` | In-memory cache or configured Valkey/Redis backend |
 | `server.rate_limit` | Always-on read, write, health, strict-action, failed-authentication, and global burst limits; only the thresholds are configurable |
 | `server.geoip` | GeoIP database location and enabled datasets |
-| `server.metrics` | Metrics enablement, route, and access token |
+| `server.metrics` | Metrics routes, per-service credentials, and the firewalled unauthenticated option |
 | `server.backup` | Backup location, encryption, and retention |
 | `server.scheduler` | Built-in scheduled tasks and timezone |
 | `server.ssl` | TLS certificates and Let's Encrypt settings |

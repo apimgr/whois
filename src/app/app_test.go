@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/apimgr/whois/src/common/i18n"
 	"github.com/apimgr/whois/src/config"
 	"github.com/apimgr/whois/src/server"
 )
@@ -105,6 +106,8 @@ func TestRunStartsAndStopsWithContext(t *testing.T) {
 
 func TestDatabaseMaintenanceHandlerProvidesHealthGuidanceAndRejectsWrites(t *testing.T) {
 	cfg := config.Default()
+	cfg.RateLimit.Read.Requests = 1000
+	cfg.RateLimit.GlobalBurst = 1000
 	state := &recoveryState{
 		interval: 30 * time.Second,
 		status: recoverySnapshot{
@@ -611,6 +614,11 @@ func TestPrintHelp(t *testing.T) {
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("printHelp output missing %q; got: %q", want, out)
+		}
+	}
+	for _, language := range i18n.SupportedLanguages() {
+		if !strings.Contains(out, language) {
+			t.Errorf("printHelp output missing supported language %q", language)
 		}
 	}
 }
@@ -1274,12 +1282,12 @@ func TestRun_ShortHelp(t *testing.T) {
 	}
 }
 
-// TestRun_InvalidFlag verifies that an unknown flag returns exit code 1.
+// TestRun_InvalidFlag verifies that an unknown flag returns the usage exit code.
 func TestRun_InvalidFlag(t *testing.T) {
 	captureStderr(t, func() {
 		code := runCLI([]string{"--this-flag-does-not-exist"})
-		if code != 1 {
-			t.Errorf("runCLI(--invalid) = %d, want 1", code)
+		if code != 2 {
+			t.Errorf("runCLI(--invalid) = %d, want 2", code)
 		}
 	})
 }
@@ -1616,12 +1624,12 @@ func TestRunSubcommand_Serve(t *testing.T) {
 }
 
 // TestRunSubcommand_DefaultCaseReturnsError verifies that calling runSubcommand directly
-// with an unrecognised subcmd name (the default branch) returns exit code 1.
+// with an unrecognised subcmd name (the default branch) returns usage exit code 2.
 func TestRunSubcommand_DefaultCaseReturnsError(t *testing.T) {
 	stderr := captureStderr(t, func() {
 		code := runSubcommand("xyznotasubcmd", "caswhois", nil)
-		if code != 1 {
-			t.Errorf("runSubcommand(xyznotasubcmd) = %d, want 1", code)
+		if code != 2 {
+			t.Errorf("runSubcommand(xyznotasubcmd) = %d, want 2", code)
 		}
 	})
 	if !strings.Contains(stderr, "xyznotasubcmd") {

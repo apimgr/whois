@@ -121,16 +121,20 @@ func checkStatusWithPID(configDir, dataDirOverride, pidFileOverride string) int 
 	}
 
 	healthy := health.Status == "healthy"
-	if healthy {
-		fmt.Printf("%s Server Status: Running\n", okMark())
-	} else {
-		fmt.Printf("%s Server Status: Running (unhealthy)\n", failMark())
-		fmt.Printf("  Status: %s\n", health.Status)
+	output := os.Stdout
+	if !healthy {
+		output = os.Stderr
 	}
-	fmt.Printf("  Port:    %d\n", port)
-	fmt.Printf("  Version: %s\n", health.Version)
-	fmt.Printf("  Uptime:  %s\n", health.Uptime)
-	fmt.Printf("  Mode:    %s\n", health.Mode)
+	if healthy {
+		fmt.Fprintf(output, "%s Server Status: Running\n", okMark())
+	} else {
+		fmt.Fprintf(output, "%s Server Status: Running (unhealthy)\n", failMark())
+		fmt.Fprintf(output, "  Status: %s\n", health.Status)
+	}
+	fmt.Fprintf(output, "  Port:    %d\n", port)
+	fmt.Fprintf(output, "  Version: %s\n", health.Version)
+	fmt.Fprintf(output, "  Uptime:  %s\n", health.Uptime)
+	fmt.Fprintf(output, "  Mode:    %s\n", health.Mode)
 
 	torLabel := "Disabled"
 	switch health.Features.Tor.Status {
@@ -142,9 +146,9 @@ func checkStatusWithPID(configDir, dataDirOverride, pidFileOverride string) int 
 		torLabel = "Unavailable"
 	}
 	if health.Features.Tor.Enabled || health.Features.Tor.Status != "" {
-		fmt.Printf("Tor Hidden Service: %s\n", torLabel)
+		fmt.Fprintf(output, "Tor Hidden Service: %s\n", torLabel)
 		if health.Features.Tor.Hostname != "" {
-			fmt.Printf("  Address: %s\n", health.Features.Tor.Hostname)
+			fmt.Fprintf(output, "  Address: %s\n", health.Features.Tor.Hostname)
 		}
 	}
 
@@ -162,9 +166,9 @@ func checkStatusWithPID(configDir, dataDirOverride, pidFileOverride string) int 
 		case "error":
 			label = "Error"
 		}
-		fmt.Printf("I2P Eepsite: %s (%s)\n", label, health.Features.I2P.Provider)
+		fmt.Fprintf(output, "I2P Eepsite: %s (%s)\n", label, health.Features.I2P.Provider)
 		if health.Features.I2P.Hostname != "" {
-			fmt.Printf("  Address: %s\n", health.Features.I2P.Hostname)
+			fmt.Fprintf(output, "  Address: %s\n", health.Features.I2P.Hostname)
 		}
 	}
 

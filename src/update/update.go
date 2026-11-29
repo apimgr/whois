@@ -7,11 +7,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/apimgr/whois/src/common/tempdir"
 )
 
 // UpdateChannel represents update channel type
@@ -41,21 +44,34 @@ type Asset struct {
 
 // UpdateInfo contains update information
 type UpdateInfo struct {
-	Available      bool
-	CurrentVersion string
-	LatestVersion  string
-	ReleaseNotes   string
-	DownloadURL    string
-	Checksum       string
+	Available          bool
+	CurrentVersion     string
+	LatestVersion      string
+	ReleaseNotes       string
+	DownloadURL        string
+	Checksum           string
+	ServerVersion      string
+	RequiredMinVersion string
 }
 
 // AutodiscoverResponse mirrors the server's autodiscover response structure.
 // Used by CLI to check for updates via server's /api/autodiscover endpoint.
 type AutodiscoverResponse struct {
-	APIVersion    string                   `json:"api_version"`
-	BaseURL       string                   `json:"base_url"`
+	Name          string                   `json:"name"`
+	Version       string                   `json:"version"`
+	API           AutodiscoverAPI          `json:"api"`
+	URLs          []string                 `json:"urls"`
 	CLIVersions   map[string]CLIBinaryInfo `json:"cli_versions"`
 	CLIMinVersion string                   `json:"cli_min_version"`
+}
+
+type AutodiscoverAPI struct {
+	CurrentVersion string `json:"current_version"`
+}
+
+type autodiscoverEnvelope struct {
+	OK   bool                 `json:"ok"`
+	Data AutodiscoverResponse `json:"data"`
 }
 
 // CLIBinaryInfo holds version and checksum for a CLI binary.
@@ -67,8 +83,28 @@ type CLIBinaryInfo struct {
 // CheckCLIUpdates checks for CLI updates via server's /api/autodiscover endpoint.
 // Per AI.md PART 32, CLI uses autodiscover for version and SHA256 info.
 func CheckCLIUpdates(serverURL, currentVersion string) (*UpdateInfo, error) {
+	parsedServerURL, err := requireHTTPSURL(serverURL)
+	if err != nil {
+		return nil, fmt.Errorf("secure server URL required: %w", err)
+	}
+	client := &http.Client{
+		Timeout: 30 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if req.URL.Scheme != "https" || !strings.EqualFold(req.URL.Host, parsedServerURL.Host) {
+				return fmt.Errorf("refusing insecure or cross-origin redirect")
+			}
+			return nil
+		},
+	}
+	return checkCLIUpdates(serverURL, currentVersion, client)
+}
+
+func checkCLIUpdates(serverURL, currentVersion string, client *http.Client) (*UpdateInfo, error) {
+	parsedServerURL, err := url.Parse(serverURL)
+	if err != nil || parsedServerURL.Host == "" {
+		return nil, fmt.Errorf("invalid server URL")
+	}
 	autodiscoverURL := strings.TrimSuffix(serverURL, "/") + "/api/autodiscover"
-	client := &http.Client{Timeout: 30 * time.Second}
 	resp, err := client.Get(autodiscoverURL)
 	if err != nil {
 		return nil, fmt.Errorf("autodiscover request failed: %w", err)
@@ -79,27 +115,48 @@ func CheckCLIUpdates(serverURL, currentVersion string) (*UpdateInfo, error) {
 		return nil, fmt.Errorf("autodiscover returned status %d", resp.StatusCode)
 	}
 
-	var autoResp AutodiscoverResponse
-	if err := json.NewDecoder(resp.Body).Decode(&autoResp); err != nil {
+	var envelope autodiscoverEnvelope
+	if err := json.NewDecoder(resp.Body).Decode(&envelope); err != nil {
 		return nil, fmt.Errorf("parse autodiscover response: %w", err)
 	}
+	if !envelope.OK {
+		return nil, fmt.Errorf("autodiscover response was unsuccessful")
+	}
+	autoResp := envelope.Data
 
 	// Find CLI binary for this platform
 	platformKey := fmt.Sprintf("%s-%s", runtime.GOOS, runtime.GOARCH)
 	binInfo, ok := autoResp.CLIVersions[platformKey]
-	if !ok || binInfo.Version == "" {
-		return nil, fmt.Errorf("no CLI binary available for platform %s", platformKey)
+	available := ok && binInfo.Version != "" && isNewer(binInfo.Version, currentVersion)
+	checksum := strings.ToLower(strings.TrimSpace(binInfo.SHA256))
+	if available && !isValidSHA256Checksum(checksum) {
+		return nil, fmt.Errorf("autodiscover returned a missing or invalid CLI SHA-256 checksum")
+	}
+	origin := serverURL
+	if len(autoResp.URLs) > 0 {
+		origin = autoResp.URLs[0]
+	}
+	parsedOrigin, err := requireHTTPSURL(origin)
+	if err != nil || !strings.EqualFold(parsedOrigin.Host, parsedServerURL.Host) {
+		return nil, fmt.Errorf("autodiscovery returned an insecure or unexpected download origin")
+	}
+	filename := "caswhois-cli-" + platformKey
+	if runtime.GOOS == "windows" {
+		filename += ".exe"
+	}
+	downloadURL := strings.TrimSuffix(origin, "/") + "/api/" + autoResp.API.CurrentVersion + "/cli/binaries/" + filename
+	if _, err := requireHTTPSURL(downloadURL); err != nil {
+		return nil, fmt.Errorf("invalid secure CLI download URL: %w", err)
 	}
 
-	available := isNewer(binInfo.Version, currentVersion)
-	downloadURL := strings.TrimSuffix(autoResp.BaseURL, "/") + "/cli/binaries/caswhois-cli-" + platformKey
-
 	return &UpdateInfo{
-		Available:      available,
-		CurrentVersion: currentVersion,
-		LatestVersion:  binInfo.Version,
-		DownloadURL:    downloadURL,
-		Checksum:       binInfo.SHA256,
+		Available:          available,
+		CurrentVersion:     currentVersion,
+		LatestVersion:      binInfo.Version,
+		DownloadURL:        downloadURL,
+		Checksum:           checksum,
+		ServerVersion:      autoResp.Version,
+		RequiredMinVersion: autoResp.CLIMinVersion,
 	}, nil
 }
 
@@ -114,19 +171,20 @@ func PerformCLIUpdate(serverURL, currentVersion string) error {
 	if !info.Available {
 		return fmt.Errorf("already on latest version: %s", currentVersion)
 	}
+	if !isValidSHA256Checksum(info.Checksum) {
+		return fmt.Errorf("update checksum is missing or invalid")
+	}
 
 	// Download new binary to temp location
 	tempFile, err := downloadBinary(info.DownloadURL)
 	if err != nil {
 		return fmt.Errorf("download binary: %w", err)
 	}
-	defer func() { _ = os.Remove(tempFile) }()
+	defer cleanupDownloadedBinary(tempFile)
 
-	// Verify checksum
-	if info.Checksum != "" {
-		if err := verifyChecksum(tempFile, info.Checksum); err != nil {
-			return fmt.Errorf("checksum verification failed: %w", err)
-		}
+	// Verify checksum before replacing the running executable.
+	if err := verifyChecksum(tempFile, info.Checksum); err != nil {
+		return fmt.Errorf("checksum verification failed: %w", err)
 	}
 
 	// Get current binary path
@@ -223,7 +281,7 @@ func InstallUpdate(info *UpdateInfo) error {
 	if err != nil {
 		return fmt.Errorf("download binary: %w", err)
 	}
-	defer func() { _ = os.Remove(tempFile) }()
+	defer cleanupDownloadedBinary(tempFile)
 
 	// Verify checksum
 	if err := verifyChecksum(tempFile, info.Checksum); err != nil {
@@ -467,6 +525,10 @@ func isNewer(latest, current string) bool {
 	return semverGreater(latest, current)
 }
 
+func VersionLessThan(current, minimum string) bool {
+	return strings.TrimSpace(minimum) != "" && isNewer(minimum, current)
+}
+
 // semverGreater returns true when a is numerically greater than b.
 // Non-numeric segments fall back to lexicographic comparison so the function
 // is safe to call on any tag-like string.
@@ -511,40 +573,92 @@ func getBinaryName() string {
 
 // downloadBinary downloads binary to temp file
 func downloadBinary(url string) (string, error) {
-	// Create temp file
-	tempFile, err := os.CreateTemp("", "caswhois-update-*")
+	parsedURL, err := requireHTTPSURL(url)
 	if err != nil {
+		return "", fmt.Errorf("secure download URL required: %w", err)
+	}
+	client := &http.Client{
+		Timeout: 5 * time.Minute,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if req.URL.Scheme != "https" || !strings.EqualFold(req.URL.Host, parsedURL.Host) {
+				return fmt.Errorf("refusing insecure or cross-origin redirect")
+			}
+			return nil
+		},
+	}
+	return downloadBinaryWithClient(url, client)
+}
+
+func downloadBinaryWithClient(url string, client *http.Client) (string, error) {
+	tempDir, err := tempdir.Create()
+	if err != nil {
+		return "", fmt.Errorf("create update temp directory: %w", err)
+	}
+	path := filepath.Join(tempDir, "cli.update.tmp")
+	tempFile, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		_ = os.RemoveAll(tempDir)
 		return "", fmt.Errorf("create temp file: %w", err)
 	}
-	defer func() { _ = tempFile.Close() }()
 
 	// Download file
-	client := &http.Client{Timeout: 5 * time.Minute}
 	resp, err := client.Get(url)
 	if err != nil {
-		_ = os.Remove(tempFile.Name())
+		_ = tempFile.Close()
+		_ = os.RemoveAll(tempDir)
 		return "", fmt.Errorf("HTTP request failed: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
-		_ = os.Remove(tempFile.Name())
+		_ = tempFile.Close()
+		_ = os.RemoveAll(tempDir)
 		return "", fmt.Errorf("download failed: status %d", resp.StatusCode)
 	}
 
 	// Copy content
 	if _, err := io.Copy(tempFile, resp.Body); err != nil {
-		_ = os.Remove(tempFile.Name())
+		_ = tempFile.Close()
+		_ = os.RemoveAll(tempDir)
 		return "", fmt.Errorf("copy content: %w", err)
 	}
 
 	// Make executable
-	if err := os.Chmod(tempFile.Name(), 0755); err != nil {
-		_ = os.Remove(tempFile.Name())
+	if err := tempFile.Close(); err != nil {
+		_ = os.RemoveAll(tempDir)
+		return "", fmt.Errorf("close downloaded file: %w", err)
+	}
+	if err := os.Chmod(path, 0755); err != nil {
+		_ = os.RemoveAll(tempDir)
 		return "", fmt.Errorf("set executable: %w", err)
 	}
 
-	return tempFile.Name(), nil
+	return path, nil
+}
+
+func requireHTTPSURL(value string) (*url.URL, error) {
+	parsed, err := url.Parse(value)
+	if err != nil {
+		return nil, err
+	}
+	if parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil {
+		return nil, fmt.Errorf("URL must be an HTTPS origin without user information")
+	}
+	return parsed, nil
+}
+
+func isValidSHA256Checksum(checksum string) bool {
+	if len(checksum) != sha256.Size*2 {
+		return false
+	}
+	decoded, err := hex.DecodeString(checksum)
+	return err == nil && len(decoded) == sha256.Size
+}
+
+func cleanupDownloadedBinary(path string) {
+	if path != "" {
+		_ = os.RemoveAll(filepath.Dir(path))
+	}
 }
 
 // fetchExpectedChecksum downloads the release's single checksums.txt asset

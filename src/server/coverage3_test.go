@@ -1515,7 +1515,7 @@ func TestHandleCLIBinaryDownloadIsDir(t *testing.T) {
 
 	// Create a directory at the expected binary path.
 	binaryName := "caswhois-cli-linux-amd64"
-	binaryDir := filepath.Join(dir, "cli-binaries", binaryName)
+	binaryDir := filepath.Join(dir, "cli", binaryName)
 	if err := os.MkdirAll(binaryDir, 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -1537,7 +1537,7 @@ func TestHandleCLIBinaryDownloadSuccess(t *testing.T) {
 
 	// Create a fake binary file at the expected location.
 	binaryName := "caswhois-cli-linux-amd64"
-	binaryDir := filepath.Join(dir, "cli-binaries")
+	binaryDir := filepath.Join(dir, "cli")
 	if err := os.MkdirAll(binaryDir, 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -1622,6 +1622,7 @@ func TestLanguageMiddlewareCookieFallback(t *testing.T) {
 // proto branch).
 func TestHandleAutodiscoverForwardedProto(t *testing.T) {
 	s := newTestServer(t)
+	s.config.TrustedProxies.Additional = []string{"192.0.2.1"}
 
 	req := httptest.NewRequest(http.MethodGet, "/api/autodiscover", nil)
 	req.Header.Set("X-Forwarded-Proto", "https")
@@ -1730,6 +1731,7 @@ func TestSetupRoutesWithMetricsEnabled(t *testing.T) {
 	})
 	s.config.Metrics.Enabled = true
 	s.config.Metrics.Endpoint = "/metrics"
+	s.config.Metrics.Auth.AllowUnauthenticated = true
 
 	handler := s.setupRoutes()
 
@@ -1868,7 +1870,7 @@ func TestHandleAutodiscoverTLS(t *testing.T) {
 		t.Errorf("handleAutodiscover(TLS): status = %d, want 200", rr.Code)
 	}
 	if !strings.Contains(rr.Body.String(), "https://") {
-		t.Errorf("handleAutodiscover(TLS): base_url missing https://, body = %q", rr.Body.String())
+		t.Errorf("handleAutodiscover(TLS): request origin missing https://, body = %q", rr.Body.String())
 	}
 }
 

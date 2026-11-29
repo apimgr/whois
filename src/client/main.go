@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -76,9 +77,9 @@ func run(args []string) int {
 	fs.StringVar(&flagOutput, "output", "", "Output format: json/table/plain (default: table)")
 	fs.StringVar(&flagFormat, "format", "", "Output format alias for --output")
 	fs.BoolVar(&flagNoColor, "no-color", false, "Disable color output")
-	fs.StringVar(&flagLang, "lang", "", "Language code (en, es, zh, fr, ar, de, ja)")
+	fs.StringVar(&flagLang, "lang", "", "Language code ("+strings.Join(i18n.SupportedLanguages(), ", ")+")")
 	fs.StringVar(&flagColor, "color", "auto", "Color output: always/never/auto (default: auto)")
-	fs.StringVar(&flagUpdate, "update", "", "Update command: check/yes/branch=<name>")
+	fs.StringVar(&flagUpdate, "update", "", "Update command: check/yes (uses configured server)")
 	fs.BoolVar(&flagDebug, "debug", false, "Debug mode")
 	fs.BoolVar(&flagVersion, "version", false, "Show version information")
 	fs.BoolVar(&flagVersion, "v", false, "Show version information")
@@ -86,20 +87,16 @@ func run(args []string) int {
 	fs.StringVar(&flagConfig, "config", "", "Config file to use (name, name.yml, or absolute path)")
 
 	fs.Usage = func() {
-		showHelp()
+		fmt.Fprintf(os.Stderr, "Usage: %s [flags] [command] [query]\n", filepath.Base(os.Args[0]))
+		fmt.Fprintln(os.Stderr, "Run with --help for details.")
 	}
 
 	if err := fs.Parse(args); err != nil {
-		return 1
+		return 2
 	}
 
 	if flagHelp {
 		showHelp()
-		return 0
-	}
-
-	if flagVersion {
-		showVersion()
 		return 0
 	}
 
@@ -139,6 +136,10 @@ func run(args []string) int {
 	}
 
 	applyEnvOverrides(cfg)
+	if flagVersion {
+		showVersion(cfg.Server)
+		return 0
+	}
 
 	// Resolve language: flag > config > env > default
 	lang := flagLang
@@ -166,6 +167,11 @@ func run(args []string) int {
 		return runUpdateCommand(flagUpdate, cfg, configPath)
 	}
 
+	if cfg.Server != "" {
+		if code := checkCLIUpdateOnStart(cfg); code != 0 {
+			return code
+		}
+	}
 	if flagStatus {
 		return runStatusCheck(cfg)
 	}
@@ -200,6 +206,11 @@ func run(args []string) int {
 			showHelp()
 			return 0
 		}
+		for _, arg := range args {
+			if arg == "--" {
+				return runQuery(strings.Join(remaining, " "), cfg)
+			}
+		}
 		return runCLICommand(remaining, cfg)
 	}
 	return 0
@@ -224,7 +235,7 @@ func resolveColor(flagColor string) bool {
 	return (fi.Mode() & os.ModeCharDevice) != 0
 }
 
-// runUpdateCommand handles --update check/yes/branch=<name> and returns an exit code.
+// runUpdateCommand handles --update check/yes and returns an exit code.
 // Per AI.md PART 32: CLI uses server's /api/autodiscover for update info.
 func runUpdateCommand(cmd string, cfg *config.CLIConfig, configPath string) int {
 	// Per AI.md PART 22: --update without argument defaults to "yes"
@@ -234,7 +245,7 @@ func runUpdateCommand(cmd string, cfg *config.CLIConfig, configPath string) int 
 
 	switch {
 	case cmd == "check":
-		// Use autodiscover if server is configured; fall back to GitHub otherwise
+		// Update discovery follows the configured server and its release channel.
 		if cfg.Server != "" {
 			info, err := update.CheckCLIUpdates(cfg.Server, Version)
 			if err != nil {
@@ -248,60 +259,78 @@ func runUpdateCommand(cmd string, cfg *config.CLIConfig, configPath string) int 
 				fmt.Printf("Already up to date (%s)\n", info.CurrentVersion)
 			}
 		} else {
-			channel := update.ChannelStable
-			if cfg.UpdateChannel != "" {
-				channel = update.UpdateChannel(cfg.UpdateChannel)
-			}
-			info, err := update.CheckForUpdates(Version, channel)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "Error checking for updates: %v\n", err)
-				return 1
-			}
-			if info.Available {
-				fmt.Printf("Update available: %s → %s\n", info.CurrentVersion, info.LatestVersion)
-				fmt.Printf("Run '%s --update yes' to install.\n", filepath.Base(os.Args[0]))
-			} else {
-				fmt.Printf("Already up to date (%s)\n", info.CurrentVersion)
-			}
+			fmt.Fprintln(os.Stderr, "Error: configure a server before checking for CLI updates")
+			return 1
 		}
 
 	case cmd == "yes":
-		// Use autodiscover if server is configured; fall back to GitHub otherwise
+		// Update discovery follows the configured server and its release channel.
 		if cfg.Server != "" {
 			fmt.Println("Checking for updates via server…")
+			info, checkErr := update.CheckCLIUpdates(cfg.Server, Version)
+			if checkErr != nil {
+				fmt.Fprintf(os.Stderr, "Update failed: %v\n", checkErr)
+				return 1
+			}
+			if !info.Available {
+				fmt.Println("No CLI update available.")
+				return 0
+			}
 			if err := update.PerformCLIUpdate(cfg.Server, Version); err != nil {
 				fmt.Fprintf(os.Stderr, "Update failed: %v\n", err)
 				return 1
 			}
 			fmt.Println("Update complete.")
 		} else {
-			channel := update.ChannelStable
-			if cfg.UpdateChannel != "" {
-				channel = update.UpdateChannel(cfg.UpdateChannel)
-			}
-			fmt.Printf("Checking for updates (channel: %s)…\n", channel)
-			if err := update.PerformUpdate(Version, channel); err != nil {
-				fmt.Fprintf(os.Stderr, "Update failed: %v\n", err)
-				return 1
-			}
-			fmt.Println("Update complete.")
-		}
-
-	case strings.HasPrefix(cmd, "branch="):
-		branch := strings.TrimPrefix(cmd, "branch=")
-		if branch == "" {
-			fmt.Fprintln(os.Stderr, "Error: branch name required (e.g. --update branch=beta)")
+			fmt.Fprintln(os.Stderr, "Error: configure a server before installing CLI updates")
 			return 1
 		}
-		cfg.UpdateChannel = branch
-		if err := config.SaveTo(configPath, cfg); err != nil {
-			fmt.Fprintf(os.Stderr, "Error saving config: %v\n", err)
-			return 1
-		}
-		fmt.Printf("Update channel set to %q\n", branch)
 
 	default:
-		fmt.Fprintf(os.Stderr, "Unknown update command %q. Use: check, yes, branch=<name>\n", cmd)
+		fmt.Fprintf(os.Stderr, "Unknown update command %q. Use: check, yes\n", cmd)
+		return 1
+	}
+	return 0
+}
+
+func checkCLIUpdateOnStart(cfg *config.CLIConfig) int {
+	info, err := update.CheckCLIUpdates(cfg.Server, Version)
+	if err != nil {
+		if cfg.Debug {
+			fmt.Fprintf(os.Stderr, "Warning: CLI update check failed: %v\n", err)
+		}
+		return 0
+	}
+	if update.VersionLessThan(Version, info.RequiredMinVersion) {
+		fmt.Fprintf(os.Stderr, "this CLI is too old; the server requires %s — run '%s --update yes' to upgrade.\n", info.RequiredMinVersion, filepath.Base(os.Args[0]))
+		return 1
+	}
+	if majorVersionMismatch(Version, info.ServerVersion) {
+		fmt.Fprintln(os.Stderr, "Warning: CLI and server major versions differ; check compatibility before continuing.")
+	}
+	if !info.Available {
+		return 0
+	}
+	interactive := false
+	if stat, statErr := os.Stdin.Stat(); statErr == nil {
+		interactive = stat.Mode()&os.ModeCharDevice != 0
+	}
+	if !interactive {
+		if !cfg.Update.Auto {
+			return 0
+		}
+	} else {
+		fmt.Printf("CLI update %s is available. Install it now? [y/N] ", info.LatestVersion)
+		answer, readErr := bufio.NewReader(os.Stdin).ReadString('\n')
+		if readErr != nil && len(answer) == 0 {
+			return 0
+		}
+		if !strings.EqualFold(strings.TrimSpace(answer), "y") && !strings.EqualFold(strings.TrimSpace(answer), "yes") {
+			return 0
+		}
+	}
+	if err = update.PerformCLIUpdate(cfg.Server, Version); err != nil {
+		fmt.Fprintf(os.Stderr, "CLI update failed: %v\n", err)
 		return 1
 	}
 	return 0
@@ -344,6 +373,11 @@ func runStatusCheck(cfg *config.CLIConfig) int {
 // runCLICommand dispatches a CLI command from non-flag arguments and returns an exit code.
 func runCLICommand(args []string, cfg *config.CLIConfig) int {
 	client := lookup.New(cfg.Server, cfg.Token, Version)
+	if len(args) == 0 {
+		fmt.Fprintln(os.Stderr, "Error: query required")
+		fmt.Fprintln(os.Stderr, "Run with --help for usage.")
+		return 2
+	}
 
 	command := args[0]
 	rest := args[1:]
@@ -352,7 +386,8 @@ func runCLICommand(args []string, cfg *config.CLIConfig) int {
 	case "domain":
 		if len(rest) == 0 {
 			fmt.Fprintln(os.Stderr, "Error: domain required")
-			return 1
+			fmt.Fprintln(os.Stderr, "Run with --help for usage.")
+			return 2
 		}
 		result, err := client.Domain(rest[0])
 		return printResult(result, err, cfg.Format)
@@ -360,7 +395,8 @@ func runCLICommand(args []string, cfg *config.CLIConfig) int {
 	case "ip":
 		if len(rest) == 0 {
 			fmt.Fprintln(os.Stderr, "Error: IP address required")
-			return 1
+			fmt.Fprintln(os.Stderr, "Run with --help for usage.")
+			return 2
 		}
 		result, err := client.IP(rest[0])
 		return printResult(result, err, cfg.Format)
@@ -368,7 +404,8 @@ func runCLICommand(args []string, cfg *config.CLIConfig) int {
 	case "asn":
 		if len(rest) == 0 {
 			fmt.Fprintln(os.Stderr, "Error: ASN required")
-			return 1
+			fmt.Fprintln(os.Stderr, "Run with --help for usage.")
+			return 2
 		}
 		result, err := client.ASN(rest[0])
 		return printResult(result, err, cfg.Format)
@@ -376,7 +413,8 @@ func runCLICommand(args []string, cfg *config.CLIConfig) int {
 	case "validate":
 		if len(rest) == 0 {
 			fmt.Fprintln(os.Stderr, "Error: query required")
-			return 1
+			fmt.Fprintln(os.Stderr, "Run with --help for usage.")
+			return 2
 		}
 		msg, err := client.Validate(rest[0])
 		if err != nil {
@@ -389,15 +427,22 @@ func runCLICommand(args []string, cfg *config.CLIConfig) int {
 	case "lookup":
 		if len(rest) == 0 {
 			fmt.Fprintln(os.Stderr, "Error: query required")
-			return 1
+			fmt.Fprintln(os.Stderr, "Run with --help for usage.")
+			return 2
 		}
 		result, err := client.Lookup(rest[0])
 		return printResult(result, err, cfg.Format)
 
 	default:
-		result, err := client.Lookup(command)
+		result, err := client.Lookup(strings.Join(args, " "))
 		return printResult(result, err, cfg.Format)
 	}
+}
+
+// runQuery performs a bare-term lookup without interpreting the term as a command.
+func runQuery(query string, cfg *config.CLIConfig) int {
+	result, err := lookup.New(cfg.Server, cfg.Token, Version).Lookup(query)
+	return printResult(result, err, cfg.Format)
 }
 
 // printResult outputs a lookup result in the requested format and returns an exit code.
@@ -429,10 +474,38 @@ func printResult(result *lookup.Result, err error, format string) int {
 	return 0
 }
 
-func showVersion() {
+func showVersion(serverURL string) {
 	binaryName := filepath.Base(os.Args[0])
 	fmt.Printf("%s version %s (%s) built on %s for %s/%s\n",
 		binaryName, Version, CommitID, BuildDate, runtime.GOOS, runtime.GOARCH)
+	if strings.TrimSpace(serverURL) == "" {
+		return
+	}
+	info, err := update.CheckCLIUpdates(serverURL, Version)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Server version check failed: %v\n", err)
+		return
+	}
+	if info.ServerVersion != "" {
+		fmt.Printf("Server version: %s\n", info.ServerVersion)
+		if majorVersionMismatch(Version, info.ServerVersion) {
+			fmt.Fprintln(os.Stderr, "Warning: CLI and server major versions differ; check compatibility before continuing.")
+		}
+	}
+}
+
+func majorVersionMismatch(cliVersion, serverVersion string) bool {
+	major := func(version string) string {
+		version = strings.TrimPrefix(strings.TrimSpace(version), "v")
+		if index := strings.IndexByte(version, '.'); index >= 0 {
+			version = version[:index]
+		}
+		if _, err := strconv.Atoi(version); err != nil {
+			return ""
+		}
+		return version
+	}
+	return major(cliVersion) != "" && major(serverVersion) != "" && major(cliVersion) != major(serverVersion)
 }
 
 func showHelp() {
@@ -456,11 +529,10 @@ func showHelp() {
 	fmt.Println("  --token-file FILE            Read API token from file")
 	fmt.Println("  --output FORMAT              Output format: json/table/plain (default: table)")
 	fmt.Println("  --format FORMAT              Alias for --output (legacy)")
-	fmt.Println("  --lang CODE                  Language: en/es/zh/fr/ar/de/ja (default: en)")
+	fmt.Printf("  --lang CODE                  Language: %s (default: en)\n", strings.Join(i18n.SupportedLanguages(), "/"))
 	fmt.Println("  --color always|never|auto    Color output (default: auto)")
 	fmt.Println("  --update check               Check for available updates")
 	fmt.Println("  --update yes                 Download and install the latest update")
-	fmt.Println("  --update branch=NAME         Switch update channel (stable/beta/daily)")
 	fmt.Println("  --config NAME                Config file to use (name, name.yml, or absolute path)")
 	fmt.Println("  --debug                      Debug mode")
 	fmt.Println("  --shell completions [SHELL]  Print shell completions (auto-detect if SHELL omitted)")

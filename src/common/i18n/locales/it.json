@@ -61,7 +61,9 @@
     "mode": "Modalità",
     "status": "Stato",
     "checks": "Controlli",
-    "check": {"unknown": "Controllo: {key}"},
+    "check": {
+      "unknown": "Controllo: {key}"
+    },
     "geoip": "GeoIP",
     "build": "Build",
     "go_version": "Go",
@@ -137,7 +139,8 @@
     "server_error_message": "Impossibile completare questa richiesta.",
     "maintenance_message": "Impossibile completare questa richiesta.",
     "home_action": "Vai alla home",
-    "help_action": "Visita la guida"
+    "help_action": "Visita la guida",
+    "unsupported_media_type": "Tipo di supporto non supportato"
   },
   "theme": {
     "toggle": "Cambia tema",
@@ -318,7 +321,7 @@
     "last_updated": "Ultimo aggiornamento",
     "summary_heading": "Riepilogo",
     "point_stored_title": "Cosa conserviamo",
-    "point_stored_desc": "Registri delle query, contatori dei limiti di velocità e dati dell'account necessari per il funzionamento del servizio.",
+    "point_stored_desc": "Registri delle query, contatori dei limiti di richieste e dati dei token proprietario necessari per il servizio.",
     "point_sold_title": "Cosa vendiamo",
     "point_sold_desc": "Non vendiamo dati personali.",
     "point_sold_link": "Consulta la nostra politica completa sulla condivisione dei dati",
@@ -338,6 +341,11 @@
     "data_collection_heading": "Dati che raccogliamo",
     "data_usage_heading": "Come utilizziamo i dati",
     "data_security_heading": "Sicurezza dei dati",
+    "collection_content": "**Raccogliamo solo i dati necessari per fornire il servizio:**\n\n**Informazioni d’uso (con consenso):**\n- Pagine visitate e funzioni utilizzate\n- Tipo di browser e dispositivo\n- Posizione approssimativa (paese o regione ricavati dall’IP)\n\n**Informazioni tecniche:**\n- Indirizzo IP (per sicurezza e prevenzione degli abusi)\n- Identificatori dei token API (sottoposti a hash, mai conservati in chiaro)\n\n**NON raccogliamo:**\n- Informazioni di pagamento (salvo esplicita necessità del servizio)\n- Posizione precisa\n- Dati di altri siti web o applicazioni",
+    "usage_content": "**I dati vengono utilizzati esclusivamente per:**\n\n- **Fornire il servizio:** autenticazione e funzioni principali\n- **Migliorare l’esperienza:** prestazioni, correzione di errori e miglioramenti\n- **Garantire la sicurezza:** prevenire abusi e frodi, proteggere il servizio\n- **Comunicare:** aggiornamenti del servizio e avvisi di sicurezza; notizie sul prodotto solo con consenso\n\n**I dati non vengono MAI:**\n- Venduti a terzi\n- Usati per pubblicità mirata\n- Condivisi senza consenso esplicito, salvo obblighi di legge",
+    "usage_content_if_sold": "**I dati possono essere utilizzati per:**\n\n- **Fornire il servizio:** autenticazione e funzioni principali\n- **Migliorare l’esperienza:** prestazioni, correzione di errori e miglioramenti\n- **Garantire la sicurezza:** prevenire abusi e frodi, proteggere il servizio\n- **Comunicare:** aggiornamenti e avvisi di sicurezza; notizie sul prodotto solo con consenso\n- **Condividere con terzi:** analisi, pubblicità o altri scopi descritti sotto\n\n**I tuoi diritti:**\n- Puoi opporti alla vendita dei dati tramite l’opzione CCPA nella pagina delle preferenze\n- Puoi eliminare le risorse create con il tuo token proprietario e chiedere l’eliminazione degli altri dati tramite il contatto privacy\n- Consulta la sezione «I tuoi diritti» per maggiori dettagli",
+    "security_content_tls": "**Come proteggiamo i tuoi dati:**\n\n- Tutti i dati sono conservati su questo server (non in cloud di terze parti, salvo diversa indicazione)\n- I token API sono conservati come hash SHA-256; copie cifrate restano disponibili solo quando serve recuperare un token\n- Le connessioni sono cifrate con HTTPS/TLS\n- Verifiche di sicurezza e aggiornamenti regolari\n- Controlli di accesso e registri di audit per le azioni dell’operatore",
+    "security_content_plain": "**Come proteggiamo i tuoi dati:**\n\n- Tutti i dati sono conservati su questo server (non in cloud di terze parti, salvo diversa indicazione)\n- I token API sono conservati come hash SHA-256; copie cifrate restano disponibili solo quando serve recuperare un token\n- Questo sito è attualmente servito senza TLS\n- Verifiche di sicurezza e aggiornamenti regolari\n- Controlli di accesso e registri di audit per le azioni dell’operatore",
     "data_storage_heading": "Archiviazione dei dati",
     "data_storage_intro": "I dati vengono archiviati nel nostro database e conservati solo per il tempo necessario.",
     "data_shared_when_heading": "Quando condividiamo i dati",
@@ -575,6 +583,7 @@
   },
   "terms": {
     "title": "Termini di servizio",
+    "default_content": "Usando {app_name}, accetti questi termini. Se non li accetti, non utilizzare il servizio.\n\n## Uso consentito\nUtilizza il servizio solo per ricerche WHOIS, RDAP, IP e ASN lecite. Non danneggiare altre persone, non aggirare i limiti di richieste o i controlli di accesso e non svolgere test oltre quanto previsto dalla politica di sicurezza su /server/security/policy. Rispetta le condizioni dei registri e dei registrar consultati.\n\n## Responsabilità\nIl servizio è fornito così com’è, senza garanzie di alcun tipo. Nei limiti consentiti dalla legge, l’operatore non è responsabile delle perdite derivanti dall’uso, comprese le inesattezze dei dati dei registri esterni.\n\n## Modifiche\nQuesti termini possono cambiare. Il testo pubblicato in questa pagina si applica dal momento della pubblicazione.\n\n## Legge applicabile\nSi applicano le leggi degli Stati Uniti, senza riguardo alle norme sul conflitto di leggi, salvo che l’operatore indichi un’altra giurisdizione nei propri termini.",
     "acceptance_heading": "Accettazione dei termini",
     "acceptance_desc": "Utilizzando",
     "acceptance_suffix": "accetti questi termini di servizio."

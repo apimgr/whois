@@ -31,7 +31,9 @@ func openTestDB(t *testing.T) *sql.DB {
 		next_run   DATETIME,
 		run_count  INTEGER NOT NULL DEFAULT 0,
 		fail_count INTEGER NOT NULL DEFAULT 0,
-		enabled    INTEGER NOT NULL DEFAULT 1
+		enabled    INTEGER NOT NULL DEFAULT 1,
+		locked_by  TEXT,
+		locked_at  INTEGER
 	)`)
 	if err != nil {
 		t.Fatalf("create scheduler_tasks: %v", err)
@@ -94,6 +96,89 @@ func TestNew_InvalidTimezone(t *testing.T) {
 	}
 	if s == nil {
 		t.Fatal("New returned nil scheduler")
+	}
+}
+
+func TestTaskLocationUsesUTCWhenRequested(t *testing.T) {
+	s := newTestScheduler(t)
+	task := &Task{ID: "log_rotation", UTC: true}
+	if got := s.taskLocation(task); got != time.UTC {
+		t.Fatalf("taskLocation() = %q, want UTC", got)
+	}
+	task.UTC = false
+	if got := s.taskLocation(task); got != s.timezone {
+		t.Fatalf("taskLocation() = %q, want scheduler timezone %q", got, s.timezone)
+	}
+}
+
+func TestAcquireTaskLockExcludesAndReclaimsStaleRuns(t *testing.T) {
+	s := newTestScheduler(t)
+	task := &Task{ID: "locked_task", Name: "Locked task", Schedule: "@hourly", Enabled: true, Handler: nopHandler}
+	if err := s.Register(task); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	now := time.Now().UTC()
+	acquired, err := s.acquireTaskLock(task, "node:first", now)
+	if err != nil || !acquired {
+		t.Fatalf("first acquire = (%v, %v), want (true, nil)", acquired, err)
+	}
+	acquired, err = s.acquireTaskLock(task, "node:second", now)
+	if err != nil || acquired {
+		t.Fatalf("second acquire = (%v, %v), want (false, nil)", acquired, err)
+	}
+	stale := now.Add(-schedulerLockLease(task.Timeout) - time.Second).Unix()
+	if _, err := s.db.Exec(`UPDATE scheduler_tasks SET locked_at=?, last_status='running' WHERE id=?`, stale, task.ID); err != nil {
+		t.Fatalf("age task lock: %v", err)
+	}
+	acquired, err = s.acquireTaskLock(task, "node:replacement", now)
+	if err != nil || !acquired {
+		t.Fatalf("stale acquire = (%v, %v), want (true, nil)", acquired, err)
+	}
+	var status, holder string
+	if err := s.db.QueryRow(`SELECT last_status, locked_by FROM scheduler_tasks WHERE id=?`, task.ID).Scan(&status, &holder); err != nil {
+		t.Fatalf("read re-acquired lock: %v", err)
+	}
+	if status != "interrupted" || holder != "node:replacement" {
+		t.Fatalf("re-acquired state = (%q, %q), want (interrupted, node:replacement)", status, holder)
+	}
+}
+
+func TestRecoverInterruptedTasksPreservesCountersAndLeavesLiveRemoteNode(t *testing.T) {
+	s := newTestScheduler(t)
+	localTask := &Task{ID: "dead_cli_task", Name: "Dead CLI task", Schedule: "@hourly", Enabled: true, Handler: nopHandler}
+	remoteTask := &Task{ID: "remote_task", Name: "Remote task", Schedule: "@hourly", Enabled: true, Handler: nopHandler}
+	if err := s.Register(localTask); err != nil {
+		t.Fatalf("register local task: %v", err)
+	}
+	if err := s.Register(remoteTask); err != nil {
+		t.Fatalf("register remote task: %v", err)
+	}
+	now := time.Now().Unix()
+	for _, row := range []struct{ id, holder, message string }{
+		{localTask.ID, "cli:2147483647", "preserve this error"},
+		{remoteTask.ID, "node:other-host:1234", "remote error"},
+	} {
+		if _, err := s.db.Exec(`UPDATE scheduler_tasks SET last_status='running', last_error=?, fail_count=4, locked_by=?, locked_at=? WHERE id=?`, row.message, row.holder, now, row.id); err != nil {
+			t.Fatalf("set %s state: %v", row.id, err)
+		}
+	}
+	if err := s.recoverInterruptedTasks(); err != nil {
+		t.Fatalf("recover interrupted tasks: %v", err)
+	}
+	var status, lastError string
+	var failCount int
+	var holder sql.NullString
+	if err := s.db.QueryRow(`SELECT last_status,last_error,fail_count,locked_by FROM scheduler_tasks WHERE id=?`, localTask.ID).Scan(&status, &lastError, &failCount, &holder); err != nil {
+		t.Fatal(err)
+	}
+	if status != "interrupted" || lastError != "preserve this error" || failCount != 4 || holder.Valid {
+		t.Fatalf("recovered local state = (%q, %q, %d, %v)", status, lastError, failCount, holder)
+	}
+	if err := s.db.QueryRow(`SELECT last_status,last_error,fail_count,locked_by FROM scheduler_tasks WHERE id=?`, remoteTask.ID).Scan(&status, &lastError, &failCount, &holder); err != nil {
+		t.Fatal(err)
+	}
+	if status != "running" || lastError != "remote error" || failCount != 4 || !holder.Valid || holder.String != "node:other-host:1234" {
+		t.Fatalf("live remote state was changed: (%q, %q, %d, %v)", status, lastError, failCount, holder)
 	}
 }
 
@@ -480,6 +565,37 @@ func TestExecuteTask_Success(t *testing.T) {
 	}
 	if task.LastError != "" {
 		t.Errorf("LastError = %q, want empty", task.LastError)
+	}
+	var holder sql.NullString
+	var lockTime sql.NullInt64
+	var persistedStatus string
+	if err := s.db.QueryRow(`SELECT locked_by, locked_at, last_status FROM scheduler_tasks WHERE id=?`, task.ID).Scan(&holder, &lockTime, &persistedStatus); err != nil {
+		t.Fatalf("read completed task state: %v", err)
+	}
+	if holder.Valid || lockTime.Valid || persistedStatus != "success" {
+		t.Errorf("completed DB state = (%v, %v, %q), want an unlocked success", holder, lockTime, persistedStatus)
+	}
+}
+
+func TestExecuteTaskTimeoutMarksRunInterrupted(t *testing.T) {
+	s := newTestScheduler(t)
+	task := &Task{
+		ID:       "timeout_task",
+		Name:     "Timeout task",
+		Schedule: "@hourly",
+		Enabled:  true,
+		Timeout:  10 * time.Millisecond,
+		Handler: func(ctx context.Context) error {
+			<-ctx.Done()
+			return ctx.Err()
+		},
+	}
+	if err := s.Register(task); err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	s.executeTask(task)
+	if task.LastStatus != "interrupted" || task.FailCount != 0 || task.LastError != "" {
+		t.Fatalf("timed out task state = (%q, %d, %q), want interrupted without failure", task.LastStatus, task.FailCount, task.LastError)
 	}
 }
 

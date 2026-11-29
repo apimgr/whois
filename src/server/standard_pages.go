@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/apimgr/whois/src/common/constants"
+	"github.com/apimgr/whois/src/common/i18n"
 	"github.com/apimgr/whois/src/security"
 )
 
@@ -56,39 +57,15 @@ type ThirdPartyServiceView struct {
 
 var privacyTmpl = mustParseTemplate("privacy", "page/privacy.tmpl")
 
-const privacyDataCollection = `**We collect only what is necessary to provide our service:**
-
-**Usage Information (with consent):**
-- Pages visited and features used
-- Browser type and device information
-- Approximate location (country/region from IP, not precise)
-
-**Technical Information:**
-- IP address (for security and abuse prevention)
-- API token identifiers (hashed, never stored in plain text)
-
-**We do NOT collect:**
-- Payment information (unless explicitly required by the service)
-- Precise location data
-- Data from other websites or apps`
-
-const privacyDataSecurityCommon = `**How we protect your data:**
-
-- All data is stored on our servers (not third-party cloud services unless specified)
-- API tokens are stored as SHA-256 hashes (never in plain text)
-- Regular security audits and updates
-- Access controls and audit logging for operator actions`
-
-func privacyDataSecurity(s *Server, r *http.Request) string {
-	securityText := privacyDataSecurityCommon
+func privacyDataSecurity(s *Server, r *http.Request, language string) string {
 	proto := ""
 	if r != nil {
 		proto, _, _ = s.GetURLVars(r)
 	}
 	if proto == "https" {
-		return strings.Replace(securityText, "- Regular security audits", "- Connections are encrypted with HTTPS/TLS\n- Regular security audits", 1)
+		return i18n.Translate(language, "privacy.security_content_tls")
 	}
-	return strings.Replace(securityText, "- Regular security audits", "- This site is currently served without TLS\n- Regular security audits", 1)
+	return i18n.Translate(language, "privacy.security_content_plain")
 }
 
 // handlePrivacyPage serves the privacy policy page.
@@ -107,9 +84,10 @@ func (s *Server) handlePrivacyPage(w http.ResponseWriter, r *http.Request) {
 	if name == "" {
 		name = constants.InternalName
 	}
-	dataUsage := p.GetDataUsageContent()
+	lang := LangFromContext(r.Context())
+	dataUsage := p.GetDataUsageContent(lang)
 	if dataUsage == "" {
-		dataUsage = "We use collected data solely to operate and improve the service."
+		dataUsage = i18n.Translate(lang, "privacy.usage_content")
 	}
 	data := PrivacyPageData{
 		translatablePageData:  s.newPageData(w, r),
@@ -122,9 +100,9 @@ func (s *Server) handlePrivacyPage(w http.ResponseWriter, r *http.Request) {
 		AnalyticsDesc:         p.GetAnalyticsDescription(),
 		EssentialCookieDesc:   p.Cookies.Essential.Description,
 		PreferencesCookieDesc: p.Cookies.Preferences.Description,
-		DataCollection:        privacyDataCollection,
+		DataCollection:        i18n.Translate(lang, "privacy.collection_content"),
 		DataUsage:             dataUsage,
-		DataSecurity:          privacyDataSecurity(s, r),
+		DataSecurity:          privacyDataSecurity(s, r, lang),
 		RetentionPeriod:       p.Retention.Period,
 		ExportAvailable:       p.Retention.ExportAvailable,
 		DeletionAvailable:     p.Retention.DeletionAvailable,
@@ -235,7 +213,7 @@ func (s *Server) handlePrivacyAPI(w http.ResponseWriter, r *http.Request) {
 	resp.CCPA.OptOutURL = "/server/ccpa"
 	resp.CCPA.UserOptedOut = ccpaOptedOut(r)
 	resp.Content.ConsentMessage = p.GetConsentMessage()
-	resp.Content.DataUsage = p.GetDataUsageContent()
+	resp.Content.DataUsage = p.GetDataUsageContent(LangFromContext(r.Context()))
 
 	accept := r.Header.Get("Accept")
 	if strings.Contains(accept, "text/plain") && !strings.Contains(accept, "application/json") {
@@ -397,21 +375,9 @@ type TermsPageData struct {
 
 var termsTmpl = mustParseTemplate("terms", "page/terms.tmpl")
 
-// defaultTermsContent is used when server.pages.terms.content is empty
-// (AI.md PART 16 — /server/terms: "Default template provided, customizable via API").
-const defaultTermsContent = `By using this service you agree to these terms.
-
-## Acceptable use
-Use this service only for lawful WHOIS, RDAP, IP, and ASN lookups. Do not use it to abuse, overload, or circumvent rate limits, or to violate the terms of upstream registries and registrars.
-
-## Liability
-This service is provided "as is", without warranty of any kind. We are not liable for inaccuracies in WHOIS/RDAP data returned by upstream registries, or for any damages arising from use of this service.
-
-## Changes
-These terms may be updated at any time. Continued use of the service after a change constitutes acceptance of the revised terms.
-
-## Governing law
-These terms are governed by the laws of the jurisdiction in which the service operator resides, without regard to conflict-of-law principles.`
+func defaultTermsContent(language, appName string) string {
+	return strings.ReplaceAll(i18n.Translate(language, "terms.default_content"), "{app_name}", appName)
+}
 
 // handleTermsPage serves the terms of service page.
 // GET /server/terms
@@ -420,7 +386,7 @@ func (s *Server) handleTermsPage(w http.ResponseWriter, r *http.Request) {
 	if name == "" {
 		name = constants.InternalName
 	}
-	content := defaultTermsContent
+	content := defaultTermsContent(LangFromContext(r.Context()), name)
 	data := TermsPageData{
 		translatablePageData: s.newPageData(w, r),
 		Name:                 name,
@@ -437,7 +403,7 @@ func (s *Server) handleTermsPage(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleTermsAPI(w http.ResponseWriter, r *http.Request) {
 	content, format, _ := resolvedPageContent(s.config.Branding.Content.Terms.Body, s.config.Branding.Content.Terms.Format, LangFromContext(r.Context()))
 	if content == "" {
-		content = defaultTermsContent
+		content = defaultTermsContent(LangFromContext(r.Context()), s.brandName())
 	}
 	content = substitutePageVariables(s, r, content)
 	accept := r.Header.Get("Accept")
@@ -447,7 +413,7 @@ func (s *Server) handleTermsAPI(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(content))
 		return
 	}
-	SendSuccess(w, map[string]string{"title": "Terms of Service", "content": content, "format": format})
+	SendSuccess(w, map[string]string{"title": i18n.Translate(LangFromContext(r.Context()), "terms.title"), "content": content, "format": format})
 }
 
 type dpoPageData struct {

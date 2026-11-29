@@ -129,7 +129,6 @@ func TestLoadValidYAML(t *testing.T) {
 		{"Token", cfg.Token, "tok_abc123"},
 		{"Format", cfg.Format, "json"},
 		{"Lang", cfg.Lang, "en"},
-		{"UpdateChannel", cfg.UpdateChannel, "beta"},
 	}
 	for _, c := range checks {
 		if c.got != c.want {
@@ -287,8 +286,11 @@ func TestSaveThenLoadRoundTrip(t *testing.T) {
 	if loaded.Lang != original.Lang {
 		t.Errorf("Lang: got %q, want %q", loaded.Lang, original.Lang)
 	}
-	if loaded.UpdateChannel != original.UpdateChannel {
-		t.Errorf("UpdateChannel: got %q, want %q", loaded.UpdateChannel, original.UpdateChannel)
+	if loaded.UpdateChannel != "" {
+		t.Errorf("legacy UpdateChannel should not be persisted, got %q", loaded.UpdateChannel)
+	}
+	if loaded.Update.CheckInterval != "per_invocation" {
+		t.Errorf("Update.CheckInterval: got %q, want per_invocation", loaded.Update.CheckInterval)
 	}
 	if loaded.Debug != original.Debug {
 		t.Errorf("Debug: got %v, want %v", loaded.Debug, original.Debug)
