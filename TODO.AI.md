@@ -45,9 +45,11 @@ out of scope because IDEA.md excludes them.
   field, argument, scalar input, required-argument, and object/scalar selection
   validation now follows the generated introspection schema. Variable
   declaration, duplicate declaration, undefined usage, unused declaration, and
-  undeclared supplied-variable checks are implemented. Variable type/default
-  validation, fragment type compatibility, introspection selection validation,
-  and full GraphQL coercion rules remain unfinished.
+  undeclared supplied-variable checks are implemented. Scalar/list variable
+  type checks, required-variable checks, and scalar/list default application
+  are implemented. Enum/input-object variable types, variable-location
+  compatibility, fragment type compatibility, introspection selection
+  validation, and full GraphQL coercion rules remain unfinished.
 - [ ] Complete OpenAPI route-snapshot compliance. `src/swagger/openapi.json` is
   now generated from the default route contract, embedded, and filtered against
   mounted public routes at startup. The generator compares a temp candidate
@@ -57,5 +59,6 @@ out of scope because IDEA.md excludes them.
   and complete the route drift test across AI.md template routes, IDEA.md
   project routes, the router, and OpenAPI. The registry/OpenAPI comparison now
   checks both missing and extra operations, and IDEA.md now inventories the
-  three project pages with a router comparison. The shared template route and
-  full page-registry comparisons remain to be implemented.
+  three project pages, and their drift test now compares the inventory,
+  project page registry, and mounted router. The shared template route
+  inventory and its page registry comparisons remain to be implemented.
