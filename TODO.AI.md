@@ -55,10 +55,14 @@ out of scope because IDEA.md excludes them.
   mounted public routes at startup. The generator compares a temp candidate
   with the snapshot from local build/test targets and direct provider, Docker,
   and Jenkins workflows. Still add the full optional-route superset with
-  `x-mounted-when` conditions, derive the served document from those conditions,
-  and complete the route drift test across AI.md template routes, IDEA.md
-  project routes, the router, and OpenAPI. The registry/OpenAPI comparison now
-  checks both missing and extra operations, and IDEA.md now inventories the
-  three project pages, and their drift test now compares the inventory,
-  project page registry, and mounted router. The shared template route
-  inventory and its page registry comparisons remain to be implemented.
+  `x-mounted-when` conditions and derive the served document from those
+  conditions. The registry/OpenAPI comparison checks missing and extra
+  operations. IDEA.md inventories the three project pages, and their drift
+  test compares the inventory, project page registry, and mounted router. A
+  template inventory parser now compares declared route rows with mounted
+  routes and checks the `/api/{api_version}/server/*` prefix coverage. It does
+  not yet implement the full AI.md parsing rules or compare template rows
+  directly with OpenAPI. A direct snapshot audit found missing template
+  operations including the GraphQL/MCP/Swagger aliases and versioned transport
+  routes; confirm each route class and include every required operation in the
+  generated and served OpenAPI documents. These checks remain unfinished.
