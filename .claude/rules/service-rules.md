@@ -23,7 +23,7 @@
 | Privileged action | Operation requiring elevated permissions |
 
 ## QUICK REFERENCE
-Validate command arguments, permissions, exit status, and service state. Keep escalation scoped to the one privileged bind or lifecycle operation that requires it.
+Validate command arguments, permissions, exit status, and service state. Keep OS lifecycle code in `src/svcmgr/`, keep signals in `src/signal/`, and skip PID-file handling on Windows and in containers.
 
 ---
 For complete details, see AI.md PART 23, 24

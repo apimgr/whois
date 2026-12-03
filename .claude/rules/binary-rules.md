@@ -24,7 +24,7 @@
 | Client binary | WHOIS query CLI executable |
 
 ## QUICK REFERENCE
-Keep flags, help, completions, and docs synchronized; use shared constants and i18n registry.
+Keep flags, help, completions, and docs synchronized; use shared constants and i18n registry. PORT accepts one port or the documented HTTP/HTTPS pair; Windows and containers do not use PID files, and --status reports local health without a release-service request.
 
 ---
 For complete details, see AI.md PART 7, 8, 32

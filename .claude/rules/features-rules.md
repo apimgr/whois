@@ -24,7 +24,7 @@
 | Backup | Recoverable copy of configured application data |
 
 ## QUICK REFERENCE
-Check each feature end-to-end: defaults → configuration → service → route/page → docs → tests.
+Check each feature end-to-end: defaults → configuration → service → route/page → docs → tests. Keep security-report notification status tied to successful transport handoff and remote debug forwarding explicitly disabled by default.
 
 ---
 For complete details, see AI.md PART 17-22

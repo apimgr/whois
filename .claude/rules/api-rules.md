@@ -25,7 +25,7 @@
 | Health endpoint | Operational readiness/liveness response |
 
 ## QUICK REFERENCE
-Update handler, schema, docs, and integration coverage together for every API change.
+Update handler, schema, docs, and integration coverage together for every API change. Preserve complete canonical routes and use the shared HTML/text/JSON content-negotiation rules on frontend routes.
 
 ---
 For complete details, see AI.md PART 13, 14, 15

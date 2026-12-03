@@ -24,7 +24,7 @@
 | IDEA.md | Product behavior and intent |
 
 ## QUICK REFERENCE
-Read scoped spec sections; implement all applicable requirements; report verified results. Regenerate all 13 summaries whenever AI.md is newer than the rule files.
+Fingerprint AI.md, IDEA.md, SPEC.md and task trackers when read; check their fingerprints and spec-file status before each task and re-read only changed sections. Read scoped requirements, never edit AI.md, and regenerate all 13 summaries whenever AI.md is newer than the rule files.
 
 ---
 For complete details, see AI.md PART 0, 1

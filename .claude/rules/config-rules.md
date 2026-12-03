@@ -25,7 +25,7 @@
 | Secret | Sensitive configuration value |
 
 ## QUICK REFERENCE
-Trace defaults, file generation, loading, migration, and runtime use together. Generated defaults must preserve existing operator files and include the required area-file layout.
+Trace defaults, file generation, loading, migration, and runtime use together. Preserve atomic legacy-secret migration, keep DNS-01 credentials encrypted in secrets.yml, and validate default_language against enabled locales.
 
 ---
 For complete details, see AI.md PART 5, 6, 12

@@ -24,7 +24,7 @@
 | Project root | Git top-level directory |
 
 ## QUICK REFERENCE
-Keep source, docs, tests, and configuration in their prescribed project paths; do not commit runtime data. IDEA.md holds product intent, and AI.md holds implementation rules.
+Keep source, docs, tests, and configuration in their prescribed project paths; do not commit runtime data. Keep OS service management in `src/svcmgr/` and signal handling in `src/signal/`; IDEA.md holds product intent, and AI.md holds implementation rules.
 
 ---
 For complete details, see AI.md PART 2, 3, 4

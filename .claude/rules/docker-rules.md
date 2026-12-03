@@ -23,7 +23,7 @@
 | Runtime artifact | Container data created while running |
 
 ## QUICK REFERENCE
-Review build context, stages, platforms, runtime permissions, health checks, and cleanup. Keep runtime data and test artifacts in project-scoped temporary storage.
+Review build context, stages, platforms, runtime permissions, health checks, and cleanup. Lowercase registry repository paths; keep runtime data and test artifacts in project-scoped temporary storage.
 
 ---
 For complete details, see AI.md PART 26

@@ -25,7 +25,7 @@
 | A11Y | Accessibility |
 
 ## QUICK REFERENCE
-Validate the full user flow and every locale/page state; keep docs and translation contribution guidance current.
+Validate the full user flow and every locale/page state; keep docs and translation contribution guidance current. VirtualBox guest tests require a cloud-init NoCloud seed ISO for SSH access, and skipped hypervisor coverage is not a passing test.
 
 ---
 For complete details, see AI.md PART 28, 29, 30

@@ -25,7 +25,7 @@
 | A11Y | Accessibility requirements |
 
 ## QUICK REFERENCE
-Review every page route, template, static asset, translation, and integration behavior.
+Review every page route, template, static asset, translation, and integration behavior. Keep install instructions and the event-triggered install action only on Help; consent and update notices share one bottom banner dock.
 
 ---
 For complete details, see AI.md PART 16

@@ -25,7 +25,7 @@
 | Operator token | Credential authorizing protected operations |
 
 ## QUICK REFERENCE
-Trace request validation, rate/security controls, cache/database access, and response handling.
+Trace request validation, rate/security controls, cache/database access, and response handling. Use the configured default language after unsupported negotiation; keep remote debug forwarding opt-in per sink and audit anchors aligned to the configured filename.
 
 ---
 For complete details, see AI.md PART 9, 10, 11, 31

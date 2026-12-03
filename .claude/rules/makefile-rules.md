@@ -23,7 +23,7 @@
 | Container target | Task executed in Docker |
 
 ## QUICK REFERENCE
-Use documented Makefile targets for local development and project validation.
+Use documented Makefile targets for local development and project validation. Construct the OCI image path from the stable internal name and lowercase it before tagging.
 
 ---
 For complete details, see AI.md PART 25

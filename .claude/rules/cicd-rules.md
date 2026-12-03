@@ -24,7 +24,7 @@
 | Beta tag | Tag matching the documented beta pattern |
 
 ## QUICK REFERENCE
-Check provider workflows, branch/PR filters, release tags, permissions, secrets, and validation jobs.
+Check provider workflows, branch/PR filters, release tags, permissions, secrets, and validation jobs. Keep OCI image paths lowercase and retain the version annotation on each pinned action's uses line.
 
 ---
 For complete details, see AI.md PART 27
