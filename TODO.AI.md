@@ -23,14 +23,23 @@ out of scope because IDEA.md excludes them.
   and runtime introspection lists registered public reads with collision-safe
   field names. Registered reads now accept path and query arguments, which are
   exposed in introspection. The shared OpenAPI route contract now carries
-  concrete response data schemas for health, about, privacy, help, MCP help,
-  terms, DPO, security, security policy/thanks, and autodiscovery. Introspection
-  derives nested object/list types and argument types from the OpenAPI schemas.
+  concrete response data schemas for health, about, privacy, contact, help,
+  MCP help, terms, DPO, security, security policy/thanks, autodiscovery, stats,
+  and WHOIS servers. Introspection derives nested object/list types and
+  argument types from the OpenAPI schemas.
   The public contact read now has an OpenAPI-derived response contract and its
   `security_id` query argument is represented in the route schema. Argument
   parsing handles scalar, list, and object literals, and list query arguments
   use repeated parameters.
   Runtime selection projection now honors nested fields and aliases, including
   introspection selections. Any-valued OpenAPI properties still use the JSON
-  scalar. Full query validation and fragment/directive semantics, the committed
-  generated schema snapshot, and its drift check remain unfinished.
+  scalar. The generated schema is committed at `src/graphql/schema.graphql`,
+  embedded in the binary, and compared against the route-derived schema by the
+  Makefile build/test target. A test also checks project GraphQL fields against
+  IDEA.md. The comparison now also runs before direct provider builds and tests,
+  Docker image builds, and Jenkins builds. Full query validation and
+  fragment/directive semantics remain unfinished.
+- [ ] Generate, commit, embed, and drift-check `src/swagger/openapi.json` as the
+  build-time API snapshot, then serve a runtime-filtered document from it. The
+  current OpenAPI document is generated at request time and has no committed
+  embedded snapshot or generation check.
