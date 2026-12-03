@@ -39,7 +39,12 @@ out of scope because IDEA.md excludes them.
   IDEA.md. The comparison now also runs before direct provider builds and tests,
   Docker image builds, and Jenkins builds. Full query validation and
   fragment/directive semantics remain unfinished.
-- [ ] Generate, commit, embed, and drift-check `src/swagger/openapi.json` as the
-  build-time API snapshot, then serve a runtime-filtered document from it. The
-  current OpenAPI document is generated at request time and has no committed
-  embedded snapshot or generation check.
+- [ ] Complete OpenAPI route-snapshot compliance. `src/swagger/openapi.json` is
+  now generated from the default route contract, embedded, and filtered against
+  mounted public routes at startup. The generator compares a temp candidate
+  with the snapshot from local build/test targets and direct provider, Docker,
+  and Jenkins workflows. Still add the full optional-route superset with
+  `x-mounted-when` conditions, derive the served document from those conditions,
+  and complete the route drift test across AI.md template routes, IDEA.md
+  project routes, the router, and OpenAPI. The registry/OpenAPI comparison now
+  checks both missing and extra operations.
