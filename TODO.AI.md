@@ -37,8 +37,17 @@ out of scope because IDEA.md excludes them.
   embedded in the binary, and compared against the route-derived schema by the
   Makefile build/test target. A test also checks project GraphQL fields against
   IDEA.md. The comparison now also runs before direct provider builds and tests,
-  Docker image builds, and Jenkins builds. Full query validation and
-  fragment/directive semantics remain unfinished.
+  Docker image builds, and Jenkins builds. Field-level `@skip` and `@include`
+  directives honor literal and variable conditions. Named and inline fragment
+  selections now expand recursively, including skip/include directives on
+  spreads, and cycles or unknown fragment names fail. `operationName` selects
+  among multiple query operations; ambiguous or missing selections fail. Full
+  field, argument, scalar input, required-argument, and object/scalar selection
+  validation now follows the generated introspection schema. Variable
+  declaration, duplicate declaration, undefined usage, unused declaration, and
+  undeclared supplied-variable checks are implemented. Variable type/default
+  validation, fragment type compatibility, introspection selection validation,
+  and full GraphQL coercion rules remain unfinished.
 - [ ] Complete OpenAPI route-snapshot compliance. `src/swagger/openapi.json` is
   now generated from the default route contract, embedded, and filtered against
   mounted public routes at startup. The generator compares a temp candidate
@@ -47,4 +56,6 @@ out of scope because IDEA.md excludes them.
   `x-mounted-when` conditions, derive the served document from those conditions,
   and complete the route drift test across AI.md template routes, IDEA.md
   project routes, the router, and OpenAPI. The registry/OpenAPI comparison now
-  checks both missing and extra operations.
+  checks both missing and extra operations, and IDEA.md now inventories the
+  three project pages with a router comparison. The shared template route and
+  full page-registry comparisons remain to be implemented.

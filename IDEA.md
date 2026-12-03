@@ -231,6 +231,14 @@ These are the project-defined WHOIS API routes. Shared server, health, preferenc
 | POST | `/api/{api_version}/whois/bulk` | Operator bearer token | — | Submit a bounded list of queries and receive per-query lookup results. |
 | GET | `/api/{api_version}/whois-servers` | Public | `whoisServers` | List supported WHOIS server information. |
 
+### Page routes
+
+| Path | Method | Description |
+|------|--------|-------------|
+| `/` | GET | Render the public WHOIS lookup homepage. |
+| `/whois` | GET | Render lookup results or the no-JavaScript lookup response. |
+| `/whois/search` | GET | Render reverse-WHOIS owner search results. |
+
 ### Security decisions & exceptions
 
 **Intentional security decisions (documented here per AI.md PART 1):**
