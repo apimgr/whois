@@ -26,9 +26,11 @@ out of scope because IDEA.md excludes them.
   concrete response data schemas for health, about, privacy, help, MCP help,
   terms, DPO, security, security policy/thanks, and autodiscovery. Introspection
   derives nested object/list types and argument types from the OpenAPI schemas.
-  Argument parsing handles scalar, list, and object literals, and list query
-  arguments use repeated parameters.
+  The public contact read now has an OpenAPI-derived response contract and its
+  `security_id` query argument is represented in the route schema. Argument
+  parsing handles scalar, list, and object literals, and list query arguments
+  use repeated parameters.
   Runtime selection projection now honors nested fields and aliases, including
-  introspection selections. Unannotated public results still use generic JSON;
-  full query validation and fragment/directive semantics plus the generated
-  schema snapshot and drift check remain unfinished.
+  introspection selections. Any-valued OpenAPI properties still use the JSON
+  scalar. Full query validation and fragment/directive semantics, the committed
+  generated schema snapshot, and its drift check remain unfinished.
