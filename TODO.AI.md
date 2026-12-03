@@ -5,13 +5,30 @@ Implement the applicable requirements introduced by recent AI.md template
 syncs. Generic account, organization-admin, passkey, and cluster features remain
 out of scope because IDEA.md excludes them.
 
-- [ ] Align runtime URL host selection with the trusted proxy, validated Host,
+- [x] Align runtime URL host selection with the trusted proxy, validated Host,
   DOMAIN, hostname, and public-address fallback contract.
-- [ ] Implement the configured IP/domain blocklist sources, parsing formats,
-  safe-network exclusions, atomic updates, freshness, and request matching.
-- [ ] Use the configured audit filename for its integrity anchor and enforce
-  per-sink opt-in for remote debug log delivery.
-- [ ] Complete security-report summary webhook delivery and make `notified`
-  reflect the documented transport handoff rules.
-- [ ] Review frontend/API content negotiation, status behavior, and remaining
-  token-field and preferences contracts against the current spec.
+- [x] Expose per-source skipped-entry counts and identify the matching source
+  in request-block decisions.
+- [x] Add asynchronous Loki and syslog sinks with bounded queues, retries,
+  secret redaction, per-sink debug opt-in, drop metrics, and TLS file backup.
+  The configured audit filename is used for its integrity anchor.
+- [x] Deliver security-report webhooks as summaries only and set `notified`
+  when a notification transport accepts the handoff.
+- [x] Align the owner-token restore field and cookie-only preferences
+  controls, consent gate, sync behavior, and reset action with the current
+  contract. Status output and content negotiation are aligned.
+- [x] Read toast timing from the toast region and match its accessible region
+  label and role to the current template contract.
+- [ ] Finish GraphQL compliance: execution now supports multiple root fields,
+  and runtime introspection lists registered public reads with collision-safe
+  field names. Registered reads now accept path and query arguments, which are
+  exposed in introspection. The shared OpenAPI route contract now carries
+  concrete response data schemas for health, about, privacy, help, MCP help,
+  terms, DPO, security, security policy/thanks, and autodiscovery. Introspection
+  derives nested object/list types and argument types from the OpenAPI schemas.
+  Argument parsing handles scalar, list, and object literals, and list query
+  arguments use repeated parameters.
+  Runtime selection projection now honors nested fields and aliases, including
+  introspection selections. Unannotated public results still use generic JSON;
+  full query validation and fragment/directive semantics plus the generated
+  schema snapshot and drift check remain unfinished.
