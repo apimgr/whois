@@ -19,6 +19,11 @@ out of scope because IDEA.md excludes them.
   contract. Status output and content negotiation are aligned.
 - [x] Read toast timing from the toast region and match its accessible region
   label and role to the current template contract.
+- [x] Render the contact honeypot far outside the viewport and assert its
+  `aria-hidden`, label, non-tabbable, enabled, and no-other-tabbable-descendant
+  contract against the rendered contact form. The browser layout test now
+  requires `/server/contact` in the scanned page set; its axe-core run excludes
+  only Swagger UI, so the honeypot remains in the scan.
 - [ ] Finish GraphQL compliance: execution now supports multiple root fields,
   and runtime introspection lists registered public reads with collision-safe
   field names. Registered reads now accept path and query arguments, which are
@@ -27,15 +32,28 @@ out of scope because IDEA.md excludes them.
   MCP help, terms, DPO, security, security policy/thanks, autodiscovery, stats,
   and WHOIS servers. Introspection derives nested object/list types and
   argument types from the OpenAPI schemas.
-  The public contact read now has an OpenAPI-derived response contract and its
-  `security_id` query argument is represented in the route schema. Argument
+  The contact read has an OpenAPI-derived response contract and its
+  `security_id` query argument is represented in the route schema, but the
+  stateful form-value read is excluded from GraphQL. OpenAPI
+  `additionalProperties` maps become sorted GraphQL `{key, value}` entry lists,
+  and map response values are converted to that shape at runtime. Argument
   parsing handles scalar, list, and object literals, and list query arguments
   use repeated parameters.
   Runtime selection projection now honors nested fields and aliases, including
-  introspection selections. Any-valued OpenAPI properties still use the JSON
-  scalar. The generated schema is committed at `src/graphql/schema.graphql`,
+  introspection selections. MCP help input-schema and annotation maps now have
+  typed value schemas; the generated GraphQL schema has no `value: JSON` fields.
+  Arbitrary Any-valued properties may still use the JSON scalar where the API
+  contract has no more specific shape. OpenAPI JSON document routes, preference
+  cookie writes and personalized reads are excluded from GraphQL fields;
+  redirect-only routes with a documented 3xx success status are excluded as
+  well. The stateful contact read and duplicate operation-derived health field
+  are absent from the generated Query type. The generated schema is
+  committed at `src/graphql/schema.graphql`,
   embedded in the binary, and compared against the route-derived schema by the
-  Makefile build/test target. A test also checks project GraphQL fields against
+  Makefile build/test target. It was regenerated after adding the API-root,
+  homepage, public OpenAPI reads, typed MCP schemas and route exclusions via
+  `make update-graphql-schema`. A test
+  also checks project GraphQL fields against
   IDEA.md. The comparison now also runs before direct provider builds and tests,
   Docker image builds, and Jenkins builds. Field-level `@skip` and `@include`
   directives honor literal and variable conditions. Named and inline fragment
@@ -48,21 +66,37 @@ out of scope because IDEA.md excludes them.
   undeclared supplied-variable checks are implemented. Scalar/list variable
   type checks, required-variable checks, and scalar/list default application
   are implemented. Enum/input-object variable types, variable-location
-  compatibility, fragment type compatibility, introspection selection
-  validation, and full GraphQL coercion rules remain unfinished.
+  compatibility, fragment type compatibility, complete introspection schema
+  support, and full GraphQL coercion rules remain unfinished. `__type(name:)`
+  now looks up generated named types and built-in scalars. Selection validation
+  checks the supported `__schema` and `__type` fields and mixed
+  introspection/data root fields.
 - [ ] Complete OpenAPI route-snapshot compliance. `src/swagger/openapi.json` is
-  now generated from the default route contract, embedded, and filtered against
-  mounted public routes at startup. The generator compares a temp candidate
-  with the snapshot from local build/test targets and direct provider, Docker,
-  and Jenkins workflows. Still add the full optional-route superset with
-  `x-mounted-when` conditions and derive the served document from those
-  conditions. The registry/OpenAPI comparison checks missing and extra
-  operations. IDEA.md inventories the three project pages, and their drift
-  test compares the inventory, project page registry, and mounted router. A
-  template inventory parser now compares declared route rows with mounted
-  routes and checks the `/api/{api_version}/server/*` prefix coverage. It does
-  not yet implement the full AI.md parsing rules or compare template rows
-  directly with OpenAPI. A direct snapshot audit found missing template
-  operations including the GraphQL/MCP/Swagger aliases and versioned transport
-  routes; confirm each route class and include every required operation in the
-  generated and served OpenAPI documents. These checks remain unfinished.
+  now generated from the full route registry, embedded, and filtered to
+  mounted non-internal, non-service routes at startup, independently of the
+  discovery listing flag. API-root, homepage, GraphQL, MCP, and Swagger route
+  contracts are included, and `/mcp` is supported as a root OpenAPI path. The
+  CLI binary download is represented as `application/octet-stream` with the
+  OpenAPI binary schema, is excluded from GraphQL and MCP, and runtime OpenAPI
+  security follows the route's current public/operator auth setting. The
+  generator compares a temp candidate with the snapshot from local build/test
+  targets and direct provider, Docker, and Jenkins workflows. The snapshot was
+  regenerated through `make update-openapi-schema`. Recursive Go schema types
+  now terminate as unconstrained object schemas instead of overflowing. Still
+  add the full
+  optional-route superset with `x-mounted-when` conditions if an optional
+  public API operation is added. Current conditional mounts are internal
+  metrics/debug routes or frontend aliases, which are excluded from OpenAPI.
+  The registry/OpenAPI comparison checks missing and extra operations.
+  IDEA.md inventories the three project pages, and their drift test compares
+  the inventory, project page registry, and mounted router. The template
+  inventory test now compares API rows against the router, route registry, and
+  runtime OpenAPI, and checks `/api/{api_version}/server/*` coverage. Its
+  Markdown table parser now splits on unescaped pipes while preserving pipes
+  inside matching backtick code spans and ignores both backtick and tilde code
+  fences. It filters debug, metrics, and root health aliases using their
+  configured mount conditions. The parser still
+  accepts only the documented HTTP methods and treats `ALL` only as a `/*`
+  prefix. It still does not implement every AI.md parsing rule, including
+  scoped `{base}` expansion and generic condition resolution for other
+  optional sections.
