@@ -19,12 +19,25 @@ out of scope because IDEA.md excludes them.
   contract. Status output and content negotiation are aligned.
 - [x] Read toast timing from the toast region and match its accessible region
   label and role to the current template contract.
+- [x] Keep dual-port HTTPS redirects at `308`, resolve redirects only to a
+  validated configured host/FQDN, and pass ACME, loopback, and configured Tor or
+  I2P requests through on HTTP without overlay HSTS or CSP HTTPS upgrades.
+  Emit `upgrade-insecure-requests` only for effective HTTPS, using TLS or a
+  trusted proxy's HTTPS scheme.
 - [x] Render the contact honeypot far outside the viewport and assert its
   `aria-hidden`, label, non-tabbable, enabled, and no-other-tabbable-descendant
   contract against the rendered contact form. The browser layout test now
   requires `/server/contact` in the scanned page set; its axe-core run excludes
   only Swagger UI, so the honeypot remains in the scan.
-- [ ] Finish GraphQL compliance: execution now supports multiple root fields,
+- [x] Keep offline public-page copies separated by opaque theme, language, and
+  consent variants; exclude visitor-specific cookies and pages, send the page
+  variant to the service worker, and delete stored copies when a response is
+  private or redirects.
+- [x] Render the Simple Analytics no-script pixel after the toast region and
+  dialogs, before page scripts, and gate both tracking forms on analytics
+  consent and non-overlay requests. Allow its script origin in CSP only when
+  Simple Analytics is configured.
+- [x] Finish GraphQL compliance: execution now supports multiple root fields,
   and runtime introspection lists registered public reads with collision-safe
   field names. Registered reads now accept path and query arguments, which are
   exposed in introspection. The shared OpenAPI route contract now carries
@@ -65,13 +78,25 @@ out of scope because IDEA.md excludes them.
   declaration, duplicate declaration, undefined usage, unused declaration, and
   undeclared supplied-variable checks are implemented. Scalar/list variable
   type checks, required-variable checks, and scalar/list default application
-  are implemented. Enum/input-object variable types, variable-location
-  compatibility, fragment type compatibility, complete introspection schema
-  support, and full GraphQL coercion rules remain unfinished. `__type(name:)`
-  now looks up generated named types and built-in scalars. Selection validation
+  are implemented. Introspection validates standard type metadata fields,
+  nested type references, and the `includeDeprecated` argument on fields, enum
+  values, and input fields. Introspection includes its standard schema, type,
+  enum, and built-in directive definitions. Direct variable-location
+  compatibility for supported field and built-in directive arguments is
+  implemented. Named and inline fragment conditions are checked against their
+  enclosing object type. Int inputs enforce the signed 32-bit range, and ID
+  inputs reject fractional numbers. HTTP JSON variable decoding and numeric
+  literals preserve integer-versus-fraction syntax, so an integral-looking
+  decimal token cannot pass as an Int or numeric ID. Enum/input-object variable
+  types and interface/union fragment overlap do not apply to this schema: its
+  query arguments are String or Int, and its result types are concrete objects,
+  lists, or scalars. The schema snapshot, route-derived schema, and IDEA.md
+  inventory checks cover the current public API contract.
+  `__type(name:)` looks up generated named types, built-in scalars, and
+  introspection types. Selection validation
   checks the supported `__schema` and `__type` fields and mixed
   introspection/data root fields.
-- [ ] Complete OpenAPI route-snapshot compliance. `src/swagger/openapi.json` is
+- [x] Complete OpenAPI route-snapshot compliance. `src/swagger/openapi.json` is
   now generated from the full route registry, embedded, and filtered to
   mounted non-internal, non-service routes at startup, independently of the
   discovery listing flag. API-root, homepage, GraphQL, MCP, and Swagger route
@@ -97,6 +122,12 @@ out of scope because IDEA.md excludes them.
   fences. It filters debug, metrics, and root health aliases using their
   configured mount conditions. The parser still
   accepts only the documented HTTP methods and treats `ALL` only as a `/*`
-  prefix. It still does not implement every AI.md parsing rule, including
-  scoped `{base}` expansion and generic condition resolution for other
-  optional sections.
+  prefix. Explicit `when `setting.path` is true` descriptions now use a
+  generic mounted-state map, with tests for enabled and disabled conditions.
+  Optional section headings now pass their declared condition to route rows.
+  Leading `{base}` paths now expand across the configured enabled scope bases;
+  a test covers multiple scopes and the no-enabled-scope case. This project has
+  no user/org route scopes or optional public API operations in IDEA.md, so
+  those conditional routes are not present in this snapshot. The
+  compatibility-path exclusion likewise has no project-defined route to
+  exclude.

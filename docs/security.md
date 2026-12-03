@@ -62,7 +62,7 @@ Successful lookup records are stored in the local SQLite/libsql dataset. Audit l
 
 ## Transport security
 
-Use HTTPS whenever requests cross an untrusted network. caswhois supports manual TLS certificates and Let's Encrypt configuration. Security response headers and request limits are applied by the server. When a public FQDN is configured, reporting headers direct CSP, NEL, and default browser reports to their dedicated routes. Reports share per-IP minute and burst limits, malformed reports are discarded, and report bodies are never returned to callers.
+Use HTTPS whenever requests cross an untrusted network. In dual-port mode, HTTP requests redirect with status 308 to the same path and query on the configured HTTPS host; ACME HTTP-01 challenges, loopback health checks, and recognized Tor and I2P requests remain on HTTP. HSTS is omitted for overlay requests, and `upgrade-insecure-requests` is sent only on effective HTTPS responses. caswhois supports manual TLS certificates and Let's Encrypt configuration. Security response headers and request limits are applied by the server. When a public FQDN is configured, reporting headers direct CSP, NEL, and default browser reports to their dedicated routes. Reports share per-IP minute and burst limits, malformed reports are discarded, and report bodies are never returned to callers.
 
 ## Security reporting
 

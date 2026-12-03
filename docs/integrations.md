@@ -71,7 +71,7 @@ only behind a firewall that limits access to a trusted internal network.
 
 ## Progressive web app
 
-The web interface can be installed from `/manifest.json`. Its service worker is served from `/sw.js` and uses a versioned cache for static assets. Navigation is network-first; a public, form-free page may be available offline after it has been visited online. Pages with forms, cookies, or visitor-specific content are not stored. When no cached public page is available, the worker renders a localized offline message. WHOIS lookups and other API requests remain online-only.
+The web interface can be installed from `/manifest.json`. Its service worker is served from `/sw.js` and uses a versioned cache for static assets. Navigation is network-first; a public, form-free page may be available offline after it has been visited online. Public copies are separated by theme, language, and consent variants. Session, owner, and other visitor-specific cookies prevent storage; shared theme and consent forms remain online-only. When no cached public page matches the current variant, the worker renders a localized offline message. WHOIS lookups and other API requests remain online-only.
 
 ## WHOIS data sources
 
