@@ -22,17 +22,19 @@ RUN go mod download
 # Copy source and build
 COPY . .
 RUN set -eu; \
-    project_org=$(awk '$1 == "project_org:" {print $2; exit}' IDEA.md); \
-    internal_name=$(awk '$1 == "internal_name:" {print $2; exit}' IDEA.md); \
+    module_path=$(awk '$1 == "module" {print $2; exit}' go.mod); \
+    internal_name=${module_path##*/}; \
+    project_org=${module_path%/*}; \
+    project_org=${project_org##*/}; \
     mkdir -p "${TMPDIR:-/tmp}/${project_org}"; \
     project_tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/${project_org}/${internal_name}-XXXXXX"); \
     run_id=$(date -u +%Y%m%dT%H%M%S)-$(tr -dc 'a-z0-9' </dev/urandom | head -c8); \
     candidate_dir="$project_tmp_dir/runs/$run_id/generated-api"; \
     mkdir -p "$candidate_dir"; \
     trap 'rm -r -- "$project_tmp_dir"' EXIT; \
-    go run ./src/tools/graphql-schema > "$candidate_dir/schema.graphql"; \
+    go run -mod=mod ./src/tools/graphql-schema > "$candidate_dir/schema.graphql"; \
     cmp src/graphql/schema.graphql "$candidate_dir/schema.graphql"; \
-    go run ./src/tools/openapi-schema > "$candidate_dir/openapi.json"; \
+    go run -mod=mod ./src/tools/openapi-schema > "$candidate_dir/openapi.json"; \
     cmp src/swagger/openapi.json "$candidate_dir/openapi.json"
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=${TARGETARCH} go build -mod=mod -buildvcs=false -trimpath \
     -ldflags "-s -w -X 'main.Version=${VERSION}' -X 'main.CommitID=${COMMIT_ID}' -X 'main.BuildEpoch=${BUILD_EPOCH}' -X 'main.OfficialSite=${OFFICIAL_SITE}'" \

@@ -13,6 +13,7 @@ rootfs/
 # Documentation
 docs/
 *.md
+!README.md
 !docker/*.md
 
 # IDE
