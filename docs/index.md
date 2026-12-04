@@ -26,7 +26,7 @@ application also serves `/server/docs/swagger` and
 `/server/docs/graphql`, and provides owner-token management and language,
 theme, consent, and privacy preferences under `/server/preferences`. It has no
 account login or admin settings panel; operator settings remain in `server.yml`
-and `yaml.d/`, with credentials in `secrets.yml`.
+and optional `server.d/` drop-ins, with credentials in `secrets.yml`.
 
 ## Quick Start
 

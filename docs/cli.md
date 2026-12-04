@@ -168,7 +168,6 @@ Site:   https://caswhois.apimgr.dev
 | `TERM` | Disable colour output when set to `dumb` |
 | `PORT` | Override the HTTP listener port |
 | `LISTEN` | Override the listener address |
-| `I2P_ENABLED` | Override whether the I2P eepsite is enabled |
 | `MODE` | Override run mode |
 | `DEBUG` | Enable debug mode when set to `1`, `true`, or `yes` |
 | `CONFIG_DIR` | Override config directory |
@@ -178,20 +177,13 @@ Site:   https://caswhois.apimgr.dev
 | `BACKUP_DIR` | Override backup directory |
 | `PID_FILE` | Override PID file path |
 | `DOMAIN` | Set the public hostname list used for generated links and host validation |
-| `CASWHOIS_CONFIG_DIR` | Select the config directory used to persist update-channel changes |
-| `APPLICATION_NAME` | Override the displayed application name |
-| `APPLICATION_TAGLINE` | Override the displayed application tagline |
-| `DATABASE_URL` | Remote libsql/Turso connection string |
-| `DATABASE_DRIVER` | Override database driver (`sqlite`, `libsql`, or `turso`) |
 | `DATABASE_DIR` | Override SQLite directory |
-| `SMTP_HOST` | SMTP server name |
-| `SMTP_PORT` | SMTP server port |
-| `SMTP_USERNAME` | SMTP auth username |
-| `SMTP_PASSWORD` | SMTP auth password |
-| `SMTP_TLS` | SMTP TLS mode: `auto`, `starttls`, `tls`, `none` |
-| `SMTP_FROM_NAME` | Sender display name |
-| `SMTP_FROM_EMAIL` | Sender email address |
+| `TZ` | Select the timezone used for displayed timestamps |
 | `LANG` | Select the output language when it matches a supported locale |
+
+`APPLICATION_NAME`, `APPLICATION_TAGLINE`, `DATABASE_DRIVER`, `DATABASE_URL`,
+`CACHE_URL`, `I2P_ENABLED`, and `SMTP_*` seed configuration on first run only.
+Later changes must be made in `server.yml`, `server.d/`, or `secrets.yml`.
 
 The companion client also accepts `CASWHOIS_SERVER` (server URL),
 `CASWHOIS_TOKEN` (bearer token), and `CASWHOIS_FORMAT` (`json`, `table`, or

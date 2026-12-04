@@ -8,6 +8,8 @@
 
 ## CRITICAL - ALWAYS DO
 - Preserve existing configuration.
+- Load `server.yml`, then sorted `server.d/*.yml` overrides, then `secrets.yml` credentials.
+- Use init-only environment variables as first-run seeds; apply documented runtime variables on every start.
 - Validate configuration and use documented defaults.
 - Keep modes and server configuration behavior consistent across loaders.
 - Use `server.i18n.available_languages` for the enabled locale list.
@@ -25,7 +27,7 @@
 | Secret | Sensitive configuration value |
 
 ## QUICK REFERENCE
-Trace defaults, file generation, loading, migration, and runtime use together. Preserve atomic legacy-secret migration, keep DNS-01 credentials encrypted in secrets.yml, and validate default_language against enabled locales.
+Trace defaults, file generation, loading, migration, and runtime use together. Migrate `yaml.d/` to `server.d/`, preserve drop-ins and operator edits, keep credentials in `secrets.yml`, and validate `default_language` against enabled locales.
 
 ---
 For complete details, see AI.md PART 5, 6, 12

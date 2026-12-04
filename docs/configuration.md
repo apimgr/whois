@@ -1,33 +1,25 @@
 # Configuration
 
-caswhois reads configuration from its configured config directory. On first
-run it creates node settings in `server.yml`, credentials in `secrets.yml`, and
-uses built-in defaults for other settings. Area settings can be placed in
-ordered YAML files in `yaml.d/` (for example `branding.yml`, `contact.yml`, and
-`maintenance.yml`). Generated application secrets are stored in the database's
-`app_secrets` table.
-
-First run also creates `yaml.d/pages.yml` with the WHOIS-specific default for
-`server.pages.help.mcp`. Edit that key to customize the `#project` section on
-`/server/help/mcp`; supported page changes hot-reload. Default generation never
-overwrites an existing `yaml.d/pages.yml`.
+caswhois reads configuration from its configured config directory. `server.yml`
+is the base file, optional `server.d/*.yml` and `*.yaml` files override it in
+filename order, and credentials live in `secrets.yml`. The first run creates
+only `server.yml` and `secrets.yml`; other settings use built-in defaults.
+Generated application secrets are stored in the database's `app_secrets` table.
 
 ## Configuration precedence
 
-Command-line flags override environment variables, which override merged file
-values and built-in defaults for settings that support those sources. The
-merged file precedence is built-in defaults, `server.yml`, `yaml.d/` files in
-lexical filename order, then recognized credentials from `secrets.yml`.
-Supported configuration overrides include `MODE`, `DEBUG`, `PORT`, `LISTEN`,
-`CONFIG_DIR`, `DATA_DIR`, `LOG_DIR`, `BACKUP_DIR`, `DATABASE_DIR`,
-`CACHE_DIR`, `PID_FILE`, `DATABASE_URL`, `DATABASE_DRIVER`, `I2P_ENABLED`,
-`DOMAIN`, `APPLICATION_NAME`, `APPLICATION_TAGLINE`, and SMTP variables
-`SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_TLS`,
-`SMTP_FROM_NAME`, and
-`SMTP_FROM_EMAIL`. `CASWHOIS_CONFIG_DIR` selects the config directory used
-when persisting update-channel changes. `DOMAIN` is a comma-separated list of
-public hostnames used when generating public URLs; when unset, system hostname
-detection can use `HOSTNAME` as a fallback. `XDG_CONFIG_HOME` changes the
+Command-line flags override every-start environment variables, which override
+the merged files and built-in defaults. File precedence is built-in defaults,
+`server.yml`, `server.d/` files in byte-wise filename order, then
+`secrets.yml`. `MODE`, `DEBUG`, `PORT`, `LISTEN`, `CONFIG_DIR`, `DATA_DIR`,
+`LOG_DIR`, `BACKUP_DIR`, `DATABASE_DIR`, `CACHE_DIR`, `PID_FILE`, `DOMAIN`,
+`TZ`, `NO_COLOR`, and `TERM` are read at every start. `APPLICATION_NAME`,
+`APPLICATION_TAGLINE`, `DATABASE_DRIVER`, `DATABASE_URL`, `CACHE_URL`,
+`I2P_ENABLED`, and `SMTP_*` variables seed configuration only on first run;
+later changes are ignored and must be made in the files. `DOMAIN` is a
+comma-separated list of public hostnames used when generating public URLs;
+when unset, system hostname detection can use `HOSTNAME` as a fallback.
+`XDG_CONFIG_HOME` changes the
 non-root Linux config-directory base. `NO_COLOR` and `TERM=dumb` control
 console color; service-manager variables are used only for runtime detection.
 There is no general `CASWHOIS_` prefix for every setting. Boolean
@@ -45,22 +37,22 @@ built-in defaults when there is no prior version). Unknown keys in modeled
 sections are warned about and skipped. Safe settings can be hot reloaded;
 listener, database, TLS, daemon, PID-file, and Tor settings require a restart.
 
-`server.yml` contains this node's listener, identity, database, cache, TLS,
-and trusted-proxy settings. Other non-secret settings live in named files in
-`yaml.d/`; credentials live in `secrets.yml`. The server automatically backs
-up and moves legacy area settings into their matching file. Existing area-file
-values win when migrating duplicates.
+Any setting can be stored in `server.yml` or a `server.d/` drop-in. Drop-ins
+override the base file key by key; maps merge recursively and lists replace
+whole lists. Existing `yaml.d/` directories are renamed to `server.d/` once
+when possible. If both directories exist, `server.d/` wins and `yaml.d/` is
+ignored with a warning. The server never creates drop-ins or moves settings
+between files. Credentials found outside `secrets.yml` are migrated there.
 
 ## Main settings
 
-The first-run `server.yml` is intentionally small; it does not contain the
-whole configuration. The configuration loader merges it with `yaml.d/*.yml`
-and `secrets.yml`. This is the complete supported settings index, including
+The configuration loader merges `server.yml`, `server.d/*.yml`, and
+`secrets.yml`. This is the complete supported settings index, including
 nested fields; fields described as secret are accepted only in `secrets.yml`.
 Defaults are supplied by the program and may be runtime-resolved from the
 operating system, container mode, or available services.
 
-### Node settings (`server.yml`)
+### Server settings (`server.yml` or `server.d/*.yml`)
 
 | YAML path | Settings and purpose |
 |---------|---------------------|
@@ -71,11 +63,11 @@ operating system, container mode, or available services.
 | `server.ssl` | `enabled`, `domain`, `email`, `challenge` (`http-01`, `tls-alpn-01`, or `dns-01`), `min_version`, `staging`, `dns_provider`, `dns_credentials` (credential map). |
 | `server.trusted_proxies` | `additional`: trusted IP addresses, CIDRs, or DNS names allowed to supply forwarded client/protocol headers. |
 
-### Application settings (`yaml.d/`)
+### Application settings (`server.yml` or `server.d/*.yml`)
 
 | YAML path | Settings and purpose |
 |---------|---------------------|
-| `server.security` (`security.yml`) | `reports.retention_days`; `encryption_key` and `encryption_key_version` are credentials/state stored in `secrets.yml`, not in an area file. |
+| `server.security` (`security.yml`) | `reports.retention_days`; `encryption_key` and `encryption_key_version` are credentials/state stored in `secrets.yml`, not in a configuration file. |
 | `server.branding` (`branding.yml`) | `title`, `tagline`, `description`, `theme`, `accent_color`, `logo`, `favicon`; `content.header`; `content.about`, `.privacy`, `.terms`, `.footer` each accept `format` and `body`. `web.ui.theme` and `web.ui.accent` are the shared UI overrides. |
 | `server.seo` (`branding.yml`) | `keywords`, `author`, `og_image`, `twitter_handle`, `title_separator`, `meta_tags`, `canonical`, `noindex`. |
 | `server.pages` (`pages.yml`) | `help.content` and `help.mcp`; `contact.enabled`, `contact.captcha`, `contact.antispam.*`, `contact.captcha_site_key`, `contact.success_message`. About, privacy, and terms page content belongs to `server.branding.content`. `captcha_secret_key` is a credential stored in `secrets.yml`. Antispam fields are `honeypot`, `min_fill_seconds`, `max_age_seconds`, `per_ip`, `per_email`, `global`, `window`, `max_links`, `reject_markup`, `blocked_words`, and `blocked_email_domains`. |
@@ -112,8 +104,8 @@ operating system, container mode, or available services.
 The operator token is `server.token`. Database/cache/SMTP credentials,
 reverse-WHOIS keys, DNS provider credentials, CAPTCHA secret, and the encryption
 key are stored here when configured. The file is mode `0600`; do not include
-its values in logs, screenshots, or source control. `server.yml` and the area
-files must not be used to store credentials.
+its values in logs, screenshots, or source control. `server.yml` and drop-ins
+must not be used to store credentials.
 
 | Section | Purpose |
 |---------|---------|
@@ -147,7 +139,7 @@ client IPs, owner IDs, and token values are never metric labels.
 
 Configuration is file based. There is no admin settings panel or runtime configuration API. To configure a public privacy contact, set `server.contact.dpo.name` and `server.contact.dpo.email`; the DPO page falls back to `server.contact.general.email` and never exposes the admin address.
 
-I2P is enabled with `server.i2p.enabled`, `I2P_ENABLED`, or `--i2p` (use `--i2p=false` to opt out). It defaults off on local machines and on in application containers. The server prefers its own dedicated `i2pd` process, then falls back to the SAM bridge at `127.0.0.1:7656`. I2P settings hot-reload by closing and restarting the eepsite with the new settings. The persistent destination key is stored under `{data_dir}/i2p/site/`; the generated `.b32.i2p` hostname remains stable across restarts. Set `server.i2p.expose: true` to include that address in autodiscovery and the public help/footer.
+I2P is seeded from `I2P_ENABLED` only on first run; afterward configure `server.i2p.enabled` in a file or use the `--i2p` flag. It defaults off on local machines and on in application containers. The server prefers its own dedicated `i2pd` process, then falls back to the SAM bridge at `127.0.0.1:7656`. I2P settings hot-reload by closing and restarting the eepsite with the new settings. The persistent destination key is stored under `{data_dir}/i2p/site/`; the generated `.b32.i2p` hostname remains stable across restarts. Set `server.i2p.expose: true` to include that address in autodiscovery and the public help/footer.
 
 Use `server.contact.security.email` for the optional security-reporting email address. `web.security.report_url` defaults to the repository's private vulnerability reporting page; `web.security.policy` is an optional Markdown override. The generated `/.well-known/security.txt` also publishes the security policy URL and expiry date.
 
