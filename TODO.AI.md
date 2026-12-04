@@ -37,6 +37,18 @@ out of scope because IDEA.md excludes them.
   dialogs, before page scripts, and gate both tracking forms on analytics
   consent and non-overlay requests. Allow its script origin in CSP only when
   Simple Analytics is configured.
+- [x] Apply the latest accessibility, configuration, route-negotiation, and
+  page-chrome requirements from AI.md history commit `4e6c26c0d706`: recover
+  from invalid server configuration, localize the installed-app update prompt,
+  use `.site-main` on every public main landmark, treat an empty User-Agent as
+  the browser default, and document CLI commands as the screen-reader path.
+- [x] Implement the database anomaly signals clarified in AI.md history
+  commit `e2a6b29558f7`: SQLite typed result-code classification only,
+  scheduled integrity and foreign-key checks, post-migration schema comparison,
+  and a latched maintenance state; libSQL has no message-based error-code
+  classification.
+- [x] Replace logical sizing properties in shipped CSS with the permitted
+  physical `width`/`height` forms from AI.md history commit `dd9ea48d9826`.
 - [x] Finish GraphQL compliance: execution now supports multiple root fields,
   and runtime introspection lists registered public reads with collision-safe
   field names. Registered reads now accept path and query arguments, which are
@@ -96,6 +108,8 @@ out of scope because IDEA.md excludes them.
   introspection types. Selection validation
   checks the supported `__schema` and `__type` fields and mixed
   introspection/data root fields.
+- [x] Apply the applicable libSQL URL/token handling, first-run-only `DATABASE_URL` seeding, invalid-database-URL maintenance path, fail-closed operator-token/secrets handling, localized page/email/CLI/TUI timestamps, and contact-form POST/redirect/GET success handling from AI.md history commit `ee742ab72935`. Account, passkey, working-copy, and per-user timezone requirements remain outside IDEA.md scope.
+- [ ] Validate the staged server-update lifecycle on Windows, especially SCM restart timing, the one-use pending-record ACL rewrite, and recovery after the running image is renamed aside. A Windows SCM dispatcher now starts the server through `svc.Run`, forwards stop and shutdown as context cancellation, and waits for graceful server shutdown. The updater includes staged verification, failed-version suppression, readiness/finalization/rollback state, failure and rollback audit events, and configured update notifications. Windows behavior has only had static review in this environment.
 - [x] Complete OpenAPI route-snapshot compliance. `src/swagger/openapi.json` is
   now generated from the full route registry, embedded, and filtered to
   mounted non-internal, non-service routes at startup, independently of the

@@ -137,6 +137,8 @@ To print the shell's initialization command instead, use `caswhois --shell init 
 
 `caswhois-cli` supports `domain`, `ip`, `asn`, `lookup`, and `validate` commands, or a query directly for automatic type detection. `--server URL` selects the server; `--token` or `--token-file` supplies an API token when an endpoint requires one. Output formats are `json`, `table`, and `plain`. See `caswhois-cli --help` for the flags and environment variables accepted by the installed version.
 
+The full-screen TUI is not the screen-reader path. Use CLI commands for plain, line-oriented output.
+
 The client checks the configured server's autodiscovery endpoint on each
 invocation. `cli.yml` controls `update.auto`; when enabled, a non-interactive
 invocation installs an available update automatically. Interactive runs ask
