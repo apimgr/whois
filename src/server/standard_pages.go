@@ -16,6 +16,17 @@ import (
 	"github.com/apimgr/whois/src/security"
 )
 
+type projectPageRoute struct {
+	Method string
+	Path   string
+}
+
+var projectPageRegistry = []projectPageRoute{
+	{Method: http.MethodGet, Path: "/"},
+	{Method: http.MethodGet, Path: "/whois"},
+	{Method: http.MethodGet, Path: "/whois/search"},
+}
+
 // PrivacyPageData holds the dynamic data for the /server/privacy page
 // (AI.md PART 16 — Standard Pages, /server/privacy).
 type PrivacyPageData struct {
@@ -216,7 +227,7 @@ func (s *Server) handlePrivacyAPI(w http.ResponseWriter, r *http.Request) {
 	resp.Content.DataUsage = p.GetDataUsageContent(LangFromContext(r.Context()))
 
 	accept := r.Header.Get("Accept")
-	if strings.Contains(accept, "text/plain") && !strings.Contains(accept, "application/json") {
+	if acceptsExplicit(accept, "text/plain") && !acceptsExplicit(accept, "application/json") {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("data_sold: " + boolStr(resp.Summary.DataSold) + "\n"))
@@ -339,6 +350,45 @@ func (s *Server) handleHelpPage(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+type helpAPIResponse struct {
+	Title   string        `json:"title"`
+	Content string        `json:"content"`
+	Format  string        `json:"format"`
+	Pages   []helpAPIPage `json:"pages"`
+}
+
+type helpAPIPage struct {
+	Path  string `json:"path"`
+	Title string `json:"title"`
+}
+
+type contactAPIResponse struct {
+	Fields      []contactAPIField `json:"fields"`
+	Captcha     contactAPICaptcha `json:"captcha"`
+	FormToken   string            `json:"form_token"`
+	Types       []string          `json:"types"`
+	SecurityURL string            `json:"security_url"`
+	AbuseEmail  string            `json:"abuse_email"`
+	SecurityID  string            `json:"security_id,omitempty"`
+}
+
+type contactAPIField struct {
+	Name          string `json:"name"`
+	Type          string `json:"type"`
+	Required      bool   `json:"required"`
+	MaxLength     any    `json:"max_length"`
+	RequiredWhen  any    `json:"required_when,omitempty"`
+	MaxLengthWhen any    `json:"max_length_when,omitempty"`
+}
+
+type contactAPICaptcha struct {
+	Provider  string `json:"provider"`
+	SiteKey   string `json:"site_key,omitempty"`
+	CaptchaID string `json:"captcha_id,omitempty"`
+	Question  string `json:"question,omitempty"`
+	Fallback  any    `json:"fallback,omitempty"`
+}
+
 // handleHelpAPI serves the help content as JSON/plain text.
 // GET /api/{api_version}/server/help
 func (s *Server) handleHelpAPI(w http.ResponseWriter, r *http.Request) {
@@ -349,7 +399,7 @@ func (s *Server) handleHelpAPI(w http.ResponseWriter, r *http.Request) {
 		pages = append(pages, map[string]string{"path": page.Path, "title": translateKey(LangFromContext(r.Context()), page.TitleKey)})
 	}
 	accept := r.Header.Get("Accept")
-	if strings.Contains(accept, "text/plain") && !strings.Contains(accept, "application/json") {
+	if acceptsExplicit(accept, "text/plain") && !acceptsExplicit(accept, "application/json") {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(content))
@@ -407,7 +457,7 @@ func (s *Server) handleTermsAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	content = substitutePageVariables(s, r, content)
 	accept := r.Header.Get("Accept")
-	if strings.Contains(accept, "text/plain") && !strings.Contains(accept, "application/json") {
+	if acceptsExplicit(accept, "text/plain") && !acceptsExplicit(accept, "application/json") {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(content))
@@ -455,6 +505,12 @@ func (s *Server) handleDPOAPI(w http.ResponseWriter, r *http.Request) {
 		"email":       email,
 		"privacy_url": s.BuildURL(r, "/server/privacy"),
 	})
+}
+
+type dpoAPIResponse struct {
+	Name       string `json:"name"`
+	Email      string `json:"email"`
+	PrivacyURL string `json:"privacy_url"`
 }
 
 type securityPageData struct {
@@ -567,6 +623,32 @@ func (s *Server) handleSecurityAPI(w http.ResponseWriter, r *http.Request) {
 		response["report_url"] = s.BuildURL(r, "/server/contact")
 	}
 	SendSuccess(w, response)
+}
+
+type securityAPIResponse struct {
+	Contacts       []securityContact `json:"contacts"`
+	Expires        string            `json:"expires"`
+	PolicyURL      string            `json:"policy_url"`
+	ThanksURL      string            `json:"thanks_url"`
+	SecurityTxtURL string            `json:"security_txt_url"`
+	Policy         string            `json:"policy"`
+	PGP            securityPGP       `json:"pgp"`
+	ReportURL      string            `json:"report_url,omitempty"`
+}
+
+type securityContact struct {
+	Type  string `json:"type"`
+	Value string `json:"value"`
+}
+
+type securityPGP struct {
+	Available   bool    `json:"available"`
+	URL         *string `json:"url"`
+	Fingerprint *string `json:"fingerprint"`
+}
+
+type securityPolicyAPIResponse struct {
+	Policy string `json:"policy"`
 }
 
 func (s *Server) handlePGPPublicKey(w http.ResponseWriter, r *http.Request) {

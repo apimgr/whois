@@ -15,6 +15,10 @@ func (s *Server) addAPIRouteStatus(router chi.Router, method, path, operationID,
 	s.addAPIRouteModel(router, swagger.Route{Method: method, Path: path, OperationID: operationID, Summary: summary, Auth: auth, Listed: listed, Internal: internal, Response: swagger.APIResponseModel{}, SuccessStatus: successStatus, Handler: handler})
 }
 
+func (s *Server) addAPIRouteWithResponse(router chi.Router, method, path, operationID, summary, auth string, listed, internal bool, responseData any, handler http.Handler) {
+	s.addAPIRouteModel(router, swagger.Route{Method: method, Path: path, OperationID: operationID, Summary: summary, Auth: auth, Listed: listed, Internal: internal, Response: swagger.APIResponseModel{}, ResponseData: responseData, Handler: handler})
+}
+
 func (s *Server) addAPIRouteModel(router chi.Router, route swagger.Route) {
 	s.addContractRoute(router, route)
 }

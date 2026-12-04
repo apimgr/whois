@@ -96,10 +96,30 @@ function escapeHTML(value) {
   return String(value).replace(/[&<>\"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;'}[c]));
 }
 
+const CACHE_BASE = BASE_PATH.replace(/\/$/, '');
+const VARIANT_KEY = CACHE_BASE + '/__offline/current-variant';
+const validVariant = value => /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(value);
+const offlineKey = (variant, url) => new Request(CACHE_BASE + '/__offline/' + variant + url.pathname + url.search);
+async function currentVariant(cache) {
+  const stored = await cache.match(VARIANT_KEY);
+  return stored ? stored.text() : '';
+}
+async function deleteOfflineCopies(cache, url) {
+  const wanted = url.pathname + url.search;
+  const prefix = CACHE_BASE + '/__offline/';
+  for (const key of await cache.keys()) {
+    const keyURL = new URL(key.url);
+    if (!keyURL.pathname.startsWith(prefix)) continue;
+    const rest = keyURL.pathname.slice(prefix.length);
+    const slash = rest.indexOf('/');
+    if (slash > 0 && rest.slice(slash) + keyURL.search === wanted) await cache.delete(key);
+  }
+}
+
 async function offlineResponse() {
   let strings = DEFAULT_STRINGS;
   try {
-    const stored = await (await caches.open(STRINGS_CACHE)).match(BASE_PATH + '/offline-strings.json');
+    const stored = await (await caches.open(STRINGS_CACHE)).match(CACHE_BASE + '/offline-strings.json');
     if (stored) strings = Object.assign({}, DEFAULT_STRINGS, await stored.json());
   } catch (_) {}
   return new Response('<!doctype html><html lang="' + escapeHTML(strings.lang) + '" dir="' + escapeHTML(strings.dir) + '"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' + escapeHTML(strings.title) + '</title></head><body><main><h1>' + escapeHTML(strings.heading) + '</h1><p>' + escapeHTML(strings.message) + '</p></main></body></html>', {status:503,statusText:'Service Unavailable',headers:{'Content-Type':'text/html; charset=utf-8'}});
@@ -109,26 +129,35 @@ self.addEventListener('fetch', event => {
   const request = event.request;
   const url = new URL(request.url);
   if (request.method !== 'GET' || url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith(BASE_PATH + '/api/')) return;
+  if (url.pathname.startsWith(CACHE_BASE + '/api/')) return;
 
   if (request.mode === 'navigate') {
     event.respondWith(withTimeout(fetch(request), NAV_TIMEOUT_MS).then(async response => {
-      const cache = await caches.open(CACHE_NAME);
       if (response.redirected) {
-        await cache.delete(request);
-        throw new Error('navigation redirected');
+        try {
+          await deleteOfflineCopies(await caches.open(CACHE_NAME), url);
+        } catch (_) {}
+        return response;
       }
-      if (response.ok && !response.redirected && response.headers.get('X-Offline-Cache') === 'public') {
-        await cache.put(request, response.clone());
-      } else {
-        await cache.delete(request);
-      }
+      try {
+        const cache = await caches.open(CACHE_NAME);
+        const variant = response.headers.get('X-Offline-Variant') || '';
+        if (response.ok && response.headers.get('X-Offline-Cache') === 'public' && validVariant(variant)) {
+          await cache.put(offlineKey(variant, url), response.clone());
+        } else {
+          await deleteOfflineCopies(cache, url);
+        }
+      } catch (_) {}
       return response;
-    }).catch(async () => (await caches.match(request)) || offlineResponse()).catch(() => offlineResponse()));
+    }).catch(async () => {
+      const cache = await caches.open(CACHE_NAME);
+      const variant = await currentVariant(cache);
+      return (variant && await cache.match(offlineKey(variant, url))) || offlineResponse();
+    }).catch(() => offlineResponse()));
     return;
   }
 
-  if (url.pathname.startsWith(BASE_PATH + '/static/')) {
+  if (url.pathname.startsWith(CACHE_BASE + '/static/')) {
     event.respondWith(caches.match(request).then(cached => cached || fetch(request).then(async response => {
       if (response.ok && !response.redirected) await (await caches.open(CACHE_NAME)).put(request, response.clone());
       return response;
@@ -138,6 +167,10 @@ self.addEventListener('fetch', event => {
 
 self.addEventListener('message', event => {
   if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting();
+  const data = event.data || {};
+  if (data.type === 'OFFLINE_VARIANT' && validVariant(data.variant || '')) {
+    event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.put(VARIANT_KEY, new Response(data.variant))));
+  }
 });
 `
 	script = strings.NewReplacer(

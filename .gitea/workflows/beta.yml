@@ -81,6 +81,9 @@ jobs:
             echo "OFFICIAL_SITE=${{ secrets.OFFICIAL_SITE }}" >> $GITEA_ENV
           fi
 
+      - name: Check generated GraphQL schema
+        run: go run ./src/tools/graphql-schema -check
+        run: go run ./src/tools/openapi-schema -check
       - name: Build server
         env:
           GOOS: ${{ matrix.goos }}

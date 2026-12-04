@@ -1,6 +1,5 @@
 {{define "site_header"}}
 <header class="site-header">
-  <input type="checkbox" id="nav-toggle" class="nav-checkbox" aria-label="{{t .Lang "nav.toggle_navigation"}}">
   <a href="{{path "/"}}" class="site-brand">{{.AppName}}</a>
   {{template "public_navigation" .}}
   <label for="nav-toggle" class="nav-toggle" aria-label="{{t .Lang "nav.toggle_navigation"}}">☰</label>
@@ -11,6 +10,5 @@
     {{if ne .CurrentPath "/server/preferences"}}{{template "theme_toggle" .}}{{end}}
   </div>
   {{.HeaderHTML}}
-  {{template "mobile_navigation" .}}
 </header>
 {{end}}

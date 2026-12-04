@@ -6,7 +6,7 @@
 {{define "page_content"}}
 {{if .ConsentRequired}}<p role="status"><a href="{{path "/server/preferences#privacy"}}">{{t .Lang "preferences.consent_required"}}</a></p>{{end}}
 
-<main id="main-content">
+<main id="main-content" class="site-main">
   <div class="container container-md">
     <article>
       <header class="page-header"><h1 class="page-title">{{t .Lang "help.title"}}</h1><p class="page-lead">{{t .Lang "help.getting_started_intro"}}</p></header>
@@ -78,6 +78,21 @@
         <p>{{t .Lang "help.feature_formats_desc"}}</p>
         <div class="code-block" id="help-code-13"><pre><code>curl -H "Accept: text/plain" {{.APIBase}}/whois/example.com
 curl -H "Accept: application/json" {{.APIBase}}/whois/example.com</code></pre><button type="button" class="copy-btn" data-copy-target="#help-code-13 code" data-copied-label="{{t .Lang "common.copied"}}" aria-label="{{t .Lang "preferences.copy"}}"><span class="copy-icon" aria-hidden="true">&#128203;</span><span class="copy-text" aria-live="polite">{{t .Lang "preferences.copy"}}</span></button></div>
+      </section>
+
+      <section class="section-card install-card" id="install" aria-labelledby="install-heading">
+        <h2 id="install-heading">{{t .Lang "help.install_heading"}}</h2>
+        <p>{{t .Lang "help.install_why"}}</p>
+        <p>{{t .Lang "help.install_not"}}</p>
+        <h3>{{t .Lang "help.install_how"}}</h3>
+        <ul class="install-steps">
+          <li>{{t .Lang "help.install_chrome_edge"}}</li>
+          <li>{{t .Lang "help.install_ios"}}</li>
+          <li>{{t .Lang "help.install_safari_macos"}}</li>
+          <li>{{t .Lang "help.install_firefox_android"}}</li>
+          <li>{{t .Lang "help.install_firefox_desktop"}}</li>
+        </ul>
+        <button type="button" class="btn btn-primary" data-install-action hidden>{{t .Lang "help.install_button"}}</button>
       </section>
 
       <section class="section-card api-docs" aria-labelledby="api-docs-heading">

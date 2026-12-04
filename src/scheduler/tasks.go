@@ -438,6 +438,13 @@ func (s *Scheduler) taskCVEUpdate(ctx context.Context) error {
 
 // taskHealthCheck performs self-health verification: database connectivity.
 func (s *Scheduler) taskHealthCheck(ctx context.Context) error {
+	if s.store != nil {
+		if err := s.store.CheckIntegrity(ctx); err != nil {
+			return fmt.Errorf("database integrity check failed: %w", err)
+		}
+		log.Printf("DEBUG: healthcheck_self passed (database integrity: OK)")
+		return nil
+	}
 	if err := s.db.PingContext(ctx); err != nil {
 		return fmt.Errorf("database health check failed: %w", err)
 	}

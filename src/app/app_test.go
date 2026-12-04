@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -104,6 +105,124 @@ func TestRunStartsAndStopsWithContext(t *testing.T) {
 	}
 }
 
+func TestListenerHandoffAcceptsConnectionsAndStops(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	handoff := newListenerHandoff(listener)
+	stage := handoff.stage()
+	client, err := net.Dial("tcp", listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = client.Close() }()
+	accepted, err := stage.Accept()
+	if err != nil {
+		t.Fatalf("accept handed-off connection: %v", err)
+	}
+	_ = accepted.Close()
+	if stage.Addr().String() != listener.Addr().String() {
+		t.Fatal("staged listener did not preserve the bound address")
+	}
+	if err := stage.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stage.Accept(); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("accept after stage close = %v, want net.ErrClosed", err)
+	}
+	handoff.closeAll()
+	handoff.closeAll()
+}
+
+func TestRecoverDatabaseWhileServingStopsOnCanceledContext(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.ConfigDir = t.TempDir()
+	cfg.DataDir = t.TempDir()
+	cfg.Maintenance.SelfHealing.MaxAttempts = 1
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, _, _, err = recoverDatabaseWhileServing(ctx, cfg, listener, errors.New("test database unavailable"), time.Now())
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("recovery result = %v, want context.Canceled", err)
+	}
+}
+
+func TestRecoveryHelpersAndBuildDateFormatting(t *testing.T) {
+	for _, test := range []struct {
+		err  error
+		want bool
+	}{
+		{err: nil, want: false},
+		{err: errors.New("address family not supported"), want: true},
+		{err: errors.New("family not supported by protocol"), want: true},
+		{err: errors.New("connection refused"), want: false},
+	} {
+		if got := appIPv6Unavailable(test.err); got != test.want {
+			t.Errorf("appIPv6Unavailable(%v) = %t, want %t", test.err, got, test.want)
+		}
+	}
+	cfg := config.Default()
+	cfg.Maintenance.SelfHealing.RetryInterval = "7s"
+	if got := recoveryRetryInterval(cfg); got != 7*time.Second {
+		t.Fatalf("configured retry interval = %s", got)
+	}
+	cfg.Maintenance.SelfHealing.RetryInterval = "invalid"
+	if got := recoveryRetryInterval(cfg); got != 30*time.Second {
+		t.Fatalf("fallback retry interval = %s", got)
+	}
+	for attempt, want := range map[int]time.Duration{1: time.Second, 2: 2 * time.Second, 3: 4 * time.Second, 4: 30 * time.Second} {
+		if got := recoveryRetryDelay(attempt, 30*time.Second); got != want {
+			t.Errorf("retry delay for attempt %d = %s, want %s", attempt, got, want)
+		}
+	}
+	state := &recoveryState{}
+	state.recordFailure(3, time.Now().Add(time.Minute), false)
+	if got := state.snapshot(); got.Attempts != 3 || !got.Enabled || got.Exhausted {
+		t.Fatalf("retryable recovery state = %#v", got)
+	}
+	state.recordFailure(4, time.Time{}, true)
+	if got := state.snapshot(); got.Enabled || !got.Exhausted || !got.NextAttempt.IsZero() {
+		t.Fatalf("exhausted recovery state = %#v", got)
+	}
+	if got := formatBuildDate("0", "fallback", "en"); got != "fallback" {
+		t.Fatalf("invalid build epoch format = %q", got)
+	}
+	if got := formatBuildDate("1796400000", "fallback", "en"); got == "fallback" || got == "" {
+		t.Fatalf("valid build epoch format = %q", got)
+	}
+}
+
+func TestMaintenanceHelpActionsAreAvailableWithoutConfig(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		run  func() int
+	}{
+		{name: "secret", run: func() int { return handleSecretMaintenance([]string{"help"}, "") }},
+		{name: "security", run: func() int { return runSecurityMaintenance([]string{"help"}, "") }},
+		{name: "data", run: func() int { return handleData([]string{"help"}, "") }},
+		{name: "token", run: func() int { return handleToken([]string{"help"}, "") }},
+		{name: "pgp", run: func() int { return handlePGP([]string{"help"}, "") }},
+		{name: "compliance", run: func() int { return handleCompliance([]string{"help"}, "") }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if code := test.run(); code != 0 {
+				t.Fatalf("help returned exit code %d", code)
+			}
+		})
+	}
+	if code := handleSecretMaintenance([]string{"rotate", "unsupported"}, ""); code != 1 {
+		t.Fatalf("unsupported secret rotation returned %d, want 1", code)
+	}
+	if code := handleCompliance([]string{"unknown"}, ""); code != 1 {
+		t.Fatalf("unknown compliance action returned %d, want 1", code)
+	}
+}
+
 func TestDatabaseMaintenanceHandlerProvidesHealthGuidanceAndRejectsWrites(t *testing.T) {
 	cfg := config.Default()
 	cfg.RateLimit.Read.Requests = 1000
@@ -175,14 +294,14 @@ func TestRecoveryRetryDelayBacksOffAndCapsAtConfiguredInterval(t *testing.T) {
 
 func TestServiceUninstallPathsResolvesConfigAndOverrides(t *testing.T) {
 	configDir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(configDir, "yaml.d"), 0700); err != nil {
+	if err := os.MkdirAll(filepath.Join(configDir, "server.d"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	serverYAML := "server:\n  config_dir: /custom/config\n  data_dir: /config/data\n  cache_dir: /config/cache\n  log_dir: /config/log\n  backup:\n    dir: /config/backup\n"
 	if err := os.WriteFile(filepath.Join(configDir, "server.yml"), []byte(serverYAML), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(configDir, "yaml.d", "20-paths.yml"), []byte("server:\n  data_dir: /dropin/data\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(configDir, "server.d", "20-paths.yml"), []byte("server:\n  data_dir: /dropin/data\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	paths := serviceUninstallPaths(configDir, "/cli/data", "", "", "", "/var/run/app.pid")
@@ -742,8 +861,8 @@ func TestPrintStartupBanner_LocalhostAddr(t *testing.T) {
 	out := captureStdout(t, func() {
 		printStartupBanner(cfg)
 	})
-	if !strings.Contains(out, "localhost") {
-		t.Errorf("banner should substitute localhost for [::]; got: %q", out)
+	if !strings.Contains(out, "Listening on port 64042") {
+		t.Errorf("banner should show the listening port without an all-interface address; got: %q", out)
 	}
 	if !strings.Contains(out, "64042") {
 		t.Errorf("banner should contain port 64042; got: %q", out)
@@ -773,8 +892,8 @@ func TestPrintStartupBanner_EmptyAddr(t *testing.T) {
 	out := captureStdout(t, func() {
 		printStartupBanner(cfg)
 	})
-	if !strings.Contains(out, "localhost") {
-		t.Errorf("banner should use localhost for empty address; got: %q", out)
+	if !strings.Contains(out, "Listening on port 64002") {
+		t.Errorf("banner should show the listening port for an empty address; got: %q", out)
 	}
 }
 

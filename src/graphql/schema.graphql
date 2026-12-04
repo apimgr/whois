@@ -1,0 +1,455 @@
+type AboutResult {
+  content: String!
+  format: String!
+  title: String!
+}
+
+type ApiRootResult {
+  description: String!
+  endpoints: [String]!
+  service: String!
+  version: String!
+}
+
+type AutodiscoverResult {
+  api: AutodiscoverResultApi!
+  cliMinVersion: String
+  cliVersions: [AutodiscoverResultCliVersionsEntry]!
+  i2p: String
+  name: String!
+  onion: String
+  urls: [String]!
+  version: String!
+}
+
+type AutodiscoverResultApi {
+  currentVersion: String!
+}
+
+type AutodiscoverResultCliVersionsEntry {
+  key: String!
+  value: AutodiscoverResultCliVersionsValue
+}
+
+type AutodiscoverResultCliVersionsValue {
+  sha256: String!
+  version: String!
+}
+
+type BuildInfo {
+  commit: String
+  date: String
+}
+
+type CacheStats {
+  evictions: Int
+  hitRate: Float
+  hits: Int
+  keys: Int
+  misses: Int
+  size: Int
+}
+
+type DpoResult {
+  email: String!
+  name: String!
+  privacyUrl: String!
+}
+
+type Features {
+  caching: Boolean
+  email: Boolean
+  geoip: Boolean
+  i2p: I2PInfo
+  rateLimiting: Boolean
+  tor: TorInfo
+}
+
+type GetStatsResult {
+  cache: GetStatsResultCache!
+  uptime: String!
+}
+
+type GetStatsResultCache {
+  evictions: Int!
+  hitRate: Float!
+  hits: Int!
+  keys: Int!
+  misses: Int!
+  size: Int!
+}
+
+type Health {
+  build: BuildInfo
+  checks: [HealthCheck]
+  features: Features
+  goVersion: String
+  mode: String
+  pendingRestart: Boolean
+  project: ProjectInfo
+  restartReason: [String]
+  stats: [HealthStat]
+  status: String
+  timestamp: String
+  uptime: String
+  version: String
+}
+
+type HealthCheck {
+  message: String
+  name: String
+  status: String
+}
+
+type HealthStat {
+  name: String
+  value: String
+}
+
+type HelpResult {
+  content: String!
+  format: String!
+  pages: [HelpResultPagesItem]!
+  title: String!
+}
+
+type HelpResultPagesItem {
+  path: String!
+  title: String!
+}
+
+type HomepageResult {
+  description: String!
+  endpoints: [String]!
+  service: String!
+  version: String!
+}
+
+type I2PInfo {
+  enabled: Boolean
+  hostname: String
+  provider: String
+  running: Boolean
+  state: String
+  status: String
+}
+
+scalar JSON
+
+type ListWhoisServersResult {
+  count: Int!
+  servers: [ListWhoisServersResultServersItem]!
+}
+
+type ListWhoisServersResultServersItem {
+  description: String!
+  host: String!
+  name: String!
+  port: String!
+  type: String!
+}
+
+type McpHelpResult {
+  aliases: [String]!
+  auth: McpHelpResultAuth!
+  enabled: Boolean!
+  project: String!
+  tools: [McpHelpResultToolsItem]!
+  url: String!
+}
+
+type McpHelpResultAuth {
+  scheme: String!
+}
+
+type McpHelpResultToolsItem {
+  annotations: McpHelpResultToolsItemAnnotations!
+  description: String!
+  inputSchema: McpHelpResultToolsItemInputSchema!
+  name: String!
+}
+
+type McpHelpResultToolsItemAnnotations {
+  destructiveHint: Boolean!
+  idempotentHint: Boolean!
+  readOnlyHint: Boolean!
+}
+
+type McpHelpResultToolsItemInputSchema {
+  additionalProperties: Boolean!
+  properties: [McpHelpResultToolsItemInputSchemaPropertiesEntry]!
+  required: [String]!
+  type: String!
+}
+
+type McpHelpResultToolsItemInputSchemaPropertiesEntry {
+  key: String!
+  value: McpHelpResultToolsItemInputSchemaPropertiesValue
+}
+
+type McpHelpResultToolsItemInputSchemaPropertiesValue {
+  format: String
+  items: McpHelpResultToolsItemInputSchemaPropertiesValueItems
+  properties: [McpHelpResultToolsItemInputSchemaPropertiesValuePropertiesEntry]
+  type: String!
+}
+
+type McpHelpResultToolsItemInputSchemaPropertiesValueItems {
+  format: String
+  type: String!
+}
+
+type McpHelpResultToolsItemInputSchemaPropertiesValuePropertiesEntry {
+  key: String!
+  value: McpHelpResultToolsItemInputSchemaPropertiesValuePropertiesValue
+}
+
+type McpHelpResultToolsItemInputSchemaPropertiesValuePropertiesValue {
+  format: String
+  type: String!
+}
+
+type OwnerRecord {
+  domain: String
+  expiryDate: String
+  firstSeen: String
+  lastSeen: String
+  registrantEmail: String
+  registrantName: String
+  registrantOrg: String
+  registrar: String
+  source: String
+}
+
+type OwnerSearchResult {
+  data: [OwnerRecord]
+  owner: String
+  pagination: Pagination
+}
+
+type Pagination {
+  limit: Int
+  page: Int
+  pages: Int
+  total: Int
+}
+
+type PrivacyResult {
+  ccpa: PrivacyResultCcpa!
+  content: PrivacyResultContent!
+  cookies: PrivacyResultCookies!
+  data: PrivacyResultData!
+  retention: PrivacyResultRetention!
+  summary: PrivacyResultSummary!
+  thirdParty: PrivacyResultThirdParty!
+  tracking: PrivacyResultTracking!
+}
+
+type PrivacyResultCcpa {
+  applicable: Boolean!
+  optOutUrl: String!
+  userOptedOut: Boolean!
+}
+
+type PrivacyResultContent {
+  consentMessage: String!
+  dataUsage: String!
+}
+
+type PrivacyResultCookies {
+  analytics: PrivacyResultCookiesAnalytics!
+  essential: PrivacyResultCookiesEssential!
+  preferences: PrivacyResultCookiesPreferences!
+}
+
+type PrivacyResultCookiesAnalytics {
+  description: String!
+  enabled: Boolean!
+}
+
+type PrivacyResultCookiesEssential {
+  description: String!
+  enabled: Boolean!
+}
+
+type PrivacyResultCookiesPreferences {
+  description: String!
+  enabled: Boolean!
+}
+
+type PrivacyResultData {
+  sharing: [PrivacyResultDataSharingItem]!
+  sold: Boolean!
+  storedOnServer: Boolean!
+}
+
+type PrivacyResultDataSharingItem {
+  condition: String!
+  data: String!
+  when: String!
+}
+
+type PrivacyResultRetention {
+  deletionAvailable: Boolean!
+  exportAvailable: Boolean!
+  period: String!
+}
+
+type PrivacyResultSummary {
+  dataSold: Boolean!
+  dataStoredOnServer: Boolean!
+  userControl: Boolean!
+}
+
+type PrivacyResultThirdParty {
+  services: [PrivacyResultThirdPartyServicesItem]!
+}
+
+type PrivacyResultThirdPartyServicesItem {
+  dataSent: String!
+  name: String!
+  policyUrl: String!
+  purpose: String!
+}
+
+type PrivacyResultTracking {
+  enabled: Boolean!
+  type: String!
+  typeName: String!
+}
+
+type ProjectInfo {
+  description: String
+  name: String
+  tagline: String
+}
+
+type Query {
+  about: AboutResult
+  apiRoot: ApiRootResult
+  asnLookup(asn: String!): WhoisRecord
+  autodiscover: AutodiscoverResult
+  domainLookup(domain: String!): WhoisRecord
+  dpo: DpoResult
+  getStats: GetStatsResult
+  health: Health
+  help: HelpResult
+  homepage: HomepageResult
+  ipLookup(ip: String!): WhoisRecord
+  listWhoisServers: ListWhoisServersResult
+  mcpHelp: McpHelpResult
+  ownerSearch(limit: Int, owner: String!, page: Int): OwnerSearchResult
+  privacy: PrivacyResult
+  security: SecurityResult
+  securityPolicy: SecurityPolicyResult
+  securityThanks: SecurityThanksResult
+  stats: Stats
+  terms: TermsResult
+  validateQuery(query: String!): ValidationResult
+  whoisLookup(query: String!): WhoisRecord
+  whoisServers: WhoisServersResult
+}
+
+type SecurityPolicyResult {
+  policy: String!
+}
+
+type SecurityResult {
+  contacts: [SecurityResultContactsItem]!
+  expires: String!
+  pgp: SecurityResultPgp!
+  policy: String!
+  policyUrl: String!
+  reportUrl: String
+  securityTxtUrl: String!
+  thanksUrl: String!
+}
+
+type SecurityResultContactsItem {
+  type: String!
+  value: String!
+}
+
+type SecurityResultPgp {
+  available: Boolean!
+  fingerprint: String!
+  url: String!
+}
+
+type SecurityThanksResult {
+  entries: [SecurityThanksResultEntriesItem]!
+}
+
+type SecurityThanksResultEntriesItem {
+  credit: String!
+  date: String!
+  severity: String!
+}
+
+type Stats {
+  cache: CacheStats
+  uptime: String
+}
+
+type TermsResult {
+  content: String!
+  format: String!
+  title: String!
+}
+
+type TorInfo {
+  enabled: Boolean
+  hostname: String
+  running: Boolean
+  status: String
+}
+
+type ValidationResult {
+  message: String
+  query: String
+  type: String
+  valid: Boolean
+}
+
+type WhoisRecord {
+  asnName: String
+  asnNumber: Int
+  createdDate: String
+  dnssec: String
+  expiryDate: String
+  nameservers: [String]
+  networkName: String
+  networkRange: String
+  networkType: String
+  query: String
+  raw: String
+  rawRdap: String
+  rawWhois: String
+  rdapServer: String
+  registrantCountry: String
+  registrantEmail: String
+  registrantName: String
+  registrantOrg: String
+  registrar: String
+  registrarId: String
+  rir: String
+  server: String
+  source: String
+  status: [String]
+  timestamp: String
+  type: String
+  updatedDate: String
+}
+
+type WhoisServer {
+  description: String
+  host: String
+  name: String
+  port: String
+  type: String
+}
+
+type WhoisServersResult {
+  count: Int
+  servers: [WhoisServer]
+}

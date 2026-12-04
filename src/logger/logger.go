@@ -14,7 +14,12 @@
 package logger
 
 import (
+	"bufio"
+	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -31,10 +36,13 @@ import (
 type Logger struct {
 	mu sync.Mutex
 
-	dir string
+	dir           string
+	auditFilename string
+	auditPrev     string
 	// debugEnabled controls whether Debug() writes to debug.log.
 	// Set to true when the server runs in debug/development mode.
 	debugEnabled bool
+	remote       *remoteDispatcher
 
 	// File handles (nil when dir is empty or file could not be opened)
 	accessFile   *os.File
@@ -65,19 +73,36 @@ func Open(dir string) (*Logger, error) {
 // OpenWithDebug creates the log directory and opens all log files.
 // When debugEnabled is true, debug.log is also opened and Debug() calls write to it.
 func OpenWithDebug(dir string, debugEnabled bool) (*Logger, error) {
-	if dir == "" {
-		return &Logger{}, nil
+	return OpenConfigured(dir, "audit.log", debugEnabled)
+}
+
+func OpenConfigured(dir, auditFilename string, debugEnabled bool) (*Logger, error) {
+	return OpenWithRemote(dir, auditFilename, debugEnabled, RemoteConfig{}, nil)
+}
+
+func OpenWithRemote(dir, auditFilename string, debugEnabled bool, remoteConfig RemoteConfig, secrets []string) (*Logger, error) {
+	auditFilename = filepath.Base(strings.TrimSpace(auditFilename))
+	if auditFilename == "" || auditFilename == "." || auditFilename == string(filepath.Separator) {
+		auditFilename = "audit.log"
 	}
 
+	remote, err := newRemoteDispatcher(remoteConfig, secrets)
+	if err != nil {
+		return nil, err
+	}
+	l := &Logger{dir: dir, auditFilename: auditFilename, debugEnabled: debugEnabled, remote: remote}
+	if dir == "" {
+		return l, nil
+	}
 	if err := os.MkdirAll(dir, 0750); err != nil {
+		l.Close()
 		return nil, fmt.Errorf("logger: create log dir %s: %w", dir, err)
 	}
-
-	l := &Logger{dir: dir, debugEnabled: debugEnabled}
 	if err := l.openFiles(); err != nil {
 		l.Close()
 		return nil, err
 	}
+	l.verifyAuditChain()
 	return l, nil
 }
 
@@ -93,13 +118,17 @@ func (l *Logger) openFiles() error {
 		{"error.log", &l.errorFile},
 		{"app.log", &l.appFile},
 		{"auth.log", &l.authFile},
-		{"audit.log", &l.auditFile},
+		{l.auditFilename, &l.auditFile},
 		{"security.log", &l.securityFile},
 	}
 
 	for _, f := range files {
 		path := filepath.Join(l.dir, f.name)
-		fh, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0640)
+		mode := os.FileMode(0640)
+		if f.name == l.auditFilename {
+			mode = 0600
+		}
+		fh, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, mode)
 		if err != nil {
 			return fmt.Errorf("logger: open %s: %w", path, err)
 		}
@@ -129,8 +158,96 @@ func (l *Logger) openFiles() error {
 	return nil
 }
 
+func (l *Logger) auditAnchorPath() string {
+	stem := strings.TrimSuffix(l.auditFilename, filepath.Ext(l.auditFilename))
+	return filepath.Join(l.dir, stem+".anchor")
+}
+
+func (l *Logger) verifyAuditChain() {
+	data, err := os.ReadFile(filepath.Join(l.dir, l.auditFilename))
+	if err != nil {
+		return
+	}
+	anchorData, anchorErr := os.ReadFile(l.auditAnchorPath())
+	hasAnchor := anchorErr == nil
+	expected := strings.TrimSpace(string(anchorData))
+	if !hasAnchor {
+		expected = strings.Repeat("0", 64)
+	}
+	if len(data) == 0 {
+		l.auditPrev = expected
+		return
+	}
+	scanner := bufio.NewScanner(bytes.NewReader(data))
+	scanner.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	lineNumber := 0
+	lastHash := ""
+	brokenLine := 0
+	brokenReason := ""
+	for scanner.Scan() {
+		lineNumber++
+		line := scanner.Bytes()
+		var fields struct {
+			Prev string `json:"prev"`
+		}
+		if json.Unmarshal(line, &fields) != nil {
+			brokenLine, brokenReason = lineNumber, "anchor_mismatch"
+		} else if fields.Prev != expected && brokenLine == 0 {
+			brokenLine = lineNumber
+			brokenReason = "anchor_mismatch"
+			if lineNumber == 1 && !hasAnchor && fields.Prev != strings.Repeat("0", 64) {
+				brokenReason = "anchor_missing"
+			}
+		}
+		hash := sha256.Sum256(line)
+		lastHash = hex.EncodeToString(hash[:])
+		expected = lastHash
+	}
+	if scanner.Err() != nil && brokenLine == 0 {
+		brokenLine = lineNumber + 1
+		brokenReason = "anchor_mismatch"
+	}
+	if brokenLine != 0 {
+		l.WriteSecurity(fmt.Sprintf("security.audit_chain_broken file=%q line=%d reason=%s", l.auditFilename, brokenLine, brokenReason))
+	}
+	if lastHash != "" {
+		l.auditPrev = lastHash
+	} else {
+		l.auditPrev = expected
+	}
+}
+
+func newAuditULID(now time.Time) (string, error) {
+	var raw [16]byte
+	if _, err := rand.Read(raw[6:]); err != nil {
+		return "", err
+	}
+	millis := uint64(now.UnixMilli())
+	for i := 5; i >= 0; i-- {
+		raw[i] = byte(millis)
+		millis >>= 8
+	}
+	const alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+	encoded := make([]byte, 26)
+	for i := range encoded {
+		var value byte
+		for bit := 0; bit < 5; bit++ {
+			position := i*5 + bit - 2
+			value <<= 1
+			if position >= 0 && position < 128 {
+				value |= (raw[position/8] >> (7 - position%8)) & 1
+			}
+		}
+		encoded[i] = alphabet[value]
+	}
+	return string(encoded), nil
+}
+
 // Close flushes and closes all open log file handles.
 func (l *Logger) Close() {
+	if l.remote != nil {
+		l.remote.Close()
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
@@ -139,6 +256,20 @@ func (l *Logger) Close() {
 			_ = fh.Close()
 		}
 	}
+}
+
+func (l *Logger) RemoteDroppedEvents() uint64 {
+	if l == nil {
+		return 0
+	}
+	return l.remote.Dropped()
+}
+
+func (l *Logger) TakeRemoteDroppedEvents() uint64 {
+	if l == nil {
+		return 0
+	}
+	return l.remote.TakeDropped()
 }
 
 // Rotate reopens all log files (called on SIGUSR1 so external rotation tools
@@ -150,6 +281,18 @@ func (l *Logger) Rotate() error {
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if l.auditFile != nil {
+		_ = l.auditFile.Sync()
+		if l.auditPrev != "" {
+			anchorPath := l.auditAnchorPath()
+			if err := os.WriteFile(anchorPath, []byte(l.auditPrev+"\n"), 0600); err != nil {
+				return fmt.Errorf("logger: write audit anchor: %w", err)
+			}
+			if err := os.Chmod(anchorPath, 0600); err != nil {
+				return fmt.Errorf("logger: set audit anchor permissions: %w", err)
+			}
+		}
+	}
 
 	// Close existing handles silently.
 	for _, fh := range []*os.File{l.accessFile, l.serverFile, l.errorFile, l.appFile, l.authFile, l.auditFile, l.securityFile, l.debugFile} {
@@ -177,7 +320,23 @@ func (l *Logger) AccessWriter() io.Writer {
 	if l.accessFile == nil {
 		return io.Discard
 	}
-	return l.accessFile
+	return accessLogWriter{logger: l}
+}
+
+type accessLogWriter struct{ logger *Logger }
+
+func (w accessLogWriter) Write(data []byte) (int, error) {
+	l := w.logger
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.accessFile == nil {
+		return 0, os.ErrClosed
+	}
+	n, err := l.accessFile.Write(data)
+	if n > 0 {
+		l.remote.submit("access", "info", time.Now(), string(data[:n]))
+	}
+	return n, err
 }
 
 // WriteAccess writes a single Apache Combined Log Format line to access.log.
@@ -209,27 +368,28 @@ func (l *Logger) WriteAccess(remoteAddr, method, path, proto string, status, byt
 	defer l.mu.Unlock()
 	if l.accessFile != nil {
 		_, _ = l.accessFile.WriteString(line)
+		l.remote.submit("access", "info", time.Now(), line)
 	}
 }
 
 // Info writes an INFO-level event to server.log.
 func (l *Logger) Info(msg string, args ...any) {
-	l.writeText(l.serverHandler, slog.LevelInfo, msg, args...)
+	l.writeText("server", l.serverHandler, slog.LevelInfo, msg, args...)
 }
 
 // Warn writes a WARN-level event to server.log.
 func (l *Logger) Warn(msg string, args ...any) {
-	l.writeText(l.serverHandler, slog.LevelWarn, msg, args...)
+	l.writeText("server", l.serverHandler, slog.LevelWarn, msg, args...)
 }
 
 // Error writes an ERROR-level event to both error.log and server.log.
 func (l *Logger) Error(msg string, args ...any) {
-	l.writeText(l.errorHandler, slog.LevelError, msg, args...)
-	l.writeText(l.serverHandler, slog.LevelError, msg, args...)
+	l.writeText("error", l.errorHandler, slog.LevelError, msg, args...)
+	l.writeText("server", l.serverHandler, slog.LevelError, msg, args...)
 }
 
 // writeText emits a slog record through the given handler under l.mu.
-func (l *Logger) writeText(h slog.Handler, level slog.Level, msg string, args ...any) {
+func (l *Logger) writeText(stream string, h slog.Handler, level slog.Level, msg string, args ...any) {
 	if h == nil {
 		return
 	}
@@ -245,10 +405,12 @@ func (l *Logger) writeText(h slog.Handler, level slog.Level, msg string, args ..
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	_ = h.Handle(context.Background(), r)
+	l.remote.submit(stream, level.String(), r.Time, remoteLogLine(r, msg, args))
 }
 
 // AuditEntry is the JSON structure written to audit.log.
 type AuditEntry struct {
+	ID         string `json:"id"`
 	Time       string `json:"time"`
 	Level      string `json:"level"`
 	Category   string `json:"category"`
@@ -259,6 +421,7 @@ type AuditEntry struct {
 	TargetID   string `json:"target_id,omitempty"`
 	Details    string `json:"details,omitempty"`
 	Success    bool   `json:"success"`
+	Prev       string `json:"prev"`
 }
 
 // WriteAudit appends a JSON audit entry to audit.log.
@@ -266,23 +429,45 @@ func (l *Logger) WriteAudit(entry AuditEntry) {
 	if l.auditFile == nil {
 		return
 	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.auditFile == nil {
+		return
+	}
 	if entry.Time == "" {
-		entry.Time = time.Now().Format(time.RFC3339)
+		entry.Time = time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
 	}
 	if entry.Level == "" {
 		entry.Level = "INFO"
 	}
+	if entry.ID == "" {
+		var err error
+		entry.ID, err = newAuditULID(time.Now().UTC())
+		if err != nil {
+			return
+		}
+	}
+	if l.auditPrev == "" {
+		l.auditPrev = strings.Repeat("0", 64)
+	}
+	entry.Prev = l.auditPrev
 
 	data, err := json.Marshal(entry)
 	if err != nil {
 		return
 	}
 
-	l.mu.Lock()
-	defer l.mu.Unlock()
 	if l.auditFile != nil {
-		_, _ = l.auditFile.Write(data)
-		_, _ = l.auditFile.WriteString("\n")
+		line := append(data, '\n')
+		if _, err := l.auditFile.Write(line); err != nil {
+			return
+		}
+		if err := l.auditFile.Sync(); err != nil {
+			return
+		}
+		hash := sha256.Sum256(data)
+		l.auditPrev = hex.EncodeToString(hash[:])
+		l.remote.submit("audit", entry.Level, time.Now(), string(data))
 	}
 }
 
@@ -300,24 +485,25 @@ func (l *Logger) WriteSecurity(msg string) {
 	defer l.mu.Unlock()
 	if l.securityFile != nil {
 		_, _ = l.securityFile.WriteString(line)
+		l.remote.submit("security", "info", time.Now(), line)
 	}
 }
 
 // App writes a general INFO-level event to app.log in logfmt format (AI.md PART 11).
 // Format: time=<RFC3339> level=INFO msg="..." key=value ...
 func (l *Logger) App(msg string, args ...any) {
-	l.writeText(l.appHandler, slog.LevelInfo, msg, args...)
+	l.writeText("app", l.appHandler, slog.LevelInfo, msg, args...)
 }
 
 // AppWarn writes a WARN-level event to app.log in logfmt format (AI.md PART 11).
 func (l *Logger) AppWarn(msg string, args ...any) {
-	l.writeText(l.appHandler, slog.LevelWarn, msg, args...)
+	l.writeText("app", l.appHandler, slog.LevelWarn, msg, args...)
 }
 
 // Debug writes a DEBUG-level event to debug.log (AI.md PART 11).
 // debug.log is only opened and written when the logger was created with debugEnabled = true.
 func (l *Logger) Debug(msg string, args ...any) {
-	l.writeText(l.debugHandler, slog.LevelDebug, msg, args...)
+	l.writeText("debug", l.debugHandler, slog.LevelDebug, msg, args...)
 }
 
 // SetDebugEnabled controls whether Debug() writes to debug.log.

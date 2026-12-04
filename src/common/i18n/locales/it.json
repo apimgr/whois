@@ -84,7 +84,14 @@
     "error": "Errore",
     "starting": "Avvio in corso",
     "unavailable": "Non disponibile",
-    "disabled": "Disabilitato"
+    "disabled": "Disabilitato",
+    "reason": "Motivo",
+    "since": "Da",
+    "recovery": "Ripristino",
+    "attempts": "Tentativi",
+    "last_attempt": "Ultimo tentativo",
+    "next_attempt": "Prossimo tentativo",
+    "exhausted": "Tentativi di ripristino esauriti"
   },
   "whois": {
     "title": "Ricerca WHOIS",
@@ -108,11 +115,14 @@
     "error_network": "Errore di rete:"
   },
   "pwa": {
-    "update_available": "Aggiornamento disponibile",
-    "update_action": "Aggiornamento",
     "offline_title": "Sei offline",
     "offline_message": "Questa pagina richiede una connessione di rete. Controlla la connessione e riprova.",
     "offline_retry": "Riprova"
+  },
+  "update": {
+    "available": "È disponibile una nuova versione",
+    "now": "Aggiorna ora",
+    "later": "Più tardi"
   },
   "errors": {
     "bad_request": "Richiesta non valida",
@@ -480,6 +490,16 @@
     }
   },
   "help": {
+    "install_heading": "Installa l’app",
+    "install_why": "Apri caswhois in una finestra dedicata, aggiungi un collegamento o un’icona alla schermata Home e consulta offline le pagine già memorizzate dal browser.",
+    "install_not": "L’installazione non crea account né richiede autorizzazioni e non usa un app store. Per rimuoverla, usa la normale opzione di disinstallazione del browser o del sistema.",
+    "install_how": "Come installare",
+    "install_chrome_edge": "Chrome ed Edge: usa l’icona di installazione nella barra degli indirizzi oppure scegli Installa dal menu del browser.",
+    "install_ios": "Safari su iPhone o iPad: apri Condividi e scegli Aggiungi alla schermata Home.",
+    "install_safari_macos": "Safari su macOS: scegli File e poi Aggiungi al Dock.",
+    "install_firefox_android": "Firefox su Android: apri il menu e scegli Installa.",
+    "install_firefox_desktop": "Firefox per desktop non supporta l’installazione di questa app.",
+    "install_button": "Installa",
     "title": "Aiuto",
     "i2p_heading": "Sito I2P",
     "i2p_intro": "Questo servizio è disponibile anche attraverso la rete I2P all'indirizzo:",

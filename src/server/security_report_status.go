@@ -23,6 +23,9 @@ var securityReportStatusTmpl = mustParseTemplate("security-report-status", "page
 // handleSecurityReportStatus exposes only the public triage fields. The URL token
 // is stored as a one-way hash and may be consumed once per UTC day.
 func (s *Server) handleSecurityReportStatus(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 	id := strings.TrimSpace(chi.URLParam(r, "tracking_id"))
 	token := r.URL.Query().Get("token")
 	if r.Method != http.MethodGet || !strings.HasPrefix(id, "sec_") || len(id) != 20 || token == "" || s.database == nil {
@@ -61,9 +64,6 @@ func (s *Server) handleSecurityReportStatus(w http.ResponseWriter, r *http.Reque
 		http.NotFound(w, r)
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Referrer-Policy", "no-referrer")
-	w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	view.translatablePageData = s.newPageData(w, r)
 	if err := s.renderTemplate(securityReportStatusTmpl, w, r, view); err != nil {

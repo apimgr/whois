@@ -90,7 +90,14 @@
     "error": "错误",
     "starting": "开始",
     "unavailable": "不可用",
-    "disabled": "残疾人"
+    "disabled": "已禁用",
+    "reason": "原因",
+    "since": "开始时间",
+    "recovery": "恢复",
+    "attempts": "尝试次数",
+    "last_attempt": "上次尝试",
+    "next_attempt": "下次尝试",
+    "exhausted": "恢复尝试次数已用尽"
   },
   "whois": {
     "title": "WHOIS 查询",
@@ -114,11 +121,14 @@
     "error_network": "网络错误："
   },
   "pwa": {
-    "update_available": "有可用更新",
-    "update_action": "更新",
     "offline_title": "您已离线",
     "offline_message": "此页面需要网络连接。请检查您的连接并重试。",
     "offline_retry": "重试"
+  },
+  "update": {
+    "available": "有新版本可用",
+    "now": "立即更新",
+    "later": "稍后"
   },
   "errors": {
     "bad_request": "错误请求",
@@ -439,6 +449,16 @@
     }
   },
   "help": {
+    "install_heading": "安装应用",
+    "install_why": "在独立窗口中打开 caswhois，添加启动器或主屏幕图标，并在离线时访问浏览器已缓存的页面。",
+    "install_not": "安装不会创建账户或请求额外权限，也不需要应用商店。请使用浏览器或系统的常规卸载方式移除。",
+    "install_how": "安装方法",
+    "install_chrome_edge": "Chrome 和 Edge：使用地址栏中的安装图标，或在浏览器菜单中选择“安装”。",
+    "install_ios": "iPhone 或 iPad 上的 Safari：打开“分享”，然后选择“添加到主屏幕”。",
+    "install_safari_macos": "macOS 上的 Safari：选择“文件”，然后选择“添加到程序坞”。",
+    "install_firefox_android": "Android 上的 Firefox：打开菜单并选择“安装”。",
+    "install_firefox_desktop": "桌面版 Firefox 不支持安装此应用。",
+    "install_button": "安装",
     "title": "帮助",
     "i2p_heading": "I2P eepsite",
     "i2p_intro": "此服务也可通过以下 I2P 网络地址访问：",

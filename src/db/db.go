@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -25,6 +26,7 @@ type DB struct {
 	// closeHook is an optional close override used in tests to inject close errors.
 	closeHook    func() error
 	writeMetrics WriteMetrics
+	anomaly      atomic.Pointer[databaseAnomalyState]
 }
 
 // WriteMetrics receives SQLite writer contention observations without coupling
@@ -336,11 +338,10 @@ type DatabaseConfig struct {
 	// Path is the directory containing SQLite files (server.db).
 	Path string
 	// URL is the libsql/Turso remote connection string
-	// (libsql://host?authToken=xxx or https://host). Required for the
+	// (libsql://host or https://host). Credentials are passed separately. Required for the
 	// libsql driver — libSQL has no embedded/local mode (PART 10).
 	URL string
-	// Token is the Turso auth token, used when URL does not already embed
-	// an authToken query parameter.
+	// Token is the Turso auth token passed through the libSQL connector.
 	Token string
 	// Pool holds connection-pool tuning.
 	Pool PoolConfig
@@ -465,6 +466,9 @@ func (db *DB) Read() *sql.DB {
 // Write runs a short write transaction, retrying SQLite busy errors while the
 // caller's context remains live. The callback must not perform external I/O.
 func (db *DB) Write(ctx context.Context, fn func(*sql.Tx) error) error {
+	if _, _, active := db.MaintenanceStatus(); active {
+		return ErrDatabaseMaintenance
+	}
 	if db.writeDB == nil {
 		return errors.New("database write handle is unavailable")
 	}
@@ -483,6 +487,9 @@ func (db *DB) Write(ctx context.Context, fn func(*sql.Tx) error) error {
 		}
 		if waited > time.Second {
 			log.Printf("WARN: db.busy wait_ms=%d caller=%s", waited.Milliseconds(), callerName())
+		}
+		if isSQLiteAnomaly(err) {
+			return db.enterMaintenance("database_storage", "Database storage check failed")
 		}
 		if !isSQLiteBusy(err) {
 			return err

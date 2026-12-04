@@ -1,0 +1,13 @@
+Subject: Update Failed - {app_name}
+---
+UPDATE FAILED
+
+From: {app_name} ({fqdn})
+Time: {timestamp}
+
+The update to version {attempted_version} failed during {failure_stage}.
+The previous version {previous_version} remains in place.
+Reason: {reason}
+
+--
+{app_name}

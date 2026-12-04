@@ -3,8 +3,13 @@ package db
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"fmt"
+	"net"
+	"net/url"
 	"strings"
+
+	"github.com/tursodatabase/libsql-client-go/libsql"
 )
 
 // NewLibSQL creates a libsql/Turso remote database connection for server.db.
@@ -19,11 +24,18 @@ func NewLibSQL(ctx context.Context, cfg *DatabaseConfig) (*DB, error) {
 		Driver: "libsql",
 	}
 
-	dsn := buildLibSQLDSN(cfg.URL, cfg.Token)
-	serverDB, err := sql.Open(libSQLDriverName, dsn)
-	if err != nil {
-		return nil, fmt.Errorf("open libsql connection: %w", err)
+	connectorOptions := make([]libsql.Option, 0, 1)
+	if cfg.Token != "" {
+		connectorOptions = append(connectorOptions, libsql.WithAuthToken(cfg.Token))
 	}
+	connector, err := libsql.NewConnector(cfg.URL, connectorOptions...)
+	if err != nil {
+		return nil, fmt.Errorf("open libsql connection: invalid connector configuration")
+	}
+	serverDB := sql.OpenDB(prefixedLibSQLConnector{
+		base:   connector,
+		driver: prefixedLibSQLDriver{base: connector.Driver()},
+	})
 
 	ConfigurePool(serverDB, cfg.Pool)
 
@@ -52,20 +64,57 @@ func validateLibSQL(cfg *DatabaseConfig) error {
 		return fmt.Errorf("database config is nil")
 	}
 	if strings.TrimSpace(cfg.URL) == "" {
-		return fmt.Errorf("libsql driver requires url: use libsql://host?authToken=xxx or https://host with token field")
+		return fmt.Errorf("libsql driver requires url: use libsql://host or https://host with the token field")
+	}
+	parsed, err := url.Parse(cfg.URL)
+	if err != nil || parsed.Host == "" || parsed.User != nil {
+		return fmt.Errorf("libsql connection URL is invalid; use the URL form")
+	}
+	if parsed.Scheme != "libsql" && parsed.Scheme != "https" && parsed.Scheme != "http" {
+		return fmt.Errorf("libsql connection URL scheme is unsupported")
+	}
+	if parsed.Scheme == "http" {
+		host := parsed.Hostname()
+		if ip := net.ParseIP(host); ip != nil {
+			if !isPrivateLibSQLAddress(ip) {
+				return fmt.Errorf("plain HTTP libSQL is limited to loopback or private hosts")
+			}
+		} else {
+			addresses, err := net.LookupIP(host)
+			if err != nil || len(addresses) == 0 {
+				return fmt.Errorf("plain HTTP libSQL host must resolve only to loopback or private addresses")
+			}
+			for _, address := range addresses {
+				if !isPrivateLibSQLAddress(address) {
+					return fmt.Errorf("plain HTTP libSQL host must resolve only to loopback or private addresses")
+				}
+			}
+		}
+	}
+	for key := range parsed.Query() {
+		switch strings.ToLower(key) {
+		case "authtoken", "auth_token", "jwt", "tls":
+			return fmt.Errorf("libsql connection URL query parameter %q is not accepted", key)
+		}
 	}
 	return nil
 }
 
-// buildLibSQLDSN appends the auth token to the URL when the caller supplied
-// it via the separate Token field rather than embedding it in the URL.
-func buildLibSQLDSN(url, token string) string {
-	if token == "" || strings.Contains(url, "authToken=") {
-		return url
-	}
-	separator := "?"
-	if strings.Contains(url, "?") {
-		separator = "&"
-	}
-	return url + separator + "authToken=" + token
+func isPrivateLibSQLAddress(address net.IP) bool {
+	return address != nil && (address.IsLoopback() || address.IsPrivate())
 }
+
+type prefixedLibSQLConnector struct {
+	base   driver.Connector
+	driver driver.Driver
+}
+
+func (c prefixedLibSQLConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	conn, err := c.base.Connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return prefixedLibSQLConn{Conn: conn}, nil
+}
+
+func (c prefixedLibSQLConnector) Driver() driver.Driver { return c.driver }

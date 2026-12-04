@@ -1,9 +1,11 @@
 package update
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -254,8 +256,8 @@ func CheckForUpdates(currentVersion string, channel UpdateChannel) (*UpdateInfo,
 	}, nil
 }
 
-// PerformUpdate downloads and installs the update
-// Per AI.md PART 22 specification
+// PerformUpdate checks release availability but rejects direct server binary
+// replacement; callers must provide the data directory to the staged lifecycle.
 func PerformUpdate(currentVersion string, channel UpdateChannel) error {
 	// Check for updates
 	info, err := CheckForUpdates(currentVersion, channel)
@@ -270,41 +272,14 @@ func PerformUpdate(currentVersion string, channel UpdateChannel) error {
 	return InstallUpdate(info)
 }
 
-// InstallUpdate downloads and installs a previously discovered update. Used
-// by PerformUpdate (manual --update yes) and by the scheduled update_check
-// task (AI.md PART 22, server.update.auto_install) so the task installs the
-// exact defer-eligible release it found rather than re-resolving the true
-// latest release.
+// InstallUpdate rejects direct server binary replacement. Server updates must
+// use StageUpdate and InstallStagedUpdate so rollback state and readiness are
+// preserved.
 func InstallUpdate(info *UpdateInfo) error {
-	// Download new binary to temp location
-	tempFile, err := downloadBinary(info.DownloadURL)
-	if err != nil {
-		return fmt.Errorf("download binary: %w", err)
+	if info == nil {
+		return errors.New("update information is required")
 	}
-	defer cleanupDownloadedBinary(tempFile)
-
-	// Verify checksum
-	if err := verifyChecksum(tempFile, info.Checksum); err != nil {
-		return fmt.Errorf("checksum verification failed: %w", err)
-	}
-
-	// Get current binary path
-	currentPath, err := os.Executable()
-	if err != nil {
-		return fmt.Errorf("get executable path: %w", err)
-	}
-
-	// Replace binary (platform-specific)
-	if err := replaceBinary(currentPath, tempFile); err != nil {
-		return fmt.Errorf("replace binary: %w", err)
-	}
-
-	// Restart self (platform-specific)
-	if err := restartSelf(); err != nil {
-		return fmt.Errorf("restart: %w", err)
-	}
-
-	return nil
+	return errors.New("direct server updates are disabled; use the staged update lifecycle")
 }
 
 // SetUpdateChannel sets the update channel and persists to config
@@ -416,6 +391,67 @@ func getLatestRelease(channel UpdateChannel) (*Release, error) {
 		release = releases[0]
 	}
 
+	return &release, nil
+}
+
+// VerifyReleaseBinary independently fetches the official release checksum for
+// version and verifies the protected binary copy against that checksum.
+func VerifyReleaseBinary(ctx context.Context, version, binaryPath string) error {
+	if !validVersionComponent(version) {
+		return fmt.Errorf("invalid release version")
+	}
+	release, err := getReleaseByTag(ctx, version)
+	if err != nil {
+		return err
+	}
+	if release.TagName != version {
+		return fmt.Errorf("release tag did not match the requested version")
+	}
+	binaryName := getBinaryName()
+	assetName := ""
+	for _, asset := range release.Assets {
+		if strings.Contains(asset.Name, binaryName) {
+			assetName = asset.Name
+			break
+		}
+	}
+	if assetName == "" {
+		return fmt.Errorf("release has no binary for this platform")
+	}
+	checksum, err := fetchExpectedChecksum(release, assetName)
+	if err != nil {
+		return fmt.Errorf("fetch official release checksum: %w", err)
+	}
+	return verifyChecksum(binaryPath, checksum)
+}
+
+func getReleaseByTag(ctx context.Context, version string) (*Release, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	endpoint := "https://api.github.com/repos/apimgr/whois/releases/tags/" + url.PathEscape(version)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, fmt.Errorf("create release request: %w", err)
+	}
+	client := &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		if req.URL.Scheme != "https" || !strings.EqualFold(req.URL.Host, "api.github.com") {
+			return fmt.Errorf("refusing unexpected release API redirect")
+		}
+		return nil
+	}}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("fetch release metadata: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("release metadata returned status %d", resp.StatusCode)
+	}
+	var release Release
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&release); err != nil {
+		return nil, fmt.Errorf("parse release metadata: %w", err)
+	}
 	return &release, nil
 }
 

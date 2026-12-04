@@ -3,19 +3,28 @@ package config
 import (
 	"bytes"
 	"fmt"
+	"log"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/apimgr/whois/src/common/constants"
 	"github.com/apimgr/whois/src/common/i18n"
-	"github.com/apimgr/whois/src/service"
+	"github.com/apimgr/whois/src/svcmgr"
 	"gopkg.in/yaml.v3"
 )
 
 const DefaultAPIVersion = "v1"
+
+var secretsFileErrors sync.Map
+var invalidServerTokenLogged sync.Once
+var databaseConfigWarnings sync.Map
 
 // LogFileConfig holds per-log-file settings from server.yml (AI.md PART 11).
 type LogFileConfig struct {
@@ -36,21 +45,69 @@ type LogFileConfig struct {
 // LogsConfig mirrors the server.logs block in server.yml (AI.md PART 11).
 type LogsConfig struct {
 	// Level is the global log level: debug, info, warn, error.
-	Level    string        `yaml:"level"`
-	Access   LogFileConfig `yaml:"access"`
-	Server   LogFileConfig `yaml:"server"`
-	Error    LogFileConfig `yaml:"error"`
-	App      LogFileConfig `yaml:"app"`
-	Auth     LogFileConfig `yaml:"auth"`
-	Audit    LogFileConfig `yaml:"audit"`
-	Security LogFileConfig `yaml:"security"`
-	Debug    LogFileConfig `yaml:"debug"`
+	Level    string           `yaml:"level"`
+	Access   LogFileConfig    `yaml:"access"`
+	Server   LogFileConfig    `yaml:"server"`
+	Error    LogFileConfig    `yaml:"error"`
+	App      LogFileConfig    `yaml:"app"`
+	Auth     LogFileConfig    `yaml:"auth"`
+	Audit    LogFileConfig    `yaml:"audit"`
+	Security LogFileConfig    `yaml:"security"`
+	Debug    LogFileConfig    `yaml:"debug"`
+	Remote   RemoteLogsConfig `yaml:"remote"`
+}
+
+type RemoteLogsConfig struct {
+	IncludeDebug bool               `yaml:"include_debug"`
+	Loki         RemoteLokiConfig   `yaml:"loki"`
+	Syslog       RemoteSyslogConfig `yaml:"syslog"`
+}
+
+type RemoteLokiConfig struct {
+	Enabled       bool                 `yaml:"enabled"`
+	ForwardDebug  bool                 `yaml:"forward_debug"`
+	PushURL       string               `yaml:"push_url"`
+	TenantID      string               `yaml:"tenant_id"`
+	Auth          RemoteLokiAuthConfig `yaml:"auth"`
+	Labels        map[string]string    `yaml:"labels"`
+	BatchSize     int                  `yaml:"batch_size"`
+	FlushInterval string               `yaml:"flush_interval"`
+	QueueCapacity int                  `yaml:"queue_capacity"`
+}
+
+type RemoteLokiAuthConfig struct {
+	Type        string `yaml:"type"`
+	BearerToken string `yaml:"bearer_token"`
+	Username    string `yaml:"username"`
+	Password    string `yaml:"password"`
+}
+
+type RemoteSyslogConfig struct {
+	Enabled       bool                  `yaml:"enabled"`
+	ForwardDebug  bool                  `yaml:"forward_debug"`
+	Address       string                `yaml:"address"`
+	Transport     string                `yaml:"transport"`
+	AppName       string                `yaml:"app_name"`
+	Facility      string                `yaml:"facility"`
+	TLS           RemoteSyslogTLSConfig `yaml:"tls"`
+	QueueCapacity int                   `yaml:"queue_capacity"`
+}
+
+type RemoteSyslogTLSConfig struct {
+	VerifyPeer     bool   `yaml:"verify_peer"`
+	CAFile         string `yaml:"ca_file"`
+	ClientCertFile string `yaml:"client_cert_file"`
+	ClientKeyFile  string `yaml:"client_key_file"`
 }
 
 // DefaultLogsConfig returns the spec-default logging configuration.
 func DefaultLogsConfig() LogsConfig {
 	return LogsConfig{
 		Level: "info",
+		Remote: RemoteLogsConfig{
+			Loki:   RemoteLokiConfig{Auth: RemoteLokiAuthConfig{Type: "none"}, Labels: map[string]string{"service": constants.InternalName}, BatchSize: 1000, FlushInterval: "1s", QueueCapacity: 10000},
+			Syslog: RemoteSyslogConfig{Transport: "udp", AppName: constants.InternalName, Facility: "user", TLS: RemoteSyslogTLSConfig{VerifyPeer: true}, QueueCapacity: 10000},
+		},
 		Access: LogFileConfig{
 			Enabled:  true,
 			Filename: "access.log",
@@ -736,11 +793,12 @@ type DatabaseConfig struct {
 	// Driver is the database driver: "sqlite" (default) or "libsql"/"turso".
 	// Empty = auto-detect from URL.
 	Driver string `yaml:"driver"`
-	// URL is the libsql/Turso remote connection string.
-	// When set, remote mode is used. Takes precedence over Dir.
+	// URL is the database connection string and is saved after first-run seeding.
+	// DATABASE_URL seeds this saved value only when server.yml is first created.
 	URL string `yaml:"url"`
-	// Token is the Turso auth token (used when URL is set without an embedded authToken).
+	// Token is the Turso auth token passed separately to the libSQL connector.
 	Token string `yaml:"token"`
+	TLSCA string `yaml:"tls_ca"`
 	// Dir is the directory containing SQLite files (sqlite driver only).
 	Dir string `yaml:"dir"`
 }
@@ -881,6 +939,8 @@ type EmailEventsConfig struct {
 	SchedulerError   bool `yaml:"scheduler_error"`
 	UpdateAvailable  bool `yaml:"update_available"`
 	UpdateInstalled  bool `yaml:"update_installed"`
+	UpdateFailed     bool `yaml:"update_failed"`
+	UpdateStaged     bool `yaml:"update_staged"`
 }
 
 // EmailNotificationsConfig holds email notification settings (AI.md PART 17).
@@ -966,6 +1026,24 @@ type SecurityConfig struct {
 	EncryptionKey        string                `yaml:"encryption_key,omitempty"`
 	EncryptionKeyVersion int                   `yaml:"encryption_key_version,omitempty"`
 	Reports              SecurityReportsConfig `yaml:"reports"`
+	Blocklists           BlocklistsConfig      `yaml:"blocklists"`
+}
+
+type BlocklistsConfig struct {
+	Enabled       bool                    `yaml:"enabled"`
+	AutoUpdate    bool                    `yaml:"auto_update"`
+	Action        string                  `yaml:"action"`
+	RejectMessage string                  `yaml:"reject_message"`
+	LogBlocked    bool                    `yaml:"log_blocked"`
+	ExtraSources  []BlocklistSourceConfig `yaml:"extra_sources"`
+}
+
+type BlocklistSourceConfig struct {
+	ID      string `yaml:"id"`
+	Type    string `yaml:"type"`
+	URL     string `yaml:"url"`
+	Format  string `yaml:"format"`
+	Enabled *bool  `yaml:"enabled"`
 }
 
 type SecurityReportsConfig struct {
@@ -1115,27 +1193,19 @@ type ServerConfig struct {
 	// Auto-generated on first run (adm_ + 32 base62 chars); stored in secrets.yml.
 	// Validated by SHA-256-hashing the inbound bearer and using subtle.ConstantTimeCompare.
 	// NEVER written to the DB. Config yaml key is "token" (server.token per spec).
-	ServerToken string `yaml:"token,omitempty"`
+	ServerToken          string `yaml:"token,omitempty"`
+	ServerTokenInvalid   bool   `yaml:"-"`
+	SecretsUnreadable    bool   `yaml:"-"`
+	secretsFileMalformed bool   `yaml:"-"`
 	// InstallationSecret is loaded from server.db for legacy maintenance callers.
 	InstallationSecret string `yaml:"-"`
 }
 
 // Default returns a ServerConfig with sane defaults
 func Default() *ServerConfig {
-	// APPLICATION_NAME and APPLICATION_TAGLINE are init-only env vars
-	// (AI.md PART 5): only consulted while building the config generated
-	// on first run — later runs read the persisted server.yml values.
-	title := constants.InternalName
-	if envTitle := os.Getenv("APPLICATION_NAME"); envTitle != "" {
-		title = envTitle
-	}
-	tagline := ""
-	if envTagline := os.Getenv("APPLICATION_TAGLINE"); envTagline != "" {
-		tagline = envTagline
-	}
 	return &ServerConfig{
 		Web:      WebConfig{Headers: WebHeadersConfig{NEL: NELConfig{Enabled: true, MaxAgeSeconds: 2592000, IncludeSubdomains: true, SampleRate: 1.0}}},
-		Security: SecurityConfig{EncryptionKeyVersion: 1, Reports: SecurityReportsConfig{RetentionDays: 365}},
+		Security: SecurityConfig{EncryptionKeyVersion: 1, Reports: SecurityReportsConfig{RetentionDays: 365}, Blocklists: BlocklistsConfig{Enabled: true, AutoUpdate: true, Action: "reject", LogBlocked: true}},
 		// Port 0 triggers random selection in range 64000-64999 on first run
 		Port:       0,
 		Address:    "[::]",
@@ -1170,8 +1240,8 @@ func Default() *ServerConfig {
 			MaxAge:           86400,
 		},
 		Branding: BrandingConfig{
-			Title:       title,
-			Tagline:     tagline,
+			Title:       constants.InternalName,
+			Tagline:     "",
 			Description: "",
 			Theme:       "auto",
 			AccentColor: "#007bff",
@@ -1416,6 +1486,8 @@ func Default() *ServerConfig {
 					SchedulerError:   true,
 					UpdateAvailable:  false,
 					UpdateInstalled:  true,
+					UpdateFailed:     true,
+					UpdateStaged:     true,
 				},
 			},
 		},
@@ -1488,9 +1560,16 @@ func LoadServerConfig(configDir string) (*ServerConfig, error) {
 		return nil, err
 	}
 	secretsPath := filepath.Join(configDir, "secrets.yml")
-	if info, err := os.Stat(secretsPath); err == nil && info.Mode().Perm() != 0600 {
-		if chmodErr := os.Chmod(secretsPath, 0600); chmodErr != nil {
-			fmt.Printf("WARNING: cannot secure secrets.yml permissions: %v\n", chmodErr)
+	secretsMalformed, secretsLine := secretsFileMalformed(secretsPath)
+	_, hasLastGoodSecrets := dropinLastGood.Load(secretsPath)
+	if secretsMalformed {
+		if !hasLastGoodSecrets {
+			logSecretsFileError(secretsLine)
+		}
+	}
+	if !secretsMalformed {
+		if err := secureConfigSource(secretsPath); err != nil {
+			return nil, fmt.Errorf("unusable secrets.yml: %w", err)
 		}
 	}
 
@@ -1499,29 +1578,28 @@ func LoadServerConfig(configDir string) (*ServerConfig, error) {
 	// Auto-migrate a legacy server.yaml to server.yml (AI.md PART 5 "Migration":
 	// "If server.yaml found, auto-migrate to server.yml on startup"). Only runs
 	// when server.yml is absent so an existing server.yml is never overwritten.
-	if _, err := os.Stat(configPath); os.IsNotExist(err) {
+	_, configStatErr := os.Stat(configPath)
+	databaseConfigFirstRun := os.IsNotExist(configStatErr)
+	if databaseConfigFirstRun {
 		legacyPath := filepath.Join(configDir, "server.yaml")
 		if _, legacyErr := os.Stat(legacyPath); legacyErr == nil {
 			if renameErr := os.Rename(legacyPath, configPath); renameErr != nil {
 				return nil, fmt.Errorf("migrate server.yaml to server.yml: %w", renameErr)
 			}
+			databaseConfigFirstRun = false
 		}
 	}
 
-	// If config doesn't exist, write the annotated default template to disk
-	// (AI.md "Configuration File > Design Rules": server.yml must be
-	// "Comprehensive" — all options present, commented/defaulted) and fall
-	// through to the normal read-and-parse path below.
+	// Persist generated and init-only values before loading the merged config.
 	if _, err := os.Stat(configPath); os.IsNotExist(err) {
 		if genErr := GenerateDefaultConfig(configDir); genErr != nil {
 			return nil, fmt.Errorf("failed to write default config: %w", genErr)
 		}
 	}
-
-	if err := os.MkdirAll(filepath.Join(configDir, "yaml.d"), 0700); err != nil {
-		return nil, fmt.Errorf("create config drop-in directory: %w", err)
+	if err := secureConfigSource(configPath); err != nil {
+		return nil, fmt.Errorf("unusable server.yml: %w", err)
 	}
-	_ = os.Chmod(filepath.Join(configDir, "yaml.d"), 0700)
+
 	data, err := mergedConfigYAML(configDir, Default(), true)
 	if err != nil {
 		return nil, err
@@ -1535,20 +1613,24 @@ func LoadServerConfig(configDir string) (*ServerConfig, error) {
 	cf := ConfigFile{Server: *cfgDefault, Web: cfgDefault.Web}
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	if err := decoder.Decode(&cf); err != nil {
-		return nil, fmt.Errorf("failed to parse config: %w", err)
+		fmt.Printf("WARNING: invalid configuration structure or value; using defaults\n")
+		cfgDefault = Default()
+		cf = ConfigFile{Server: *cfgDefault, Web: cfgDefault.Web}
+		httpPort, httpsPort = 0, 0
 	}
 	cfg := &cf.Server
+	cfg.secretsFileMalformed = secretsMalformed
+	cfg.SecretsUnreadable = secretsMalformed && !hasLastGoodSecrets
+	if cfg.SecretsUnreadable {
+		clearUnavailableSecrets(cfg)
+	}
 	if err := normalizeI18nConfig(&cfg.I18n); err != nil {
-		return nil, fmt.Errorf("invalid server.i18n configuration: %w", err)
+		fmt.Printf("WARNING: invalid server.i18n configuration: %v; using defaults\n", err)
+		cfg.I18n = Default().I18n
 	}
 	cfg.HTTPPort, cfg.HTTPSPort = httpPort, httpsPort
 	if cfg.HTTPPort == 0 && cfg.HTTPSPort == 0 && cfg.Port > 0 {
 		cfg.HTTPPort, cfg.HTTPSPort = classifySinglePort(cfg.Port)
-	}
-	if env := strings.TrimSpace(os.Getenv("I2P_ENABLED")); env != "" {
-		cfg.I2P.Enabled = env == "1" || strings.EqualFold(env, "true") || strings.EqualFold(env, "yes") || strings.EqualFold(env, "on")
-	} else if !yamlHasI2PEnabled(data) && isApplicationContainer() {
-		cfg.I2P.Enabled = true
 	}
 	// Propagate web: section into ServerConfig so handlers can access cfg.Web.
 	cfg.Web = cf.Web
@@ -1556,48 +1638,49 @@ func LoadServerConfig(configDir string) (*ServerConfig, error) {
 	if cfg.CLI.BinaryDownload.Dir == "" {
 		cfg.CLI.BinaryDownload.Dir = filepath.Join(cfg.DataDir, "cli")
 	}
-	if migrationErr := migrateConfigLayout(configDir); migrationErr != nil {
-		fmt.Printf("WARNING: config area migration skipped: %v\n", migrationErr)
-	}
-	if err := ensureDefaultPagesConfig(configDir, cfg.Pages.Help.MCP); err != nil {
-		return nil, fmt.Errorf("create default pages config: %w", err)
+	if !secretsMalformed {
+		if migrationErr := migrateConfigLayout(configDir); migrationErr != nil {
+			fmt.Printf("WARNING: config area migration skipped: %v\n", migrationErr)
+		}
 	}
 	serverToken := cfg.ServerToken
 	serverEncryptionKey := cfg.Security.EncryptionKey
-	secretToken, secretErr := readOperatorToken(secretsPath)
-	if secretErr != nil {
-		fmt.Printf("WARNING: ignoring invalid secrets.yml operator token: %v\n", secretErr)
+	if !secretsMalformed {
+		secretToken, secretErr := readOperatorToken(secretsPath)
+		if secretErr != nil {
+			fmt.Printf("WARNING: ignoring invalid secrets.yml operator token\n")
+		}
+		if secretToken != "" {
+			cfg.ServerToken = secretToken
+		}
+		secretEncryptionKey, secretErr := readEncryptionKey(secretsPath)
+		if secretErr != nil {
+			fmt.Printf("WARNING: ignoring invalid secrets.yml encryption key\n")
+		}
+		if secretEncryptionKey != "" {
+			cfg.Security.EncryptionKey = secretEncryptionKey
+		}
+		metricTokens, metricErr := readMetricsTokens(secretsPath)
+		if metricErr != nil {
+			fmt.Printf("WARNING: ignoring invalid secrets.yml metrics tokens\n")
+		}
+		if metricTokens.Prometheus != "" {
+			cfg.Metrics.Auth.Tokens.Prometheus = metricTokens.Prometheus
+		}
+		if metricTokens.Grafana != "" {
+			cfg.Metrics.Auth.Tokens.Grafana = metricTokens.Grafana
+		}
+		if metricTokens.Loki != "" {
+			cfg.Metrics.Auth.Tokens.Loki = metricTokens.Loki
+		}
 	}
-	if secretToken != "" {
-		cfg.ServerToken = secretToken
-	}
-	secretEncryptionKey, secretErr := readEncryptionKey(secretsPath)
-	if secretErr != nil {
-		fmt.Printf("WARNING: ignoring invalid secrets.yml encryption key: %v\n", secretErr)
-	}
-	if secretEncryptionKey != "" {
-		cfg.Security.EncryptionKey = secretEncryptionKey
-	}
-	metricTokens, metricErr := readMetricsTokens(secretsPath)
-	if metricErr != nil {
-		fmt.Printf("WARNING: ignoring invalid secrets.yml metrics tokens: %v\n", metricErr)
-	}
-	if metricTokens.Prometheus != "" {
-		cfg.Metrics.Auth.Tokens.Prometheus = metricTokens.Prometheus
-	}
-	if metricTokens.Grafana != "" {
-		cfg.Metrics.Auth.Tokens.Grafana = metricTokens.Grafana
-	}
-	if metricTokens.Loki != "" {
-		cfg.Metrics.Auth.Tokens.Loki = metricTokens.Loki
-	}
-	if serverToken != "" || serverEncryptionKey != "" {
+	if !secretsMalformed && (serverToken != "" || serverEncryptionKey != "") {
 		if saveErr := cfg.SaveSecrets(configDir); saveErr != nil {
 			return nil, fmt.Errorf("migrate secrets to secrets.yml: %w", saveErr)
 		}
 	}
 
-	// Allow MODE env var to override server.mode (AI.md PART 6).
+	// MODE and DEBUG are every-start runtime overrides (AI.md PART 5/6).
 	if m := os.Getenv("MODE"); m != "" {
 		cfg.Mode = m
 	}
@@ -1610,9 +1693,54 @@ func LoadServerConfig(configDir string) (*ServerConfig, error) {
 	if cfg.ConfigDir == "" {
 		cfg.ConfigDir = configDir
 	}
+	if environmentURL := strings.TrimSpace(os.Getenv("DATABASE_URL")); environmentURL != "" && cfg.Database.URL != "" && environmentURL != cfg.Database.URL {
+		logDatabaseConfigWarning("database-url-init-only", "WARN: DATABASE_URL differs from saved server.database.url and is ignored")
+	}
+	if environmentURL := strings.TrimSpace(os.Getenv("CACHE_URL")); environmentURL != "" && cfg.Cache.URL != "" && environmentURL != cfg.Cache.URL {
+		logDatabaseConfigWarning("cache-url-init-only", "WARN: CACHE_URL differs from saved server.cache.url and is ignored")
+	}
+	databaseSeeded := false
+	if cfg.Database.URL == "" && databaseConfigFirstRun {
+		if environmentURL := strings.TrimSpace(os.Getenv("DATABASE_URL")); environmentURL != "" {
+			cfg.Database.URL = environmentURL
+			cfg.Database.Driver = strings.TrimSpace(os.Getenv("DATABASE_DRIVER"))
+			if cfg.Database.Driver == "" {
+				parsed, parseErr := url.Parse(environmentURL)
+				if parseErr == nil && (parsed.Scheme == "libsql" || parsed.Scheme == "https" || parsed.Scheme == "http") {
+					cfg.Database.Driver = "libsql"
+				} else {
+					cfg.Database.Driver = "sqlite"
+				}
+			}
+			databaseSeeded = true
+		}
+	}
+	if normalizeDatabaseURL(cfg) {
+		databaseSeeded = true
+	}
+	if databaseUsesLibSQL(cfg.Database.Driver, cfg.Database.URL) && strings.TrimSpace(cfg.Database.TLSCA) != "" {
+		logDatabaseConfigWarning("tls_ca", "WARN: server.database.tls_ca is ignored for libSQL; install the private CA in the system trust store")
+		cfg.Database.TLSCA = ""
+		databaseSeeded = true
+	}
+	if databaseSeeded && !secretsMalformed {
+		persistErr := SetConfigValue(configDir, "server.database.url", cfg.Database.URL)
+		if persistErr == nil && cfg.Database.Driver != "" {
+			persistErr = SetConfigValue(configDir, "server.database.driver", cfg.Database.Driver)
+		}
+		if persistErr == nil && cfg.Database.TLSCA == "" {
+			persistErr = SetConfigValue(configDir, "server.database.tls_ca", "")
+		}
+		if persistErr == nil && cfg.Database.Token != "" {
+			persistErr = cfg.SaveSecrets(configDir)
+		}
+		if persistErr != nil {
+			log.Printf("WARN: could not persist the normalized database connection; continuing with in-memory configuration")
+		}
+	}
 
 	// Auto-generate server token on first run if absent
-	if cfg.ServerToken == "" {
+	if cfg.ServerToken == "" && !secretsMalformed {
 		tok, err := GenerateToken()
 		if err != nil {
 			return nil, fmt.Errorf("generate server token: %w", err)
@@ -1626,9 +1754,15 @@ func LoadServerConfig(configDir string) (*ServerConfig, error) {
 			fmt.Printf("WARNING: could not persist server token: %v\n", saveErr)
 		}
 	}
+	cfg.ServerTokenInvalid = cfg.ServerToken != "" && !validOperatorToken(cfg.ServerToken)
+	if cfg.ServerTokenInvalid {
+		invalidServerTokenLogged.Do(func() {
+			log.Printf("ERROR: invalid configuration key server.token; operator authentication is disabled")
+		})
+	}
 
 	// Generate the AES-256-GCM key into secrets.yml before serving requests.
-	if cfg.Security.EncryptionKey == "" {
+	if cfg.Security.EncryptionKey == "" && !secretsMalformed {
 		secret, err := GenerateEncryptionKey()
 		if err != nil {
 			return nil, fmt.Errorf("generate encryption key: %w", err)
@@ -1648,6 +1782,9 @@ func LoadServerConfig(configDir string) (*ServerConfig, error) {
 		{key: "grafana", token: &cfg.Metrics.Auth.Tokens.Grafana},
 		{key: "loki", token: &cfg.Metrics.Auth.Tokens.Loki},
 	} {
+		if secretsMalformed {
+			break
+		}
 		token := item.token
 		if *token != "" {
 			continue
@@ -1665,7 +1802,12 @@ func LoadServerConfig(configDir string) (*ServerConfig, error) {
 			return nil, fmt.Errorf("persist metrics service tokens: %w", saveErr)
 		}
 	}
-	webhookSecrets, err := ensureWebhookSecrets(cfg)
+	var webhookSecrets []string
+	if !secretsMalformed {
+		webhookSecrets, err = ensureWebhookSecrets(cfg)
+	} else {
+		err = nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1682,6 +1824,148 @@ func LoadServerConfig(configDir string) (*ServerConfig, error) {
 	}
 
 	return cfg, nil
+}
+
+func secretsFileMalformed(path string) (bool, int) {
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return false, 0
+	}
+	if err != nil {
+		return true, 1
+	}
+	var root map[string]any
+	if err := yaml.Unmarshal(data, &root); err != nil {
+		line := 1
+		message := err.Error()
+		if marker := strings.Index(message, "line "); marker >= 0 {
+			start := marker + len("line ")
+			end := start
+			for end < len(message) && message[end] >= '0' && message[end] <= '9' {
+				end++
+			}
+			if end > start {
+				if parsed, parseErr := strconv.Atoi(message[start:end]); parseErr == nil {
+					line = parsed
+				}
+			}
+		}
+		return true, line
+	}
+	if root == nil {
+		return false, 0
+	}
+	if server, exists := root["server"]; exists {
+		serverMap, ok := server.(map[string]any)
+		if !ok {
+			return true, 1
+		}
+		if !secretValuesHaveExpectedTypes(serverMap) {
+			return true, 1
+		}
+	}
+	return false, 0
+}
+
+func clearUnavailableSecrets(cfg *ServerConfig) {
+	cfg.ServerToken = ""
+	cfg.Database.Token = ""
+	cfg.Security.EncryptionKey = ""
+	cfg.Metrics.Auth.Tokens = MetricsTokens{}
+	cfg.Cache.Username = ""
+	cfg.Cache.Password = ""
+	cfg.Pages.Contact.CaptchaSecretKey = ""
+	cfg.Notifications.Email.SMTP.Username = ""
+	cfg.Notifications.Email.SMTP.Password = ""
+	cfg.Logs.Remote.Loki.Auth.BearerToken = ""
+	cfg.Logs.Remote.Loki.Auth.Username = ""
+	cfg.Logs.Remote.Loki.Auth.Password = ""
+	cfg.ReverseWHOIS.APIKey = ""
+	cfg.Contact.Admin.Webhooks = ContactWebhooksConfig{}
+	cfg.Contact.Security.Webhooks = ContactWebhooksConfig{}
+	cfg.Contact.Abuse.Webhooks = ContactWebhooksConfig{}
+	cfg.Contact.General.Webhooks = ContactWebhooksConfig{}
+	for key := range cfg.TLS.DNSCredentials {
+		delete(cfg.TLS.DNSCredentials, key)
+	}
+	for _, raw := range []*string{&cfg.Cache.URL, &cfg.Database.URL} {
+		parsed, err := url.Parse(*raw)
+		if err == nil && parsed.User != nil {
+			parsed.User = nil
+			*raw = parsed.String()
+		}
+	}
+}
+
+func secretValuesHaveExpectedTypes(values map[string]any) bool {
+	stringKeys := map[string]bool{"token": true, "encryption_key": true, "password": true, "database_token": true, "captcha_secret_key": true, "dns_credentials": true, "api_key": true, "encryption_password": true, "bearer_token": true, "username": true}
+	for key, value := range values {
+		if stringKeys[key] {
+			if _, ok := value.(string); !ok {
+				return false
+			}
+		}
+		if child, ok := value.(map[string]any); ok && !secretValuesHaveExpectedTypes(child) {
+			return false
+		}
+	}
+	return true
+}
+
+func normalizeDatabaseURL(cfg *ServerConfig) bool {
+	if cfg == nil || strings.TrimSpace(cfg.Database.URL) == "" {
+		return false
+	}
+	parsed, err := url.Parse(cfg.Database.URL)
+	if err != nil || (parsed.Scheme != "libsql" && parsed.Scheme != "https" && parsed.Scheme != "http") {
+		return false
+	}
+	query := parsed.Query()
+	changed := false
+	for key, values := range query {
+		switch strings.ToLower(key) {
+		case "authtoken", "auth_token", "jwt":
+			if len(values) > 0 && cfg.Database.Token == "" {
+				cfg.Database.Token = values[0]
+			} else if len(values) > 0 {
+				logDatabaseConfigWarning("token-conflict", fmt.Sprintf("WARN: database URL parameter %q conflicts with server.database.token; dropping URL value", key))
+			}
+			query.Del(key)
+			changed = true
+		}
+	}
+	if changed {
+		parsed.RawQuery = query.Encode()
+		cfg.Database.URL = parsed.String()
+	}
+	return changed
+}
+
+func logDatabaseConfigWarning(key, message string) {
+	if _, loaded := databaseConfigWarnings.LoadOrStore(key, struct{}{}); !loaded {
+		log.Print(message)
+	}
+}
+
+func logSecretsFileError(line int) {
+	if line < 1 {
+		line = 1
+	}
+	if _, loaded := secretsFileErrors.LoadOrStore("secrets.yml", struct{}{}); !loaded {
+		log.Printf("ERROR: secrets.yml is unreadable at line %d; secrets are unavailable", line)
+	}
+}
+
+func validOperatorToken(token string) bool {
+	if len(token) != len("adm_")+32 || !strings.HasPrefix(token, "adm_") {
+		return false
+	}
+	for _, char := range token[len("adm_"):] {
+		if !strings.ContainsRune(tokenAlphabet, char) {
+			return false
+		}
+	}
+	return true
 }
 
 func ensureWebhookSecrets(cfg *ServerConfig) ([]string, error) {
@@ -1751,16 +2035,63 @@ func isApplicationContainer() bool {
 	if _, err := os.Stat("/run/systemd/system"); err == nil {
 		return false
 	}
-	manager := service.DetectServiceManager()
+	manager := svcmgr.DetectServiceManager()
 	if manager == "systemd" || manager == "openrc" || manager == "runit" || manager == "s6" {
 		return false
 	}
-	return service.IsContainer()
+	return svcmgr.IsContainer()
 }
 
 // Validate validates the configuration. Invalid settings are warned about and
 // replaced with safe defaults; startup is never blocked on config (AI.md PART 12).
 func (c *ServerConfig) Validate() error {
+	if c.Security.Blocklists.Action == "" {
+		c.Security.Blocklists.Action = "reject"
+	}
+	if c.Security.Blocklists.Action != "reject" && c.Security.Blocklists.Action != "drop" {
+		fmt.Printf("WARN: invalid server.security.blocklists.action %q — using reject\n", c.Security.Blocklists.Action)
+		c.Security.Blocklists.Action = "reject"
+	}
+	seenBlocklists := make(map[string]struct{}, len(c.Security.Blocklists.ExtraSources))
+	validBlocklists := make([]BlocklistSourceConfig, 0, len(c.Security.Blocklists.ExtraSources))
+	for _, source := range c.Security.Blocklists.ExtraSources {
+		invalid := ""
+		if !validBlocklistID(source.ID) || source.ID == "firehol_level1" {
+			invalid = fmt.Sprintf("invalid or reserved source id %q", source.ID)
+		}
+		if _, exists := seenBlocklists[source.ID]; exists && invalid == "" {
+			invalid = fmt.Sprintf("duplicate source id %q", source.ID)
+		}
+		if source.Type != "ip" && source.Type != "domain" && invalid == "" {
+			invalid = fmt.Sprintf("source %q type must be ip or domain", source.ID)
+		}
+		u, err := url.Parse(source.URL)
+		if (err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil) && invalid == "" {
+			invalid = fmt.Sprintf("source %q URL must be HTTPS without userinfo", source.ID)
+		}
+		if source.Format != "" && source.Format != "auto" && source.Format != "plain" && source.Format != "cidr" && source.Format != "hosts" && invalid == "" {
+			invalid = fmt.Sprintf("source %q has invalid format %q", source.ID, source.Format)
+		}
+		if (source.Format == "cidr" || source.Format == "hosts") && source.Type != "ip" && invalid == "" {
+			invalid = fmt.Sprintf("source %q format %q requires type ip", source.ID, source.Format)
+		}
+		if invalid != "" {
+			fmt.Printf("WARN: invalid server.security.blocklists.extra_sources entry — ignoring it: %s\n", invalid)
+			continue
+		}
+		seenBlocklists[source.ID] = struct{}{}
+		validBlocklists = append(validBlocklists, source)
+	}
+	c.Security.Blocklists.ExtraSources = validBlocklists
+	remoteDefaults := DefaultLogsConfig().Remote
+	if err := validateRemoteLogs(RemoteLogsConfig{Loki: c.Logs.Remote.Loki}, c.ConfigDir); err != nil {
+		fmt.Printf("WARN: invalid server.logs.remote.loki configuration: %v — using defaults\n", err)
+		c.Logs.Remote.Loki = remoteDefaults.Loki
+	}
+	if err := validateRemoteLogs(RemoteLogsConfig{Syslog: c.Logs.Remote.Syslog}, c.ConfigDir); err != nil {
+		fmt.Printf("WARN: invalid server.logs.remote.syslog configuration: %v — using defaults\n", err)
+		c.Logs.Remote.Syslog = remoteDefaults.Syslog
+	}
 	// Port range — warn and reset to 0 (random assignment on first run) if invalid.
 	if c.Port < 0 || c.Port > 65535 {
 		fmt.Printf("WARN: invalid port %d — resetting to 0 (random assignment)\n", c.Port)
@@ -1829,6 +2160,124 @@ func (c *ServerConfig) Validate() error {
 	}
 
 	return nil
+}
+
+func validateRemoteLogs(cfg RemoteLogsConfig, configDir string) error {
+	if cfg.Loki.Enabled {
+		u, err := url.Parse(cfg.Loki.PushURL)
+		if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil || u.RawQuery != "" || u.Fragment != "" || !strings.HasSuffix(strings.TrimSuffix(u.Path, "/"), "/loki/api/v1/push") {
+			return fmt.Errorf("server.logs.remote.loki.push_url must end in /loki/api/v1/push")
+		}
+		if u.Scheme == "http" {
+			ip := net.ParseIP(u.Hostname())
+			if ip == nil || !ip.IsPrivate() && !ip.IsLoopback() {
+				return fmt.Errorf("server.logs.remote.loki HTTP push URLs must use a private or loopback IP")
+			}
+		}
+		switch cfg.Loki.Auth.Type {
+		case "", "none":
+		case "bearer":
+			if cfg.Loki.Auth.BearerToken == "" {
+				return fmt.Errorf("server.logs.remote.loki.auth.bearer_token is required for bearer auth")
+			}
+		case "basic":
+			if cfg.Loki.Auth.Username == "" || cfg.Loki.Auth.Password == "" {
+				return fmt.Errorf("server.logs.remote.loki.auth.username and password are required for basic auth")
+			}
+		default:
+			return fmt.Errorf("server.logs.remote.loki.auth.type must be none, bearer, or basic")
+		}
+		if cfg.Loki.BatchSize < 0 || cfg.Loki.QueueCapacity < 0 {
+			return fmt.Errorf("server.logs.remote.loki batch_size and queue_capacity must not be negative")
+		}
+		if cfg.Loki.FlushInterval != "" {
+			interval, err := time.ParseDuration(cfg.Loki.FlushInterval)
+			if err != nil || interval <= 0 {
+				return fmt.Errorf("server.logs.remote.loki.flush_interval is invalid")
+			}
+		}
+	}
+	if cfg.Syslog.Enabled {
+		address := strings.TrimSpace(cfg.Syslog.Address)
+		if address == "" {
+			return fmt.Errorf("server.logs.remote.syslog.address is required when enabled")
+		}
+		host, port, splitErr := net.SplitHostPort(address)
+		if splitErr == nil {
+			if host == "" {
+				return fmt.Errorf("server.logs.remote.syslog.address has no host")
+			}
+			if port != "" {
+				portNumber, portErr := strconv.Atoi(port)
+				if portErr != nil || portNumber < 1 || portNumber > 65535 {
+					return fmt.Errorf("server.logs.remote.syslog.address has an invalid port")
+				}
+			}
+		} else if net.ParseIP(strings.Trim(address, "[]")) == nil && strings.Contains(address, ":") {
+			return fmt.Errorf("server.logs.remote.syslog.address is invalid")
+		}
+		if cfg.Syslog.Transport != "" && cfg.Syslog.Transport != "udp" && cfg.Syslog.Transport != "tcp" && cfg.Syslog.Transport != "tls" {
+			return fmt.Errorf("server.logs.remote.syslog.transport must be udp, tcp, or tls")
+		}
+		facilities := map[string]bool{"kern": true, "user": true, "mail": true, "daemon": true, "auth": true, "syslog": true, "lpr": true, "news": true, "uucp": true, "clock": true, "authpriv": true, "ftp": true, "ntp": true, "audit": true, "alert": true, "clock2": true, "local0": true, "local1": true, "local2": true, "local3": true, "local4": true, "local5": true, "local6": true, "local7": true}
+		if cfg.Syslog.Facility != "" && !facilities[strings.ToLower(cfg.Syslog.Facility)] {
+			return fmt.Errorf("server.logs.remote.syslog.facility is invalid")
+		}
+		if cfg.Syslog.QueueCapacity < 0 {
+			return fmt.Errorf("server.logs.remote.syslog.queue_capacity must not be negative")
+		}
+		if (cfg.Syslog.TLS.ClientCertFile == "") != (cfg.Syslog.TLS.ClientKeyFile == "") {
+			return fmt.Errorf("server.logs.remote.syslog TLS client certificate and key must be configured together")
+		}
+		for _, name := range []string{cfg.Syslog.TLS.CAFile, cfg.Syslog.TLS.ClientCertFile, cfg.Syslog.TLS.ClientKeyFile} {
+			clean := filepath.Clean(name)
+			if name != "" && (filepath.IsAbs(name) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator))) {
+				return fmt.Errorf("server.logs.remote.syslog TLS files must be relative to config_dir/ssl")
+			}
+		}
+		sslDir, err := filepath.Abs(filepath.Join(configDir, "ssl"))
+		if err != nil {
+			return fmt.Errorf("resolve server.logs.remote.syslog TLS directory")
+		}
+		for _, name := range []string{cfg.Syslog.TLS.CAFile, cfg.Syslog.TLS.ClientCertFile, cfg.Syslog.TLS.ClientKeyFile} {
+			if name == "" {
+				continue
+			}
+			path := filepath.Join(sslDir, name)
+			realPath, resolveErr := filepath.EvalSymlinks(path)
+			if resolveErr != nil {
+				return fmt.Errorf("server.logs.remote.syslog TLS file %q is unavailable", name)
+			}
+			realDir, dirErr := filepath.EvalSymlinks(sslDir)
+			if dirErr != nil {
+				return fmt.Errorf("server.logs.remote.syslog TLS directory is unavailable")
+			}
+			relative, relErr := filepath.Rel(realDir, realPath)
+			if relErr != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+				return fmt.Errorf("server.logs.remote.syslog TLS files must resolve inside config_dir/ssl")
+			}
+			if name == cfg.Syslog.TLS.ClientKeyFile {
+				info, statErr := os.Stat(realPath)
+				if statErr != nil || info.Mode().Perm() != 0600 {
+					return fmt.Errorf("server.logs.remote.syslog TLS client key must have mode 0600")
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func validBlocklistID(id string) bool {
+	if len(id) < 1 || len(id) > 64 {
+		return false
+	}
+	for i, char := range id {
+		valid := char >= 'a' && char <= 'z' || char >= '0' && char <= '9' || i > 0 && (char == '_' || char == '-')
+		if !valid {
+			return false
+		}
+	}
+	return id[0] >= 'a' && id[0] <= 'z' || id[0] >= '0' && id[0] <= '9'
 }
 
 func parseByteSize(value string) (int64, error) {
@@ -2048,32 +2497,92 @@ func (c *ServerConfig) GetLogDir() string {
 	}
 }
 
-// GetDatabaseConfig returns database configuration from environment and config
+// GetDatabaseConfig returns the saved database configuration and its local path.
 func (c *ServerConfig) GetDatabaseConfig() (driver, url, path string) {
-	// Check DATABASE_URL first (for libsql/Turso remote)
-	if dbURL := os.Getenv("DATABASE_URL"); dbURL != "" {
-		driver = os.Getenv("DATABASE_DRIVER")
-		if driver == "" {
-			// A remote URL implies libsql/Turso, not embedded sqlite
-			driver = "libsql"
-		}
-		return driver, dbURL, ""
-	}
-
-	// Check config values
 	if c.Database.URL != "" {
-		driver = c.Database.Driver
-		if driver == "" {
-			// A remote URL implies libsql/Turso, not embedded sqlite
-			driver = "libsql"
-		}
-		return driver, c.Database.URL, ""
+		return databaseConnection(c.Database.Driver, c.Database.URL, c.GetDatabaseDir())
 	}
-
 	// Default to SQLite
 	driver = "sqlite"
 	path = c.GetDatabaseDir()
 	return driver, "", path
+}
+
+func databaseUsesLibSQL(configuredDriver, connectionURL string) bool {
+	driver := strings.ToLower(strings.TrimSpace(configuredDriver))
+	if driver == "libsql" || driver == "turso" {
+		return true
+	}
+	parsed, err := url.Parse(connectionURL)
+	if err != nil {
+		return false
+	}
+	switch strings.ToLower(parsed.Scheme) {
+	case "libsql", "http", "https":
+		return true
+	default:
+		return false
+	}
+}
+
+func isWindowsDatabasePath(value string) bool {
+	return len(value) >= 3 && ((value[0] >= 'A' && value[0] <= 'Z') || (value[0] >= 'a' && value[0] <= 'z')) && value[1] == ':' && (value[2] == '\\' || value[2] == '/')
+}
+
+func databaseConnection(configuredDriver, connectionURL, defaultDir string) (string, string, string) {
+	configuredDriver = strings.ToLower(strings.TrimSpace(configuredDriver))
+	if isWindowsDatabasePath(connectionURL) {
+		return "sqlite", "", filepath.Dir(filepath.Clean(connectionURL))
+	}
+	parsed, parseErr := url.Parse(connectionURL)
+	if parseErr != nil {
+		logDatabaseConfigWarning("invalid-url", "ERROR: server.database.url is invalid; use the documented URL form")
+		return "invalid", connectionURL, ""
+	}
+	if parsed != nil {
+		switch strings.ToLower(parsed.Scheme) {
+		case "libsql", "https", "http":
+			if configuredDriver != "" && configuredDriver != "libsql" && configuredDriver != "turso" {
+				logDatabaseConfigWarning("driver-mismatch", "WARN: database URL scheme selects libsql; ignoring the configured driver")
+			}
+			return "libsql", connectionURL, ""
+		case "file", "sqlite", "sqlite3", "sqlite2":
+			filePath := parsed.Path
+			if filePath == "" {
+				filePath = strings.TrimPrefix(connectionURL, parsed.Scheme+":")
+			}
+			return "sqlite", "", filepath.Dir(filepath.Clean(filePath))
+		default:
+			if parsed.Scheme != "" {
+				logDatabaseConfigWarning("invalid-url", "ERROR: server.database.url uses an unsupported scheme; use the documented URL form")
+				return "invalid", connectionURL, ""
+			}
+		}
+	}
+	if configuredDriver == "libsql" || configuredDriver == "turso" {
+		return "libsql", connectionURL, ""
+	}
+	if configuredDriver != "" && configuredDriver != "sqlite" && configuredDriver != "sqlite3" && configuredDriver != "sqlite2" {
+		logDatabaseConfigWarning("invalid-driver", "ERROR: server.database.driver is unsupported")
+		return "invalid", connectionURL, ""
+	}
+	value := strings.ToLower(strings.TrimSpace(connectionURL))
+	connectionStringKeys := []string{"server=", "host=", "data source=", "database=", "user=", "uid=", "password=", "port="}
+	connectionString := strings.Contains(value, ";")
+	for _, key := range connectionStringKeys {
+		if strings.HasPrefix(value, key) {
+			connectionString = true
+			break
+		}
+	}
+	if connectionString {
+		logDatabaseConfigWarning("invalid-url", "ERROR: server.database.url must use the documented URL form")
+		return "invalid", connectionURL, ""
+	}
+	if parsed == nil || parsed.Scheme == "" {
+		return "sqlite", "", filepath.Dir(filepath.Clean(connectionURL))
+	}
+	return "sqlite", "", defaultDir
 }
 
 // IsContainer detects if running in a container (Docker, LXC, Kubernetes).

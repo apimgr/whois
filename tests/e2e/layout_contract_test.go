@@ -115,6 +115,16 @@ func TestTier3LayoutContractRegisteredPages(t *testing.T) {
 		t.Fatal("E2E operator token is empty")
 	}
 	pages := publicPageRoutes(t, base, token)
+	contactPageIncluded := false
+	for _, page := range pages {
+		if page == "/server/contact" {
+			contactPageIncluded = true
+			break
+		}
+	}
+	if !contactPageIncluded {
+		t.Fatal("contact form is missing from the registered-page accessibility scan")
+	}
 	if pageFilter := os.Getenv("E2E_PAGE"); pageFilter != "" {
 		filtered := pages[:0]
 		for _, page := range pages {

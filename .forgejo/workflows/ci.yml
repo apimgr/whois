@@ -62,6 +62,9 @@ jobs:
             /usr/local/share/go/cache
             /usr/local/share/go/pkg/mod
           key: ${{ runner.os }}-caswhois-go-${{ hashFiles('go.sum') }}
+      - name: Check generated GraphQL schema
+        run: go run ./src/tools/graphql-schema -check
+        run: go run ./src/tools/openapi-schema -check
       - name: Run tests and enforce coverage
         env:
           REPO_OWNER: ${{ forgejo.repository_owner }}
@@ -221,6 +224,9 @@ jobs:
           else
             echo "OFFICIAL_SITE=" >> "$FORGEJO_ENV"
           fi
+      - name: Check generated GraphQL schema
+        run: go run ./src/tools/graphql-schema -check
+        run: go run ./src/tools/openapi-schema -check
       - name: Build server
         env:
           GOOS: ${{ matrix.goos }}

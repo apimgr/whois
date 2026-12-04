@@ -176,7 +176,7 @@ func TestReadStatusServerSettingsUsesDropInOverrides(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "server.yml"), []byte("server:\n  port: 8080,8443\n  api_version: v1\n  baseurl: /root\n  data_dir: /base/data\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	dropinDir := filepath.Join(dir, "yaml.d")
+	dropinDir := filepath.Join(dir, "server.d")
 	if err := os.MkdirAll(dropinDir, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +209,7 @@ func TestSwitchUpdateChannel_InvalidChannel(t *testing.T) {
 
 func TestSwitchUpdateChannel_ValidChannels(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("CASWHOIS_CONFIG_DIR", dir)
+	t.Setenv("CONFIG_DIR", dir)
 
 	// SetUpdateChannel requires an existing server.yml to update
 	configFile := filepath.Join(dir, "server.yml")
@@ -765,7 +765,7 @@ func TestSwitchUpdateChannel_Invalid(t *testing.T) {
 // The config dir is a temp dir, so SetUpdateChannel should write a config file.
 func TestSwitchUpdateChannel_Stable(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("CASWHOIS_CONFIG_DIR", dir)
+	t.Setenv("CONFIG_DIR", dir)
 	err := switchUpdateChannel("stable", "caswhois")
 	if err != nil {
 		t.Logf("switchUpdateChannel(stable) = %v (non-fatal in test env)", err)
@@ -775,7 +775,7 @@ func TestSwitchUpdateChannel_Stable(t *testing.T) {
 // TestSwitchUpdateChannel_Beta verifies the "beta" channel path.
 func TestSwitchUpdateChannel_Beta(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("CASWHOIS_CONFIG_DIR", dir)
+	t.Setenv("CONFIG_DIR", dir)
 	err := switchUpdateChannel("beta", "caswhois")
 	if err != nil {
 		t.Logf("switchUpdateChannel(beta) = %v (non-fatal in test env)", err)
@@ -785,7 +785,7 @@ func TestSwitchUpdateChannel_Beta(t *testing.T) {
 // TestSwitchUpdateChannel_Daily verifies the "daily" channel path.
 func TestSwitchUpdateChannel_Daily(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("CASWHOIS_CONFIG_DIR", dir)
+	t.Setenv("CONFIG_DIR", dir)
 	err := switchUpdateChannel("daily", "caswhois")
 	if err != nil {
 		t.Logf("switchUpdateChannel(daily) = %v (non-fatal in test env)", err)

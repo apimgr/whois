@@ -317,8 +317,8 @@ func TestLocaleDateAndTimeFormatting(t *testing.T) {
 	if got := FormatDate(instant, "en", eastern); got != "01/05/2026" {
 		t.Errorf("FormatDate() = %q, want 01/05/2026", got)
 	}
-	if got := FormatTimeInZone(instant, "ar", "America/New_York"); !strings.Contains(got, "٩:٠٣ ص") {
-		t.Errorf("Arabic FormatTime() = %q, want localized 9:03 AM", got)
+	if got := FormatTimeInZone(instant, "en", "America/New_York"); got != "January 05, 2026 at 09:03:07 EST" {
+		t.Errorf("FormatTimeInZone() = %q, want localized full timestamp", got)
 	}
 	t.Setenv("TZ", "Asia/Tokyo")
 	request := httptest.NewRequest("GET", "http://example.onion/", nil)

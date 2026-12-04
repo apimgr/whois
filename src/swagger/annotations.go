@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -30,6 +31,7 @@ type Route struct {
 	DebugOnly     bool
 	Request       any
 	Response      any
+	ResponseData  any
 	Primary       string
 	Message       string
 	Binary        string
@@ -120,7 +122,7 @@ func routePatternMatches(pattern, path string) bool {
 func BuildSpecFromRoutes(baseURL, version, apiBase string, routes []Route) OpenAPISpec {
 	paths := make(map[string]PathItem)
 	for _, route := range routes {
-		if route.Internal || route.Auth == "service" || !strings.HasPrefix(route.Path, "/api/") {
+		if route.Internal || route.Auth == "service" || (!strings.HasPrefix(route.Path, "/api/") && route.Path != "/mcp") {
 			continue
 		}
 		path := configuredAPIPath(route.Path, apiBase)
@@ -133,7 +135,13 @@ func BuildSpecFromRoutes(baseURL, version, apiBase string, routes []Route) OpenA
 		if status == http.StatusCreated {
 			description = "Resource created"
 		}
-		response := Response{Description: description, Content: map[string]MediaType{"application/json": {Schema: schemaFor(route.Response)}}}
+		mediaType := "application/json"
+		schema := responseSchema(route)
+		if route.Binary != "" {
+			mediaType = route.Binary
+			schema = Schema{Type: "string", Format: "binary"}
+		}
+		response := Response{Description: description, Content: map[string]MediaType{mediaType: {Schema: schema}}}
 		operation := &Operation{Summary: route.Summary, OperationID: route.OperationID, Responses: map[string]Response{strconv.Itoa(status): response}}
 		if route.Auth == "owner" || route.Auth == "token" || route.Auth == "operator" {
 			operation.Security = []SecurityReq{{"bearerAuth": {}}}
@@ -146,7 +154,13 @@ func BuildSpecFromRoutes(baseURL, version, apiBase string, routes []Route) OpenA
 		}
 		if route.Request != nil && route.Method == http.MethodGet {
 			requestSchema := schemaFor(route.Request)
-			for name, schema := range requestSchema.Properties {
+			names := make([]string, 0, len(requestSchema.Properties))
+			for name := range requestSchema.Properties {
+				names = append(names, name)
+			}
+			sort.Strings(names)
+			for _, name := range names {
+				schema := requestSchema.Properties[name]
 				required := false
 				for _, requiredName := range requestSchema.Required {
 					if requiredName == name {
@@ -165,11 +179,23 @@ func BuildSpecFromRoutes(baseURL, version, apiBase string, routes []Route) OpenA
 	components := Components{SecuritySchemes: map[string]SecurityScheme{"bearerAuth": {Type: "http", Scheme: "bearer", BearerFormat: "token", Description: "Bearer token"}}}
 	return OpenAPISpec{
 		OpenAPI:    "3.0.3",
-		Info:       OpenAPIInfo{Title: "caswhois API", Description: "WHOIS lookup service with domain, IP, and ASN queries. Supports RDAP-first with WHOIS fallback.", Version: version},
+		Info:       OpenAPIInfo{Title: "caswhois API", Description: "WHOIS lookup service with domain, IP, and ASN queries. Supports RDAP-first with WHOIS fallback.", Version: version, License: OpenAPILicense{Name: "MIT"}},
 		Servers:    []OpenAPIServer{{URL: baseURL, Description: "Current server"}},
 		Paths:      paths,
 		Components: components,
 	}
+}
+
+func responseSchema(route Route) Schema {
+	schema := schemaFor(route.Response)
+	if route.ResponseData == nil {
+		return schema
+	}
+	if schema.Properties == nil {
+		schema.Properties = make(map[string]Schema)
+	}
+	schema.Properties["data"] = schemaFor(route.ResponseData)
+	return schema
 }
 
 func configuredAPIPath(path, apiBase string) string {
@@ -178,7 +204,13 @@ func configuredAPIPath(path, apiBase string) string {
 	}
 	rest := strings.TrimPrefix(path, "/api/")
 	versionEnd := strings.IndexByte(rest, '/')
-	if versionEnd < 0 || !strings.HasPrefix(rest[:versionEnd], "v") {
+	if versionEnd < 0 {
+		if strings.HasPrefix(rest, "v") {
+			return strings.TrimRight(apiBase, "/")
+		}
+		return path
+	}
+	if !strings.HasPrefix(rest[:versionEnd], "v") {
 		return path
 	}
 	return strings.TrimRight(apiBase, "/") + rest[versionEnd:]
@@ -199,13 +231,28 @@ func (p *PathItem) setOperation(method string, operation *Operation) {
 	}
 }
 
+func SchemaFor(value any) Schema {
+	return schemaFor(value)
+}
+
 func schemaFor(value any) Schema {
 	if value == nil {
 		return Schema{Type: "object", Properties: map[string]Schema{}}
 	}
-	typeOf := reflect.TypeOf(value)
+	return schemaForType(reflect.TypeOf(value), make(map[reflect.Type]bool))
+}
+
+func schemaForType(typeOf reflect.Type, active map[reflect.Type]bool) Schema {
 	for typeOf.Kind() == reflect.Pointer {
 		typeOf = typeOf.Elem()
+	}
+	if active[typeOf] {
+		return Schema{Type: "object"}
+	}
+	active[typeOf] = true
+	defer delete(active, typeOf)
+	if typeOf.PkgPath() == "time" && typeOf.Name() == "Time" {
+		return Schema{Type: "string", Format: "date-time"}
 	}
 	switch typeOf.Kind() {
 	case reflect.Struct:
@@ -224,16 +271,21 @@ func schemaFor(value any) Schema {
 			if name == "" {
 				name = field.Name
 			}
-			properties[name] = schemaFor(reflect.New(field.Type).Elem().Interface())
+			properties[name] = schemaForType(field.Type, active)
 			if !strings.Contains(tag, "omitempty") {
 				required = append(required, name)
 			}
 		}
 		return Schema{Type: "object", Properties: properties, Required: required}
 	case reflect.Slice, reflect.Array:
-		return Schema{Type: "array", Items: refSchema(typeOf.Elem())}
+		items := schemaForType(typeOf.Elem(), active)
+		return Schema{Type: "array", Items: &items}
 	case reflect.Map:
-		return Schema{Type: "object"}
+		valueSchema := Schema{}
+		if typeOf.Elem().Kind() != reflect.Interface {
+			valueSchema = schemaForType(typeOf.Elem(), active)
+		}
+		return Schema{Type: "object", AdditionalProperties: &valueSchema}
 	case reflect.Bool:
 		return Schema{Type: "boolean"}
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64, reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
@@ -245,10 +297,4 @@ func schemaFor(value any) Schema {
 	default:
 		return Schema{Type: "object"}
 	}
-}
-
-func refSchema(typeOf reflect.Type) *Schema {
-	value := reflect.New(typeOf).Elem().Interface()
-	schema := schemaFor(value)
-	return &schema
 }

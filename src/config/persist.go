@@ -6,22 +6,139 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 )
 
-const serverHeader = "# This node only: listen, identity, database, cache, ssl. The rest is in yaml.d/ and credentials are in secrets.yml.\n"
+const serverHeader = "# Base configuration. Files in server.d/ override it, credentials are in secrets.yml; see docs/configuration.md.\n"
 
-var areaForServerKey = map[string]string{
-	"branding": "branding", "seo": "branding", "cors": "web", "csrf": "web", "url_detection": "web", "compression": "web", "healthz": "web", "i18n": "web",
-	"pages": "pages", "contact": "contact", "privacy": "privacy", "compliance": "privacy", "tracking": "privacy",
-	"security": "security", "rate_limit": "security", "geoip": "security", "limits": "security", "tokens": "security",
-	"logs": "logs", "metrics": "metrics", "notifications": "notifications", "tor": "tor", "i2p": "i2p",
-	"maintenance": "maintenance", "scheduler": "maintenance", "update": "maintenance", "auto_update": "maintenance", "backup": "maintenance", "restore": "maintenance",
+func secureConfigSource(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("must be a regular file")
+	}
+	if info.Mode().Perm() == 0600 {
+		return nil
+	}
+	if err := os.Chmod(path, 0600); err == nil {
+		return nil
+	} else if info.Mode().Perm()&0022 != 0 {
+		return fmt.Errorf("group or world writable file cannot be secured")
+	}
+	fmt.Printf("WARNING: using read-only configuration file with existing permissions %s\n", path)
+	return nil
 }
 
-var nodeServerKeys = map[string]bool{"port": true, "address": true, "fqdn": true, "mode": true, "api_version": true, "baseurl": true, "pidfile": true, "daemonize": true, "debug": true, "database": true, "cache": true, "ssl": true, "trusted_proxies": true}
+// SetConfigValue persists one value in the file that currently supplies it.
+func SetConfigValue(configDir, dottedPath string, value any) error {
+	if configDir == "" || dottedPath == "" {
+		return fmt.Errorf("config directory and setting path are required")
+	}
+	parts := strings.Split(dottedPath, ".")
+	target := filepath.Join(configDir, "server.yml")
+	if isSecretPath(dottedPath) || (strings.HasSuffix(dottedPath, ".url") && urlHasCredentials(value)) {
+		target = filepath.Join(configDir, "secrets.yml")
+	} else {
+		paths := []string{target}
+		dropDir := configDropinDirectory(configDir)
+		if entries, err := os.ReadDir(dropDir); err == nil {
+			for _, entry := range entries {
+				if entry.Type().IsRegular() && (strings.HasSuffix(entry.Name(), ".yml") || strings.HasSuffix(entry.Name(), ".yaml")) {
+					paths = append(paths, filepath.Join(dropDir, entry.Name()))
+				}
+			}
+			sort.Strings(paths[1:])
+		} else if !os.IsNotExist(err) {
+			return err
+		}
+		for _, path := range paths {
+			data, err := os.ReadFile(path)
+			if err != nil {
+				if os.IsNotExist(err) {
+					continue
+				}
+				return err
+			}
+			var doc map[string]any
+			if yaml.Unmarshal(data, &doc) == nil && pathExists(doc, parts) {
+				target = path
+			}
+		}
+	}
+	var root yaml.Node
+	if data, err := os.ReadFile(target); err == nil {
+		if err := yaml.Unmarshal(data, &root); err != nil {
+			return fmt.Errorf("parse %s: %w", target, err)
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if len(root.Content) == 0 {
+		root.Content = []*yaml.Node{{Kind: yaml.MappingNode, Tag: "!!map"}}
+	}
+	encoded, err := yaml.Marshal(value)
+	if err != nil {
+		return err
+	}
+	var valueNode yaml.Node
+	if err := yaml.Unmarshal(encoded, &valueNode); err != nil || len(valueNode.Content) == 0 {
+		return fmt.Errorf("encode configuration value")
+	}
+	if err := setYAMLNodePath(root.Content[0], parts, valueNode.Content[0]); err != nil {
+		return err
+	}
+	data, err := yaml.Marshal(&root)
+	if err != nil {
+		return err
+	}
+	return atomicPrivateWrite(target, data)
+}
+
+func isSecretPath(path string) bool {
+	for _, suffix := range []string{"server.token", "server.security.encryption_key", "server.security.encryption_key_version", "server.notifications.email.smtp.password", "server.cache.password", "server.database.token", "server.pages.contact.captcha_secret_key", "server.ssl.letsencrypt.dns_credentials", "data.cve.api_key", "server.backup.encryption_password"} {
+		if path == suffix {
+			return true
+		}
+	}
+	return strings.Contains(path, ".webhooks.") || strings.Contains(path, ".metrics.auth.tokens.") || strings.Contains(path, ".logs.remote.loki.auth.")
+}
+
+func setYAMLNodePath(node *yaml.Node, path []string, value *yaml.Node) error {
+	if node.Kind != yaml.MappingNode {
+		return fmt.Errorf("configuration path parent is not a mapping")
+	}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		if node.Content[i].Value != path[0] {
+			continue
+		}
+		if len(path) == 1 {
+			value.HeadComment = node.Content[i+1].HeadComment
+			value.LineComment = node.Content[i+1].LineComment
+			node.Content[i+1] = value
+			return nil
+		}
+		return setYAMLNodePath(node.Content[i+1], path[1:], value)
+	}
+	key := &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: path[0]}
+	if len(path) == 1 {
+		node.Content = append(node.Content, key, value)
+		return nil
+	}
+	child := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+	if err := setYAMLNodePath(child, path[1:], value); err != nil {
+		return err
+	}
+	node.Content = append(node.Content, key, child)
+	return nil
+}
 
 func (c *ServerConfig) Save(configDir string) error {
 	if configDir == "" {
@@ -33,111 +150,38 @@ func (c *ServerConfig) Save(configDir string) error {
 	if err := secureConfigDir(configDir); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Join(configDir, "yaml.d"), 0700); err != nil {
-		return err
-	}
-	_ = os.Chmod(filepath.Join(configDir, "yaml.d"), 0700)
-	serverData, err := marshalNodeConfig(c)
+	data, fullSecrets, err := marshalServerConfig(c)
 	if err != nil {
 		return err
 	}
-	cf := ConfigFile{Server: *c, Web: c.Web, CLI: c.CLI}
-	b, err := yaml.Marshal(cf)
-	if err != nil {
-		return err
-	}
-	var doc map[string]any
-	if err = yaml.Unmarshal(b, &doc); err != nil {
-		return err
-	}
-	fullSecrets := extractSecrets(doc)
 	if len(fullSecrets) > 0 {
 		if err = writeSecretMap(filepath.Join(configDir, "secrets.yml"), fullSecrets); err != nil {
 			return err
 		}
 	}
-	stripSecrets(doc)
-	server, _ := doc["server"].(map[string]any)
-	web, _ := doc["web"].(map[string]any)
-	areas := map[string]map[string]any{}
-	for key, value := range server {
-		if nodeServerKeys[key] {
-			continue
-		}
-		area := areaForServerKey[key]
-		if area == "" {
-			area = "app"
-		}
-		if areas[area] == nil {
-			areas[area] = map[string]any{}
-		}
-		areas[area]["server"] = ensureMap(areas[area]["server"])
-		areas[area]["server"].(map[string]any)[key] = value
-	}
-	if len(web) > 0 {
-		ui, hasUI := web["ui"]
-		delete(web, "ui")
-		if len(web) > 0 {
-			if areas["web"] == nil {
-				areas["web"] = map[string]any{}
-			}
-			areas["web"]["web"] = web
-		}
-		if hasUI {
-			if areas["branding"] == nil {
-				areas["branding"] = map[string]any{}
-			}
-			areas["branding"]["web"] = map[string]any{"ui": ui}
-		}
-	}
-	cli, _ := doc["cli"].(map[string]any)
-	if len(cli) > 0 {
-		if areas["maintenance"] == nil {
-			areas["maintenance"] = map[string]any{}
-		}
-		areas["maintenance"]["cli"] = cli
-	}
-	for area, body := range areas {
-		data, e := yaml.Marshal(body)
-		if e != nil {
-			return e
-		}
-		if e = atomicPrivateWrite(filepath.Join(configDir, "yaml.d", area+".yml"), data); e != nil {
-			return e
-		}
-	}
-	return atomicPrivateWrite(filepath.Join(configDir, "server.yml"), serverData)
+	return atomicPrivateWrite(filepath.Join(configDir, "server.yml"), data)
 }
 
-func marshalNodeConfig(c *ServerConfig) ([]byte, error) {
-	copy := *c
-	copy.ServerToken = ""
-	copy.Security.EncryptionKey = ""
-	copy.Pages.Contact.CaptchaSecretKey = ""
-	copy.Metrics.Auth.Tokens = MetricsTokens{}
-	b, err := yaml.Marshal(ConfigFile{Server: copy})
+func marshalServerConfig(c *ServerConfig) ([]byte, map[string]any, error) {
+	b, err := yaml.Marshal(ConfigFile{Server: *c, Web: c.Web, CLI: c.CLI})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var doc map[string]any
 	if err = yaml.Unmarshal(b, &doc); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	server, _ := doc["server"].(map[string]any)
+	secrets := extractSecrets(doc)
+	stripSecrets(doc)
 	if c.HTTPPort > 0 && c.HTTPSPort > 0 {
+		server, _ := doc["server"].(map[string]any)
 		server["port"] = fmt.Sprintf("%d,%d", c.HTTPPort, c.HTTPSPort)
 	}
-	node := map[string]any{}
-	for k, v := range server {
-		if nodeServerKeys[k] {
-			node[k] = v
-		}
-	}
-	body, err := yaml.Marshal(map[string]any{"server": node})
+	body, err := yaml.Marshal(doc)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return append([]byte(serverHeader), body...), nil
+	return append([]byte(serverHeader), body...), secrets, nil
 }
 
 func (c *ServerConfig) SaveSecrets(configDir string) error {
@@ -200,7 +244,8 @@ func extractSecrets(node map[string]any) map[string]any {
 				}
 				continue
 			}
-			secret := secretKeys[k] || strings.Contains(prefix, ".webhooks") || strings.Contains(prefix, ".metrics.auth.tokens") || (k == "url" && urlHasCredentials(v))
+			remoteLokiAuth := strings.Contains(prefix, ".logs.remote.loki.auth") && (k == "bearer_token" || k == "username" || k == "password")
+			secret := secretKeys[k] || remoteLokiAuth || strings.Contains(prefix, ".webhooks") || strings.Contains(prefix, ".metrics.auth.tokens") || (k == "url" && urlHasCredentials(v))
 			if secret {
 				dst[k] = v
 			}
@@ -260,189 +305,79 @@ func atomicPrivateWrite(path string, data []byte) error {
 }
 
 func migrateConfigLayout(configDir string) error {
-	path := filepath.Join(configDir, "server.yml")
-	original, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	var doc map[string]any
-	if err = yaml.Unmarshal(original, &doc); err != nil {
-		return nil
-	}
-	legacyChanged := migrateLegacyKeys(doc)
-	server, _ := doc["server"].(map[string]any)
-	web, _ := doc["web"].(map[string]any)
-	if server == nil {
-		server = map[string]any{}
-	}
-	secretValues := extractSecrets(doc)
-	drop := filepath.Join(configDir, "yaml.d")
-	dropEntries, _ := os.ReadDir(drop)
-	dropUpdates := map[string][]byte{}
-	for _, entry := range dropEntries {
-		name := entry.Name()
-		if strings.HasPrefix(name, ".") || (!strings.HasSuffix(name, ".yml") && !strings.HasSuffix(name, ".yaml")) || strings.HasSuffix(name, ".bak") || strings.HasSuffix(name, ".orig") || strings.HasSuffix(name, "~") {
-			continue
+	drop := configDropinDirectory(configDir)
+	paths := []string{filepath.Join(configDir, "server.yml")}
+	entries, err := os.ReadDir(drop)
+	if err == nil {
+		root, rootErr := filepath.EvalSymlinks(drop)
+		if rootErr != nil {
+			return fmt.Errorf("resolve config drop-in directory: %w", rootErr)
 		}
-		p := filepath.Join(drop, name)
-		info, e := os.Lstat(p)
-		if e != nil {
-			continue
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			real, e := filepath.EvalSymlinks(p)
-			base, _ := filepath.EvalSymlinks(drop)
-			if e != nil || base == "" || (real != base && !strings.HasPrefix(real, base+string(filepath.Separator))) {
+		for _, entry := range entries {
+			name := entry.Name()
+			if strings.HasPrefix(name, ".") || (!strings.HasSuffix(name, ".yml") && !strings.HasSuffix(name, ".yaml")) || strings.HasSuffix(name, ".bak") || strings.HasSuffix(name, ".orig") || strings.HasSuffix(name, "~") {
 				continue
 			}
+			path := filepath.Join(drop, name)
+			info, statErr := os.Lstat(path)
+			if statErr != nil || !info.Mode().IsRegular() {
+				if statErr == nil && info.Mode()&os.ModeSymlink != 0 {
+					real, resolveErr := filepath.EvalSymlinks(path)
+					if resolveErr != nil || (real != root && !strings.HasPrefix(real, root+string(filepath.Separator))) {
+						continue
+					}
+					info, statErr = os.Stat(path)
+				}
+				if statErr != nil || !info.Mode().IsRegular() {
+					continue
+				}
+			}
+			paths = append(paths, path)
 		}
-		data, e := os.ReadFile(p)
-		if e != nil {
-			continue
-		}
-		var area map[string]any
-		if yaml.Unmarshal(data, &area) != nil {
-			continue
-		}
-		found := extractSecrets(area)
-		if len(found) == 0 {
-			continue
-		}
-		mergeConfigMaps(secretValues, found)
-		stripSecrets(area)
-		rewritten, e := yaml.Marshal(area)
-		if e != nil {
-			return e
-		}
-		dropUpdates[p] = rewritten
+	} else if !os.IsNotExist(err) {
+		return err
 	}
-	if len(secretValues) > 0 {
+	secrets := map[string]any{}
+	for index, path := range paths {
+		original, readErr := os.ReadFile(path)
+		if os.IsNotExist(readErr) {
+			continue
+		}
+		if readErr != nil {
+			return readErr
+		}
+		var doc map[string]any
+		if yaml.Unmarshal(original, &doc) != nil || doc == nil {
+			continue
+		}
+		changed := migrateLegacyKeys(doc)
+		found := extractSecrets(doc)
+		if len(found) > 0 {
+			mergeConfigMaps(secrets, found)
+			stripSecrets(doc)
+			changed = true
+		}
+		if !changed {
+			continue
+		}
 		if err := atomicPrivateWrite(path+".bak", original); err != nil {
 			return err
 		}
-		if err := writeSecretMap(filepath.Join(configDir, "secrets.yml"), secretValues); err != nil {
-			return err
+		rewritten, marshalErr := yaml.Marshal(doc)
+		if marshalErr != nil {
+			return marshalErr
 		}
-		stripSecrets(doc)
-		server, _ = doc["server"].(map[string]any)
-		if server == nil {
-			server = map[string]any{}
+		if index == 0 {
+			rewritten = append([]byte(serverHeader), rewritten...)
 		}
-	}
-	moveServer := map[string]any{}
-	moveTop := map[string]map[string]any{}
-	moveWeb := map[string]any{}
-	changed := false
-	for key, value := range server {
-		if nodeServerKeys[key] {
-			continue
-		}
-		area := areaForServerKey[key]
-		if area == "" {
-			area = "app"
-		}
-		moveServer[area] = ensureMap(moveServer[area])
-		moveServer[area].(map[string]any)[key] = value
-		delete(server, key)
-		changed = true
-	}
-	for key, value := range doc {
-		if key == "server" || key == "web" {
-			continue
-		}
-		area := "app"
-		if key == "tor" {
-			area = "tor"
-		}
-		if key == "cli" {
-			area = "maintenance"
-		}
-		if key == "data" {
-			area = "security"
-		}
-		moveTop[area] = ensureMap(moveTop[area])
-		moveTop[area][key] = value
-		delete(doc, key)
-		changed = true
-	}
-	if len(web) > 0 {
-		moveWeb = web
-		delete(doc, "web")
-		changed = true
-	}
-	if !changed && len(secretValues) == 0 && !legacyChanged {
-		return nil
-	}
-	if err := atomicPrivateWrite(path+".bak", original); err != nil {
-		return err
-	}
-	areaDocs := map[string]map[string]any{}
-	for area, section := range moveServer {
-		areaDocs[area] = map[string]any{"server": section}
-	}
-	for area, top := range moveTop {
-		if areaDocs[area] == nil {
-			areaDocs[area] = map[string]any{}
-		}
-		for key, value := range top {
-			areaDocs[area][key] = value
-		}
-	}
-	if len(moveWeb) > 0 {
-		branding := map[string]any{}
-		if ui, ok := moveWeb["ui"]; ok {
-			branding["web"] = map[string]any{"ui": ui}
-			delete(moveWeb, "ui")
-		}
-		if len(moveWeb) > 0 {
-			areaDocs["web"] = map[string]any{"web": moveWeb}
-		}
-		if len(branding) > 0 {
-			if areaDocs["branding"] == nil {
-				areaDocs["branding"] = map[string]any{}
-			}
-			for k, v := range branding {
-				areaDocs["branding"][k] = v
-			}
-		}
-	}
-	if err := os.MkdirAll(drop, 0700); err != nil {
-		return err
-	}
-	_ = os.Chmod(drop, 0700)
-	for p, data := range dropUpdates {
-		if err := atomicPrivateWrite(p, data); err != nil {
+		if err := atomicPrivateWrite(path, rewritten); err != nil {
 			return err
 		}
 	}
-	for area, moved := range areaDocs {
-		p := filepath.Join(drop, area+".yml")
-		var old map[string]any
-		if b, e := os.ReadFile(p); e == nil {
-			_ = yaml.Unmarshal(b, &old)
-		}
-		if old == nil {
-			old = map[string]any{}
-		}
-		mergeConfigMaps(moved, old)
-		b, e := yaml.Marshal(moved)
-		if e != nil {
-			return e
-		}
-		if e = atomicPrivateWrite(p, b); e != nil {
-			return e
-		}
+	if len(secrets) > 0 {
+		return writeSecretMap(filepath.Join(configDir, "secrets.yml"), secrets)
 	}
-	if len(server) == 0 {
-		delete(doc, "server")
-	} else {
-		doc["server"] = server
-	}
-	rewritten, e := yaml.Marshal(doc)
-	if e != nil {
-		return e
-	}
-	return atomicPrivateWrite(path, append([]byte(serverHeader), rewritten...))
+	return nil
 }
 
 func stripSecrets(node map[string]any) {

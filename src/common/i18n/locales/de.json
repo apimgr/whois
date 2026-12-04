@@ -90,7 +90,14 @@
     "error": "Fehler",
     "starting": "Beginnt",
     "unavailable": "Nicht verfügbar",
-    "disabled": "Deaktiviert"
+    "disabled": "Deaktiviert",
+    "reason": "Grund",
+    "since": "Seit",
+    "recovery": "Wiederherstellung",
+    "attempts": "Versuche",
+    "last_attempt": "Letzter Versuch",
+    "next_attempt": "Nächster Versuch",
+    "exhausted": "Wiederherstellungsversuche ausgeschöpft"
   },
   "whois": {
     "title": "WHOIS-Abfrage",
@@ -114,11 +121,14 @@
     "error_network": "Netzwerkfehler:"
   },
   "pwa": {
-    "update_available": "Update verfügbar",
-    "update_action": "Aktualisieren",
     "offline_title": "Du bist offline",
     "offline_message": "Diese Seite erfordert eine Netzwerkverbindung. Überprüfe deine Verbindung und versuche es erneut.",
     "offline_retry": "Wiederholen"
+  },
+  "update": {
+    "available": "Eine neue Version ist verfügbar",
+    "now": "Jetzt aktualisieren",
+    "later": "Später"
   },
   "errors": {
     "bad_request": "Ungültige Anfrage",
@@ -439,6 +449,16 @@
     }
   },
   "help": {
+    "install_heading": "App installieren",
+    "install_why": "Öffne caswhois in einem eigenen Fenster, füge eine Verknüpfung oder ein Startbildschirm-Symbol hinzu und rufe bereits vom Browser gespeicherte Seiten offline auf.",
+    "install_not": "Bei der Installation wird kein Konto erstellt und es werden keine Berechtigungen angefordert. Ein App-Store wird nicht verwendet. Entferne die App über die übliche Deinstallationsfunktion deines Browsers oder Systems.",
+    "install_how": "So installierst du die App",
+    "install_chrome_edge": "Chrome und Edge: Verwende das Installationssymbol in der Adressleiste oder wähle im Browsermenü „Installieren“.",
+    "install_ios": "Safari auf iPhone oder iPad: Öffne „Teilen“ und wähle „Zum Home-Bildschirm“.",
+    "install_safari_macos": "Safari unter macOS: Wähle „Ablage“ und dann „Zum Dock hinzufügen“.",
+    "install_firefox_android": "Firefox unter Android: Öffne das Menü und wähle „Installieren“.",
+    "install_firefox_desktop": "Firefox auf dem Desktop unterstützt die Installation dieser App nicht.",
+    "install_button": "Installieren",
     "title": "Hilfe",
     "i2p_heading": "I2P-Eepsite",
     "i2p_intro": "Dieser Dienst ist auch über das I2P-Netzwerk erreichbar unter:",

@@ -13,13 +13,12 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
-	"os/signal"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -28,12 +27,16 @@ import (
 	"github.com/apimgr/whois/src/common/i18n"
 	"github.com/apimgr/whois/src/config"
 	"github.com/apimgr/whois/src/db"
+	"github.com/apimgr/whois/src/email"
 	"github.com/apimgr/whois/src/logger"
 	appmode "github.com/apimgr/whois/src/mode"
+	runtimeinfo "github.com/apimgr/whois/src/runtime"
 	"github.com/apimgr/whois/src/scheduler"
 	"github.com/apimgr/whois/src/server"
-	"github.com/apimgr/whois/src/service"
+	appsignal "github.com/apimgr/whois/src/signal"
+	"github.com/apimgr/whois/src/svcmgr"
 	castor "github.com/apimgr/whois/src/tor"
+	"github.com/apimgr/whois/src/update"
 )
 
 // execCommand and execLookPath are vars so tests can replace them without
@@ -45,11 +48,12 @@ var (
 
 // Build info is injected by the executable entry point.
 var (
-	Version      = "dev"
-	CommitID     = "unknown"
-	BuildEpoch   = "0"
-	BuildDate    = "N/A"
-	OfficialSite = ""
+	cliOutputLanguage = "en"
+	Version           = "dev"
+	CommitID          = "unknown"
+	BuildEpoch        = "0"
+	BuildDate         = "N/A"
+	OfficialSite      = ""
 )
 
 type BuildInfo struct {
@@ -62,6 +66,18 @@ type BuildInfo struct {
 
 // Run configures build metadata and starts the command-line application.
 func RunCLI(args []string, info BuildInfo) int {
+	return RunCLIContext(context.Background(), args, info)
+}
+
+// RunCLIContext configures build metadata and runs the CLI until ctx is canceled.
+func RunCLIContext(ctx context.Context, args []string, info BuildInfo) int {
+	cliOutputLanguage = os.Getenv("LANG")
+	if len(cliOutputLanguage) > 2 {
+		cliOutputLanguage = cliOutputLanguage[:2]
+	}
+	if !i18n.IsSupported(cliOutputLanguage) {
+		cliOutputLanguage = "en"
+	}
 	Version = info.Version
 	CommitID = info.CommitID
 	BuildEpoch = info.BuildEpoch
@@ -73,7 +89,7 @@ func RunCLI(args []string, info BuildInfo) int {
 	if OfficialSite != "" {
 		server.OfficialSite = OfficialSite
 	}
-	return runCLI(args)
+	return runCLIContext(ctx, args)
 }
 
 // run parses args and executes the appropriate command.
@@ -98,6 +114,10 @@ var knownSubcommands = map[string]bool{
 }
 
 func runCLI(args []string) int {
+	return runCLIContext(context.Background(), args)
+}
+
+func runCLIContext(ctx context.Context, args []string) int {
 	// Get actual binary name (user may have renamed it)
 	binaryName := filepath.Base(os.Args[0])
 
@@ -106,6 +126,9 @@ func runCLI(args []string) int {
 	// `caswhois --version` work. Only route when the first argument is a known
 	// subcommand (no leading dash).
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") && knownSubcommands[args[0]] {
+		if args[0] == "serve" {
+			return runCLIContext(ctx, args[1:])
+		}
 		return runSubcommand(args[0], binaryName, args[1:])
 	}
 
@@ -171,6 +194,16 @@ func runCLI(args []string) int {
 		fmt.Fprintf(os.Stderr, "Run '%s --help' for usage.\n", binaryName)
 		return 2
 	}
+	cliOutputLanguage = langFlag
+	if cliOutputLanguage == "" {
+		cliOutputLanguage = os.Getenv("LANG")
+		if len(cliOutputLanguage) > 2 {
+			cliOutputLanguage = cliOutputLanguage[:2]
+		}
+	}
+	if !i18n.IsSupported(cliOutputLanguage) {
+		cliOutputLanguage = "en"
+	}
 
 	// --no-color flag takes precedence; map it to the colorFlag "no" value.
 	if noColor {
@@ -209,7 +242,7 @@ func runCLI(args []string) int {
 
 	// Handle service management
 	if serviceCmd != "" {
-		sm, err := service.NewServiceManager(constants.InternalName, constants.InternalName+" service", "WHOIS lookup service")
+		sm, err := svcmgr.NewServiceManager(constants.InternalName, constants.InternalName+" service", "WHOIS lookup service")
 		if err != nil {
 			log.Printf("Failed to create service manager: %v", err)
 			return 1
@@ -218,7 +251,7 @@ func runCLI(args []string) int {
 		sm.SetUninstallPaths(servicePaths...)
 		sm.SetServiceDirectories(servicePaths[:len(servicePaths)-2]...)
 
-		cmd := service.ServiceCommand(serviceCmd)
+		cmd := svcmgr.ServiceCommand(serviceCmd)
 		if err := sm.Execute(cmd); err != nil {
 			log.Printf("Service command failed: %v", err)
 			return 1
@@ -251,15 +284,15 @@ func runCLI(args []string) int {
 	// Handle daemonization (Unix only)
 	if daemon {
 		// Check if we should daemonize based on context
-		if service.ShouldDaemonize(false, daemon, false) {
+		if svcmgr.ShouldDaemonize(false, daemon, false) {
 			// Check for container environment
-			if service.IsContainer() {
+			if svcmgr.IsContainer() {
 				log.Println("Warning: Running in container, ignoring --daemon flag")
-			} else if service.DetectServiceManager() != "manual" {
-				log.Printf("Warning: Service manager detected (%s), ignoring --daemon flag\n", service.DetectServiceManager())
+			} else if svcmgr.DetectServiceManager() != "manual" {
+				log.Printf("Warning: Service manager detected (%s), ignoring --daemon flag\n", svcmgr.DetectServiceManager())
 			} else {
 				// Safe to daemonize
-				if err := service.Daemonize(); err != nil {
+				if err := svcmgr.Daemonize(); err != nil {
 					log.Printf("Failed to daemonize: %v", err)
 					return 1
 				}
@@ -300,7 +333,10 @@ func runCLI(args []string) int {
 		cfg.Backup.Dir = backupDir
 	}
 	cfg.PIDFilePath = pidFile
-	if err := Run(context.Background(), cfg); err != nil {
+	if err := Run(ctx, cfg); err != nil {
+		if errors.Is(err, update.ErrRestartRequired) {
+			return 75
+		}
 		log.Printf("Server error: %v", err)
 		return 1
 	}
@@ -318,7 +354,8 @@ func Run(ctx context.Context, cfg *config.ServerConfig, listeners ...net.Listene
 	}
 	// Initialize log file infrastructure (PART 11).
 	// GetLogDir() returns the correct OS/container-specific path.
-	lgr, err := logger.Open(cfg.GetLogDir())
+	remoteConfig, remoteSecrets := remoteLoggerConfig(cfg)
+	lgr, err := logger.OpenWithRemote(cfg.GetLogDir(), cfg.Logs.Audit.Filename, cfg.Debug, remoteConfig, remoteSecrets)
 	if err != nil {
 		log.Printf("WARNING: could not open log files in %s: %v — logging to stderr only", cfg.GetLogDir(), err)
 		lgr = nil
@@ -326,12 +363,185 @@ func Run(ctx context.Context, cfg *config.ServerConfig, listeners ...net.Listene
 	if lgr != nil {
 		defer lgr.Close()
 	}
+	dataDir := cfg.DataDir
+	if dataDir == "" {
+		dataDir = getDataDir(cfg.ConfigDir)
+	}
+	executable, execErr := update.CurrentBinaryPath()
+	if execErr != nil {
+		return fmt.Errorf("resolve server executable for update recovery: %w", execErr)
+	}
+	canRecover := update.CanManageInstall(executable)
+	candidateUpdate, pending, recoveryErr := update.ResolvePendingUpdate(dataDir, Version, canRecover)
+	if recoveryErr != nil && pending != nil && pending.InstallComplete {
+		log.Printf("WARN: update is ready; deferred cleanup will retry on the next startup")
+		recoveryErr = nil
+	}
+	if recoveryErr != nil && pending != nil && pending.RollbackComplete {
+		log.Printf("WARN: rollback is complete; deferred cleanup will retry on the next startup")
+		recoveryErr = nil
+	}
+	if recoveryErr != nil {
+		if errors.Is(recoveryErr, update.ErrRestartRequired) {
+			if pending != nil {
+				if failureErr := update.RecordFailure(dataDir, pending.AttemptedVersion, "rollback"); failureErr != nil {
+					log.Printf("ERROR: could not suppress retry of failed update")
+				}
+			}
+			if pending != nil && lgr != nil {
+				lgr.WriteAudit(logger.AuditEntry{Category: "update", Action: "update.rollback_started", TargetType: "version", TargetID: pending.AttemptedVersion, Details: "previous_version=" + pending.PreviousVersion + " failure_stage=readiness reason=ready_marker_missing", Success: true})
+				lgr.WriteAudit(logger.AuditEntry{Category: "update", Action: "update.rolled_back", TargetType: "version", TargetID: pending.PreviousVersion, Details: "attempted_version=" + pending.AttemptedVersion + " failure_stage=readiness reason=ready_marker_missing", Success: true})
+				lgr.WriteAudit(logger.AuditEntry{Category: "update", Action: "update.failed", TargetType: "version", TargetID: pending.AttemptedVersion, Details: "failure_stage=readiness reason=ready_marker_missing", Success: false})
+			}
+			if pending != nil && cfg.Notifications.Email.Events.UpdateFailed {
+				if notifyErr := sendUpdateNotification(cfg, "update_failed", email.EmailData{
+					"app_name": cfg.Branding.Title, "fqdn": cfg.FQDN,
+					"attempted_version": pending.AttemptedVersion, "previous_version": pending.PreviousVersion,
+					"failure_stage": "readiness", "reason": "candidate_did_not_become_ready",
+					"timestamp": i18n.FormatTimeInZone(time.Now(), "en", i18n.ServerTimeZone()),
+				}); notifyErr != nil {
+					log.Printf("WARN: update failure notification could not be sent")
+				}
+			}
+			return recoveryErr
+		}
+		if pending != nil {
+			if failureErr := update.RecordFailure(dataDir, pending.AttemptedVersion, "recovery"); failureErr != nil {
+				log.Printf("ERROR: could not suppress retry of failed update")
+			}
+			if lgr != nil {
+				lgr.WriteAudit(logger.AuditEntry{Category: "update", Action: "update.failed", TargetType: "version", TargetID: pending.AttemptedVersion, Details: "failure_stage=recovery reason=rollback_state_invalid", Success: false})
+			}
+			if cfg.Notifications.Email.Events.UpdateFailed {
+				notifyUpdateFailure(cfg, pending.AttemptedVersion, pending.PreviousVersion, "recovery", "rollback_state_invalid")
+			}
+		}
+		return fmt.Errorf("resolve pending server update: %w", recoveryErr)
+	}
+	if !candidateUpdate {
+		for _, cleanup := range []func(string) error{update.CleanupFailedCandidate, update.CleanupDisplacedBinary} {
+			if cleanupErr := cleanup(executable); cleanupErr != nil && !os.IsNotExist(cleanupErr) {
+				log.Printf("WARN: deferred update artifact cleanup could not complete")
+			}
+		}
+	}
+	if pending != nil && !candidateUpdate && lgr != nil {
+		if pending.RollbackComplete {
+			lgr.WriteAudit(logger.AuditEntry{Category: "update", Action: "update.rollback_started", TargetType: "version", TargetID: pending.AttemptedVersion, Details: "previous_version=" + pending.PreviousVersion + " failure_stage=readiness reason=ready_marker_missing", Success: true})
+			lgr.WriteAudit(logger.AuditEntry{Category: "update", Action: "update.rolled_back", TargetType: "version", TargetID: pending.PreviousVersion, Details: "attempted_version=" + pending.AttemptedVersion + " failure_stage=readiness reason=ready_marker_missing", Success: true})
+			lgr.WriteAudit(logger.AuditEntry{Category: "update", Action: "update.failed", TargetType: "version", TargetID: pending.AttemptedVersion, Details: "failure_stage=readiness reason=ready_marker_missing", Success: false})
+		} else if pending.InstallComplete {
+			lgr.WriteAudit(logger.AuditEntry{Category: "update", Action: "update.installed", TargetType: "version", TargetID: pending.AttemptedVersion, Details: "previous_version=" + pending.PreviousVersion, Success: true})
+		}
+	}
+	if pending != nil && pending.RollbackComplete {
+		if failureErr := update.RecordFailure(dataDir, pending.AttemptedVersion, "rollback"); failureErr != nil {
+			log.Printf("ERROR: could not suppress retry of failed update")
+		}
+		notifyUpdateFailure(cfg, pending.AttemptedVersion, pending.PreviousVersion, "readiness", "ready_marker_missing")
+	}
+	if pending != nil && pending.InstallComplete && !candidateUpdate && cfg.Notifications.Email.Events.UpdateInstalled {
+		if notifyErr := sendUpdateNotification(cfg, "update_installed", email.EmailData{
+			"app_name": cfg.Branding.Title, "fqdn": cfg.FQDN,
+			"previous_version": pending.PreviousVersion, "latest_version": pending.AttemptedVersion,
+			"timestamp": i18n.FormatTimeInZone(time.Now(), "en", i18n.ServerTimeZone()),
+		}); notifyErr != nil {
+			log.Printf("WARN: update installed notification could not be sent")
+		}
+	}
+	var stopCandidateWatchdog func()
+	if candidateUpdate {
+		stopCandidateWatchdog = update.StartCandidateWatchdog(dataDir, Version, 60*time.Second)
+	}
+	windowsService := runtime.GOOS == "windows" && svcmgr.IsRunningAsService()
+	if windowsService {
+		if staged, stagedErr := update.ReadStagedUpdate(dataDir); stagedErr == nil {
+			command := constants.InternalName + " --update yes"
+			log.Printf("WARN: update %s is staged; run '%s' from an elevated prompt to apply it", staged.Version, command)
+			if cfg.Notifications.Email.Events.UpdateStaged {
+				if notifyErr := sendUpdateNotification(cfg, "update_staged", email.EmailData{
+					"app_name": cfg.Branding.Title, "fqdn": cfg.FQDN,
+					"latest_version": staged.Version, "instruction": "Run the following from an elevated prompt.",
+					"command":   command,
+					"timestamp": i18n.FormatTimeInZone(time.Now(), "en", i18n.ServerTimeZone()),
+				}); notifyErr != nil {
+					log.Printf("WARN: staged update notification could not be sent")
+				}
+			}
+		}
+	}
+	if canRecover && !candidateUpdate && pending == nil && !windowsService {
+		staged, stagedErr := update.ReadStagedUpdate(dataDir)
+		if stagedErr == nil {
+			expectedUID, uidErr := expectedUpdateServiceUID(cfg.User)
+			if uidErr != nil {
+				return fmt.Errorf("resolve update service UID: %w", uidErr)
+			}
+			if err := update.InstallStagedUpdate(ctx, dataDir, Version, expectedUID); err != nil {
+				_, pendingErr := os.Lstat(update.PendingRecordPath(executable))
+				if pendingErr == nil {
+					if pendingRecord, readErr := update.ReadPendingRecord(update.PendingRecordPath(executable)); readErr == nil {
+						if lgr != nil {
+							lgr.WriteAudit(logger.AuditEntry{Category: "update", Action: "update.failed", TargetType: "version", TargetID: pendingRecord.AttemptedVersion, Details: "failure_stage=recovery reason=rollback_state_requires_manual_recovery", Success: false})
+						}
+						notifyUpdateFailure(cfg, pendingRecord.AttemptedVersion, pendingRecord.PreviousVersion, "recovery", "rollback_state_requires_manual_recovery")
+					}
+					return fmt.Errorf("apply staged server update; pending recovery state requires manual intervention: %w", err)
+				}
+				if !os.IsNotExist(pendingErr) {
+					return fmt.Errorf("inspect update recovery state after install failure: %w", pendingErr)
+				}
+				if failureErr := update.RecordFailure(dataDir, staged.Version, "install"); failureErr != nil {
+					log.Printf("ERROR: could not suppress retry of failed update")
+				}
+				if lgr != nil {
+					lgr.WriteAudit(logger.AuditEntry{Category: "update", Action: "update.failed", TargetType: "version", TargetID: staged.Version, Details: "failure_stage=install reason=protected_install_failed", Success: false})
+				}
+				if cfg.Notifications.Email.Events.UpdateFailed {
+					if notifyErr := sendUpdateNotification(cfg, "update_failed", email.EmailData{
+						"app_name": cfg.Branding.Title, "fqdn": cfg.FQDN,
+						"attempted_version": staged.Version, "previous_version": Version,
+						"failure_stage": "install", "reason": "protected_install_failed",
+						"timestamp": i18n.FormatTimeInZone(time.Now(), "en", i18n.ServerTimeZone()),
+					}); notifyErr != nil {
+						log.Printf("WARN: update failure notification could not be sent")
+					}
+				}
+				log.Printf("ERROR: staged update failed; continuing with the previous binary")
+			}
+		} else if !os.IsNotExist(stagedErr) {
+			if cleanupErr := update.DiscardStagedUpdate(dataDir); cleanupErr != nil {
+				return fmt.Errorf("read and discard invalid staged update: %w", errors.Join(stagedErr, cleanupErr))
+			}
+			if lgr != nil {
+				lgr.WriteAudit(logger.AuditEntry{Category: "update", Action: "update.failed", TargetType: "version", TargetID: "unknown", Details: "failure_stage=metadata reason=invalid_staged_metadata", Success: false})
+			}
+			if cfg.Notifications.Email.Events.UpdateFailed {
+				if notifyErr := sendUpdateNotification(cfg, "update_failed", email.EmailData{
+					"app_name": cfg.Branding.Title, "fqdn": cfg.FQDN,
+					"attempted_version": "unknown", "previous_version": Version,
+					"failure_stage": "metadata", "reason": "invalid_staged_metadata",
+					"timestamp": i18n.FormatTimeInZone(time.Now(), "en", i18n.ServerTimeZone()),
+				}); notifyErr != nil {
+					log.Printf("WARN: update failure notification could not be sent")
+				}
+			}
+			log.Printf("ERROR: staged update metadata was invalid; continuing with the current binary")
+		}
+	}
+	if runtimeinfo.GetFQDN() == "" {
+		if lgr != nil {
+			lgr.Warn("public FQDN is unresolved; absolute URLs will be omitted")
+		} else {
+			log.Printf("WARN: public FQDN is unresolved; absolute URLs will be omitted")
+		}
+	}
 
 	database, err := initializeServingDatabase(ctx, cfg)
 	if err != nil {
 		log.Printf("ERROR: database startup failed; entering maintenance mode: %v", err)
 		var closeRecoveryListener func()
-		recoveryCtx, stopRecovery := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+		recoveryCtx, stopRecovery := appsignal.NotifyContext(ctx)
 		database, listener, closeRecoveryListener, err = recoverDatabaseWhileServing(recoveryCtx, cfg, listener, err, started)
 		stopRecovery()
 		if err != nil {
@@ -350,7 +560,154 @@ func Run(ctx context.Context, cfg *config.ServerConfig, listeners ...net.Listene
 	// Create and start server
 	srv := server.New(cfg, database, lgr)
 	srv.SetPIDFilePath(cfg.PIDFilePath)
+	if candidateUpdate {
+		srv.SetCandidateReadyCallback(func() error {
+			if err := update.WriteReadyMarker(dataDir, Version); err != nil {
+				return err
+			}
+			stopCandidateWatchdog()
+			return nil
+		})
+	}
 	return srv.Run(ctx, listener)
+}
+
+func sendUpdateNotification(cfg *config.ServerConfig, template string, data email.EmailData) error {
+	if cfg == nil || cfg.Contact.Admin.Email == "" {
+		return errors.New("update notification recipient is unavailable")
+	}
+	manager := email.NewEmailManager(cfg.ConfigDir)
+	smtp := cfg.Notifications.Email.SMTP
+	from := cfg.Notifications.Email.From
+	if smtp.Host == "" {
+		return errors.New("SMTP is not configured")
+	}
+	manager.Configure(smtp.Host, smtp.Port, smtp.Username, smtp.Password, smtp.TLS, from.Name, from.Email)
+	if manager.TestConnection() != nil {
+		return errors.New("update notification mail service is unavailable")
+	}
+	manager.Enable()
+	return manager.SendEmail(cfg.Contact.Admin.Email, template, data)
+}
+
+func notifyUpdateFailure(cfg *config.ServerConfig, attemptedVersion, previousVersion, stage, reason string) {
+	if cfg == nil || !cfg.Notifications.Email.Events.UpdateFailed {
+		return
+	}
+	if err := sendUpdateNotification(cfg, "update_failed", email.EmailData{
+		"app_name": cfg.Branding.Title, "fqdn": cfg.FQDN,
+		"attempted_version": attemptedVersion, "previous_version": previousVersion,
+		"failure_stage": stage, "reason": reason,
+		"timestamp": i18n.FormatTimeInZone(time.Now(), "en", i18n.ServerTimeZone()),
+	}); err != nil {
+		log.Printf("WARN: update failure notification could not be sent")
+	}
+}
+
+func writeUpdateAudit(cfg *config.ServerConfig, action, version, details string, success bool) {
+	if cfg == nil {
+		return
+	}
+	remote, secrets := remoteLoggerConfig(cfg)
+	audit, err := logger.OpenWithRemote(cfg.GetLogDir(), cfg.Logs.Audit.Filename, cfg.Debug, remote, secrets)
+	if err != nil {
+		log.Printf("ERROR: update audit record could not be written")
+		return
+	}
+	defer audit.Close()
+	audit.WriteAudit(logger.AuditEntry{Category: "update", Action: action, TargetType: "version", TargetID: version, Details: details, Success: success})
+}
+
+func expectedUpdateServiceUID(name string) (uint32, error) {
+	if runtime.GOOS == "windows" {
+		return 0, nil
+	}
+	if os.Geteuid() != 0 {
+		return uint32(os.Geteuid()), nil
+	}
+	if strings.TrimSpace(name) == "" {
+		return 0, errors.New("service user is not configured")
+	}
+	account, err := user.Lookup(name)
+	if err != nil {
+		return 0, err
+	}
+	uid, err := strconv.ParseUint(account.Uid, 10, 32)
+	if err != nil {
+		return 0, fmt.Errorf("invalid service UID: %w", err)
+	}
+	return uint32(uid), nil
+}
+
+func remoteLoggerConfig(cfg *config.ServerConfig) (logger.RemoteConfig, []string) {
+	if cfg == nil {
+		return logger.RemoteConfig{}, nil
+	}
+	remote := cfg.Logs.Remote
+	hostname, _ := os.Hostname()
+	flushInterval, err := time.ParseDuration(remote.Loki.FlushInterval)
+	if err != nil || flushInterval <= 0 {
+		flushInterval = time.Second
+	}
+	sslPath := func(name string) string {
+		if name == "" {
+			return ""
+		}
+		return filepath.Join(cfg.ConfigDir, "ssl", filepath.Clean(name))
+	}
+	secrets := []string{remote.Loki.Auth.BearerToken, remote.Loki.Auth.Username, remote.Loki.Auth.Password}
+	secrets = append(secrets, configuredSecretValues(cfg.ConfigDir)...)
+	return logger.RemoteConfig{
+		IncludeDebug: remote.IncludeDebug,
+		Hostname:     hostname,
+		Loki: logger.LokiConfig{
+			Enabled: remote.Loki.Enabled, ForwardDebug: remote.Loki.ForwardDebug,
+			PushURL: remote.Loki.PushURL, TenantID: remote.Loki.TenantID,
+			AuthType: remote.Loki.Auth.Type, BearerToken: remote.Loki.Auth.BearerToken,
+			Username: remote.Loki.Auth.Username, Password: remote.Loki.Auth.Password,
+			Labels: remote.Loki.Labels, BatchSize: remote.Loki.BatchSize,
+			FlushInterval: flushInterval, QueueCapacity: remote.Loki.QueueCapacity,
+		},
+		Syslog: logger.SyslogConfig{
+			Enabled: remote.Syslog.Enabled, ForwardDebug: remote.Syslog.ForwardDebug,
+			Address: remote.Syslog.Address, Transport: remote.Syslog.Transport,
+			AppName: remote.Syslog.AppName, Facility: remote.Syslog.Facility,
+			VerifyPeer: remote.Syslog.TLS.VerifyPeer, CAFile: sslPath(remote.Syslog.TLS.CAFile),
+			ClientCertFile: sslPath(remote.Syslog.TLS.ClientCertFile), ClientKeyFile: sslPath(remote.Syslog.TLS.ClientKeyFile),
+			QueueCapacity: remote.Syslog.QueueCapacity,
+		},
+	}, secrets
+}
+
+func configuredSecretValues(configDir string) []string {
+	data, err := os.ReadFile(filepath.Join(configDir, "secrets.yml"))
+	if err != nil {
+		return nil
+	}
+	var values any
+	if yaml.Unmarshal(data, &values) != nil {
+		return nil
+	}
+	result := make([]string, 0)
+	var collect func(any)
+	collect = func(value any) {
+		switch current := value.(type) {
+		case map[string]any:
+			for _, child := range current {
+				collect(child)
+			}
+		case []any:
+			for _, child := range current {
+				collect(child)
+			}
+		case string:
+			if current != "" {
+				result = append(result, current)
+			}
+		}
+	}
+	collect(values)
+	return result
 }
 
 // initializeServingDatabase opens the database and completes startup migrations
@@ -633,6 +990,11 @@ func recoverDatabaseWhileServing(ctx context.Context, cfg *config.ServerConfig, 
 		case <-timer.C:
 		}
 
+		if refreshed, refreshErr := config.LoadServerConfig(cfg.ConfigDir); refreshErr != nil {
+			log.Printf("WARN: database recovery could not reload saved connection settings; retaining last-known-good settings")
+		} else {
+			cfg.Database = refreshed.Database
+		}
 		database, err := initializeServingDatabase(ctx, cfg)
 		if err == nil {
 			log.Printf("INFO: database recovery succeeded after %d failed attempts; leaving maintenance mode", attempts)
@@ -969,7 +1331,7 @@ func runSchedulerSubcmd(args []string) int {
 			return 0
 		}
 		for _, e := range entries {
-			fmt.Printf("%s  status=%-8s duration=%dms  %s\n", e.StartedAt.Format(time.RFC3339), e.Status, e.DurationMS, e.Error)
+			fmt.Printf("%s  status=%-8s duration=%dms  %s\n", formatCLIUserDateTime(e.StartedAt), e.Status, e.DurationMS, e.Error)
 		}
 		return 0
 	}
@@ -1011,7 +1373,7 @@ func findClientBinary() (string, error) {
 
 // runServiceSubcmd routes a service management subcommand to the service manager.
 func runServiceSubcmd(cmd string, _ []string) int {
-	sm, err := service.NewServiceManager(constants.InternalName, constants.InternalName+" service", "WHOIS lookup service")
+	sm, err := svcmgr.NewServiceManager(constants.InternalName, constants.InternalName+" service", "WHOIS lookup service")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: failed to create service manager: %v\n", err)
 		return 1
@@ -1019,7 +1381,7 @@ func runServiceSubcmd(cmd string, _ []string) int {
 	servicePaths := serviceUninstallPaths("", "", "", "", "", "")
 	sm.SetUninstallPaths(servicePaths...)
 	sm.SetServiceDirectories(servicePaths[:len(servicePaths)-2]...)
-	if err := sm.Execute(service.ServiceCommand(cmd)); err != nil {
+	if err := sm.Execute(svcmgr.ServiceCommand(cmd)); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: service %s failed: %v\n", cmd, err)
 		return 1
 	}
@@ -1070,11 +1432,19 @@ func colorEnabled(flag string) bool {
 	return (fi.Mode() & os.ModeCharDevice) != 0
 }
 
+func formatBuildDate(epoch, fallback, lang string) string {
+	seconds, err := strconv.ParseInt(epoch, 10, 64)
+	if err != nil || seconds <= 0 {
+		return fallback
+	}
+	return i18n.FormatTimeInZone(time.Unix(seconds, 0), lang, time.Local.String())
+}
+
 func printVersion(binaryName string, useColor bool) {
 	// Format: {name} version {version} ({commit}) built on {date} for {os}/{arch}
 	// Matches binary-rules.md §"--version Output Format (EXACT)".
 	fmt.Printf("%s version %s (%s) built on %s for %s/%s\n",
-		binaryName, Version, CommitID, BuildDate, runtime.GOOS, runtime.GOARCH)
+		binaryName, Version, CommitID, formatBuildDate(BuildEpoch, BuildDate, cliOutputLanguage), runtime.GOOS, runtime.GOARCH)
 	_ = useColor
 }
 
@@ -1436,7 +1806,7 @@ func loadConfigWithPortSpec(configDir, mode, address, baseURL, portSpec string, 
 	}
 
 	// Load config from file or use defaults
-	// Read listener settings from the node and ordered area files before loading
+	// Read listener settings from the base and ordered drop-ins before loading
 	// credentials. The full loader below applies the same merged values.
 	if _, err := config.LoadEarlyConfig(configDir); err != nil {
 		return nil, fmt.Errorf("loading early config: %w", err)
@@ -1448,29 +1818,30 @@ func loadConfigWithPortSpec(configDir, mode, address, baseURL, portSpec string, 
 
 	// Apply platform-specific directory defaults when not set in config (AI.md PART 4).
 	// CLI flag overrides are applied after this block.
-	if cfg.DataDir == "" {
+	if envDir := os.Getenv("DATA_DIR"); envDir != "" {
+		cfg.DataDir = envDir
+	} else if cfg.DataDir == "" {
 		cfg.DataDir = getDefaultDataDir()
 	}
-	if cfg.LogDir == "" {
+	if envDir := os.Getenv("LOG_DIR"); envDir != "" {
+		cfg.LogDir = envDir
+	} else if cfg.LogDir == "" {
 		cfg.LogDir = getDefaultLogDir()
 	}
-	if cfg.Backup.Dir == "" {
+	if envDir := os.Getenv("BACKUP_DIR"); envDir != "" {
+		cfg.Backup.Dir = envDir
+	} else if cfg.Backup.Dir == "" {
 		cfg.Backup.Dir = getDefaultBackupDir()
 	}
 
-	// PORT and LISTEN are init-only env vars (AI.md PART 5): consulted only
-	// when server.yml has no port/address set yet, before CLI flags apply.
-	if cfg.Port == 0 {
-		if envPort := os.Getenv("PORT"); envPort != "" {
-			if h, s, p, err := parsePortSpec(envPort); err == nil {
-				cfg.Port, cfg.HTTPPort, cfg.HTTPSPort = p, h, s
-			}
+	// PORT and LISTEN override file values at every start; CLI flags apply later.
+	if envPort := os.Getenv("PORT"); envPort != "" {
+		if h, s, p, err := parsePortSpec(envPort); err == nil {
+			cfg.Port, cfg.HTTPPort, cfg.HTTPSPort = p, h, s
 		}
 	}
-	if cfg.Address == "" {
-		if envListen := os.Getenv("LISTEN"); envListen != "" {
-			cfg.Address = envListen
-		}
+	if envListen := os.Getenv("LISTEN"); envListen != "" {
+		cfg.Address = envListen
 	}
 
 	// Override with CLI flags (highest priority per AI.md PART 5 precedence).
@@ -1503,7 +1874,7 @@ func loadConfigWithPortSpec(configDir, mode, address, baseURL, portSpec string, 
 
 	// Set random port if not specified
 	if cfg.Port == 0 {
-		if service.IsContainer() {
+		if svcmgr.IsContainer() {
 			cfg.Port = 80
 		} else {
 			cfg.Port = 64000 + (os.Getpid() % 1000)
@@ -1602,8 +1973,7 @@ func initDatabase(cfg *config.ServerConfig) (*db.DB, error) {
 }
 
 func getDefaultConfigDir() string {
-	// CONFIG_DIR is an init-only env var (AI.md PART 5): consulted only when
-	// no --config flag was given and no server.yml has been generated yet.
+	// CONFIG_DIR locates the configuration directory on every start.
 	if envDir := os.Getenv("CONFIG_DIR"); envDir != "" {
 		return envDir
 	}
@@ -1658,8 +2028,7 @@ func getDefaultConfigDir() string {
 
 // getDefaultDataDir returns the platform-specific data directory (AI.md PART 4).
 func getDefaultDataDir() string {
-	// DATA_DIR is an init-only env var (AI.md PART 5): consulted only when
-	// server.yml has no data_dir set yet.
+	// DATA_DIR is applied by loadConfigWithPortSpec on every start.
 	if envDir := os.Getenv("DATA_DIR"); envDir != "" {
 		return envDir
 	}
@@ -1708,8 +2077,7 @@ func getDefaultDataDir() string {
 
 // getDefaultLogDir returns the platform-specific log directory (AI.md PART 4).
 func getDefaultLogDir() string {
-	// LOG_DIR is an init-only env var (AI.md PART 5): consulted only when
-	// server.yml has no log_dir set yet.
+	// LOG_DIR is applied by loadConfigWithPortSpec on every start.
 	if envDir := os.Getenv("LOG_DIR"); envDir != "" {
 		return envDir
 	}
@@ -1758,8 +2126,7 @@ func getDefaultLogDir() string {
 
 // getDefaultBackupDir returns the platform-specific backup directory (AI.md PART 4).
 func getDefaultBackupDir() string {
-	// BACKUP_DIR is an init-only env var (AI.md PART 5): consulted only when
-	// server.yml has no backup.dir set yet.
+	// BACKUP_DIR is applied by loadConfigWithPortSpec on every start.
 	if envDir := os.Getenv("BACKUP_DIR"); envDir != "" {
 		return envDir
 	}
@@ -1857,10 +2224,10 @@ func serviceUninstallPaths(configFlag, dataFlag, cacheFlag, logFlag, backupFlag,
 		}
 	}
 	apply(filepath.Join(configPath, "server.yml"))
-	if entries, err := os.ReadDir(filepath.Join(configPath, "yaml.d")); err == nil {
+	if entries, err := os.ReadDir(config.ConfigDropinDirectory(configPath)); err == nil {
 		for _, entry := range entries {
 			if entry.Type().IsRegular() && (strings.HasSuffix(entry.Name(), ".yml") || strings.HasSuffix(entry.Name(), ".yaml")) {
-				apply(filepath.Join(configPath, "yaml.d", entry.Name()))
+				apply(filepath.Join(config.ConfigDropinDirectory(configPath), entry.Name()))
 			}
 		}
 	}
@@ -1970,8 +2337,10 @@ func windowsLocalAppData() string {
 
 func printStartupBanner(cfg *config.ServerConfig) {
 	addr := cfg.Address
-	if addr == "0.0.0.0" || addr == "[::]" || addr == "" {
-		addr = "localhost"
+	bindHost := strings.Trim(strings.TrimSpace(addr), "[]")
+	parsedBindIP := net.ParseIP(bindHost)
+	if addr == "0.0.0.0" || addr == "[::]" || addr == "" || strings.EqualFold(bindHost, "localhost") || strings.HasSuffix(strings.ToLower(bindHost), ".localhost") || parsedBindIP != nil && parsedBindIP.IsLoopback() {
+		addr = ""
 	}
 
 	useEmoji := os.Getenv("NO_COLOR") == ""
@@ -1993,10 +2362,18 @@ func printStartupBanner(cfg *config.ServerConfig) {
 	fmt.Println("╠══════════════════════════════════════════════════════════════════════╣")
 	fmt.Println("║                                                                      ║")
 	fmt.Printf("║   %s\n", webIcon)
-	fmt.Printf("║      http://%s:%d\n", addr, cfg.Port)
+	if addr != "" {
+		fmt.Printf("║      Listening on %s:%d\n", addr, cfg.Port)
+	} else {
+		fmt.Printf("║      Listening on port %d\n", cfg.Port)
+	}
 	fmt.Println("║                                                                      ║")
 	fmt.Printf("║   %s\n", healthIcon)
-	fmt.Printf("║      http://%s:%d/server/healthz\n", addr, cfg.Port)
+	if addr != "" {
+		fmt.Printf("║      http://%s:%d/server/healthz\n", addr, cfg.Port)
+	} else {
+		fmt.Printf("║      Health check: /server/healthz (port %d)\n", cfg.Port)
+	}
 	fmt.Println("║                                                                      ║")
 	fmt.Printf("║   %s edit server.yml to change settings\n", configIcon)
 	fmt.Println("║                                                                      ║")

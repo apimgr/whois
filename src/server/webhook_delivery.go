@@ -30,9 +30,11 @@ type webhookPayload struct {
 	ProjectName    string `json:"project_name"`
 	ProjectVersion string `json:"project_version"`
 	AppURL         string `json:"app_url"`
+	TrackingID     string `json:"tracking_id,omitempty"`
 }
 
 type webhookTarget struct {
+	role      string
 	transport string
 	endpoint  string
 	secret    string
@@ -46,13 +48,13 @@ func (s *Server) dispatchAdminWebhooks(event, subject, body, severity string) {
 	}
 	webhooks := s.config.Contact.Admin.Webhooks
 	targets := []webhookTarget{
-		{"telegram", webhooks.Telegram, webhooks.TelegramSecret},
-		{"discord", webhooks.Discord, webhooks.DiscordSecret},
-		{"slack", webhooks.Slack, webhooks.SlackSecret},
-		{"mattermost", webhooks.Mattermost, webhooks.MattermostSecret},
-		{"pushover", webhooks.Pushover, webhooks.PushoverSecret},
-		{"gotify", webhooks.Gotify, webhooks.GotifySecret},
-		{"generic", webhooks.Generic, webhooks.GenericSecret},
+		{"admin", "telegram", webhooks.Telegram, webhooks.TelegramSecret},
+		{"admin", "discord", webhooks.Discord, webhooks.DiscordSecret},
+		{"admin", "slack", webhooks.Slack, webhooks.SlackSecret},
+		{"admin", "mattermost", webhooks.Mattermost, webhooks.MattermostSecret},
+		{"admin", "pushover", webhooks.Pushover, webhooks.PushoverSecret},
+		{"admin", "gotify", webhooks.Gotify, webhooks.GotifySecret},
+		{"admin", "generic", webhooks.Generic, webhooks.GenericSecret},
 	}
 	eventTime := time.Now().UTC().Truncate(time.Second).Format(time.RFC3339)
 	for _, target := range targets {
@@ -61,16 +63,61 @@ func (s *Server) dispatchAdminWebhooks(event, subject, body, severity string) {
 		}
 		id, err := webhookUUIDv7()
 		if err != nil {
-			s.logWebhookFailure(target.transport, err)
+			s.logWebhookFailure(target.role, target.transport, err)
 			continue
 		}
 		payload := webhookPayload{
-			Role: "admin", Event: event, Subject: subject, Body: body, Severity: severity,
+			Role: target.role, Event: event, Subject: subject, Body: body, Severity: severity,
 			Timestamp:   eventTime,
 			ProjectName: "caswhois", ProjectVersion: Version, AppURL: OfficialSite,
 		}
 		go s.retryWebhook(target, payload, id)
 	}
+}
+
+func (s *Server) dispatchSecuritySummary(r *http.Request, trackingID, severity, component string, adminFallback bool) bool {
+	if s.config == nil || isTorRequest(r) || isI2PRequest(r) {
+		return false
+	}
+	role := "security"
+	webhooks := s.config.Contact.Security.Webhooks
+	if adminFallback {
+		role = "admin"
+		webhooks = s.config.Contact.Admin.Webhooks
+	}
+	command := "caswhois --maintenance security show " + trackingID
+	subject := "Coordinated disclosure report received"
+	body := fmt.Sprintf("Tracking ID: %s\nSeverity: %s\nComponent: %s\nRead the report with: %s", trackingID, severity, sanitizeLogField(component), command)
+	values := []webhookTarget{
+		{role, "telegram", webhooks.Telegram, webhooks.TelegramSecret},
+		{role, "discord", webhooks.Discord, webhooks.DiscordSecret},
+		{role, "slack", webhooks.Slack, webhooks.SlackSecret},
+		{role, "mattermost", webhooks.Mattermost, webhooks.MattermostSecret},
+		{role, "pushover", webhooks.Pushover, webhooks.PushoverSecret},
+		{role, "gotify", webhooks.Gotify, webhooks.GotifySecret},
+		{role, "generic", webhooks.Generic, webhooks.GenericSecret},
+	}
+	handedOff := false
+	for _, target := range values {
+		if strings.TrimSpace(target.endpoint) == "" {
+			continue
+		}
+		secret, err := base64.StdEncoding.DecodeString(target.secret)
+		endpoint, parseErr := url.Parse(target.endpoint)
+		if err != nil || len(secret) != 32 || parseErr != nil || endpoint.Scheme != "https" || endpoint.Host == "" {
+			s.logWebhookFailure(target.role, target.transport, errors.New("webhook configuration is invalid"))
+			continue
+		}
+		id, err := webhookUUIDv7()
+		if err != nil {
+			s.logWebhookFailure(target.role, target.transport, err)
+			continue
+		}
+		payload := webhookPayload{Role: role, Event: "security.report_received", Subject: subject, Body: body, Severity: severity, Timestamp: time.Now().UTC().Truncate(time.Second).Format(time.RFC3339), ProjectName: "caswhois", ProjectVersion: Version, AppURL: OfficialSite, TrackingID: trackingID}
+		go s.retryWebhook(target, payload, id)
+		handedOff = true
+	}
+	return handedOff
 }
 func (s *Server) retryWebhook(target webhookTarget, payload webhookPayload, id string) {
 	delays := []time.Duration{0, time.Minute, 5 * time.Minute, 15 * time.Minute, time.Hour, 6 * time.Hour, 24 * time.Hour}
@@ -81,7 +128,7 @@ func (s *Server) retryWebhook(target webhookTarget, payload webhookPayload, id s
 		if err := deliverWebhook(context.Background(), target, payload, id); err == nil {
 			return
 		} else if attempt == len(delays)-1 {
-			s.logWebhookFailure(target.transport, err)
+			s.logWebhookFailure(target.role, target.transport, err)
 		}
 	}
 }
@@ -191,8 +238,8 @@ func gotifyPriority(severity string) int {
 	}
 }
 
-func (s *Server) logWebhookFailure(transport string, err error) {
-	key := "admin." + transport
+func (s *Server) logWebhookFailure(role, transport string, err error) {
+	key := role + "." + transport
 	now := time.Now()
 	if previous, ok := webhookFailureLogTimes.Load(key); ok && now.Sub(previous.(time.Time)) < time.Minute {
 		return

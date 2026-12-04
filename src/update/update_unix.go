@@ -9,10 +9,9 @@ import (
 	"syscall"
 )
 
-// replaceBinary replaces the running binary (Unix)
+// replaceBinary replaces the companion CLI binary (Unix).
 // On Unix, we can replace a running binary - the old binary stays in memory
-// until the process exits, then the new one takes over on next start
-// Per AI.md PART 22 specification
+// until the process exits, then the new one takes over on next start.
 func replaceBinary(currentPath, newBinaryPath string) error {
 	// Get current binary permissions
 	info, err := os.Stat(currentPath)
@@ -44,19 +43,6 @@ func replaceBinary(currentPath, newBinaryPath string) error {
 	_ = os.Remove(backupPath)
 
 	return nil
-}
-
-// restartSelf re-executes the current process (Unix)
-// syscall.Exec replaces the current process
-// Per AI.md PART 22 specification
-func restartSelf() error {
-	exe, err := os.Executable()
-	if err != nil {
-		return fmt.Errorf("get executable path: %w", err)
-	}
-
-	// syscall.Exec replaces the current process
-	return syscall.Exec(exe, os.Args, os.Environ())
 }
 
 // reexecSelf re-executes the CLI with original args (Unix).

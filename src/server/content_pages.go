@@ -25,6 +25,7 @@ type translatablePageData struct {
 	// The server renders class="theme-{{.Theme}}" on <html> so the page renders
 	// correctly without JS (AI.md PART 16 Themes — NON-NEGOTIABLE).
 	Theme           string
+	OfflineVariant  string
 	ConsentRequired bool
 	// Footer holds the values needed to render the shared application footer
 	// via {{footer .Footer}} (AI.md PART 16 — Footer Customization).
@@ -76,6 +77,7 @@ func (s *Server) newPageData(w http.ResponseWriter, r *http.Request) translatabl
 		Lang:                 lang,
 		Dir:                  i18n.Dir(lang),
 		Theme:                themeFromRequest(r),
+		OfflineVariant:       offlineVariant(themeFromRequest(r), lang, getConsentFromRequest(r)),
 		ConsentRequired:      r.URL.Query().Get("consent_required") == "1",
 		Footer:               s.footerData(lang, r),
 		HeaderHTML:           template.HTML(headerHTML),
@@ -204,7 +206,7 @@ func (s *Server) handleAboutPage(w http.ResponseWriter, r *http.Request) {
 		Tagline:              tagline,
 		Description:          description,
 		Version:              Version,
-		BuildDate:            BuildDate,
+		BuildDate:            localizedBuildDate(r, BuildDate),
 		OfficialSite:         s.config.FQDN,
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -248,10 +250,7 @@ func aboutFallback(name, tagline, description string) string {
 
 func substitutePageVariables(s *Server, r *http.Request, body string) string {
 	footer := s.footerData(LangFromContext(r.Context()))
-	buildDate := BuildDate
-	if parsed, err := time.Parse(time.RFC3339, BuildDate); err == nil {
-		buildDate = parsed.UTC().Format("January 02, 2006 at 15:04:05 MST")
-	}
+	buildDate := localizedBuildDate(r, BuildDate)
 	values := []string{
 		"{current_year}", fmt.Sprint(time.Now().Year()),
 		"{project_name}", constants.InternalName,
@@ -262,6 +261,14 @@ func substitutePageVariables(s *Server, r *http.Request, body string) string {
 		"{i2p_address}", footer.I2PAddress,
 	}
 	return strings.NewReplacer(values...).Replace(body)
+}
+
+func localizedBuildDate(r *http.Request, value string) string {
+	parsed, err := time.Parse(time.RFC3339, value)
+	if err != nil {
+		return value
+	}
+	return i18n.FormatDateTimeForRequest(r, parsed, LangFromContext(r.Context()))
 }
 
 func resolvedPageContent(body any, configuredFormat, language string) (string, string, bool) {

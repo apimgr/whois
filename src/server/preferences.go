@@ -417,14 +417,14 @@ func (s *Server) handlePreferencesSyncPage(w http.ResponseWriter, r *http.Reques
 	}
 	fullURL, code := s.preferenceExport(r)
 	accept := r.Header.Get("Accept")
-	if strings.Contains(accept, "text/plain") {
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		_, _ = fmt.Fprintf(w, "URL: %s\nCode: %s\n", fullURL, code)
-		return
-	}
-	if strings.Contains(accept, "application/json") {
+	if acceptsExplicit(accept, "application/json") {
 		theme, lang, prefs := s.currentPreferences(r)
 		SendSuccess(w, map[string]any{"theme": theme, "lang": lang, "prefs": prefs, "url": fullURL, "code": code})
+		return
+	}
+	if acceptsExplicit(accept, "text/plain") || DetectClientType(r) == ClientTypeText {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = fmt.Fprintf(w, "URL: %s\nCode: %s\n", fullURL, code)
 		return
 	}
 	theme, lang, _ := s.currentPreferences(r)

@@ -25,6 +25,11 @@ func languageMiddleware(next http.Handler, server *Server) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		lang := ""
 
+		defaultLanguage := "en"
+		if server != nil && server.canonicalPreferenceLanguage(server.config.I18n.DefaultLanguage) != "" {
+			defaultLanguage = server.canonicalPreferenceLanguage(server.config.I18n.DefaultLanguage)
+		}
+
 		// 1. Query parameter — highest priority; persistence requires consent.
 		if q := r.URL.Query().Get("lang"); q != "" {
 			queryLanguage := ""
@@ -34,7 +39,7 @@ func languageMiddleware(next http.Handler, server *Server) http.Handler {
 				queryLanguage = q
 			}
 			if queryLanguage == "" {
-				lang = "en"
+				lang = defaultLanguage
 			} else {
 				lang = queryLanguage
 				consent := getConsentFromRequest(r)
@@ -68,13 +73,16 @@ func languageMiddleware(next http.Handler, server *Server) http.Handler {
 				lang = i18n.ParseAcceptLanguage(r.Header.Get("Accept-Language"))
 			}
 		}
+		if lang == "" {
+			lang = defaultLanguage
+		}
 
 		// 4. Default fallback
 		if lang == "" {
-			lang = "en"
+			lang = defaultLanguage
 		}
 		if server != nil && server.canonicalPreferenceLanguage(lang) == "" {
-			lang = "en"
+			lang = defaultLanguage
 		}
 		w.Header().Set("Content-Language", lang)
 		addVaryHeader(w.Header(), "Accept-Language")

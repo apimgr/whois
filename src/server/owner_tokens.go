@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/apimgr/whois/src/common/i18n"
 	caslogger "github.com/apimgr/whois/src/logger"
 	"github.com/apimgr/whois/src/security"
 	"github.com/go-chi/chi/v5"
@@ -842,18 +843,19 @@ func ownerTokenStatus(record *ownerTokenRecord) string {
 	return "active"
 }
 
-func prepareOwnerTokenPageRecord(record *ownerTokenRecord) {
+func prepareOwnerTokenPageRecord(r *http.Request, record *ownerTokenRecord) {
 	if record == nil {
 		return
 	}
 	record.Status = ownerTokenStatus(record)
 	record.Masked = maskedOwnerToken(record.Last4)
-	record.CreatedText = time.Unix(record.CreatedAt, 0).UTC().Format("2006-01-02 15:04:05 UTC")
+	lang := LangFromContext(r.Context())
+	record.CreatedText = i18n.FormatDateTimeForRequest(r, time.Unix(record.CreatedAt, 0), lang)
 	if record.LastUsed.Valid {
-		record.LastUsedText = time.Unix(record.LastUsed.Int64, 0).UTC().Format("2006-01-02 15:04:05 UTC")
+		record.LastUsedText = i18n.FormatDateTimeForRequest(r, time.Unix(record.LastUsed.Int64, 0), lang)
 	}
 	if record.ExpiresAt.Valid {
-		record.ExpiresText = time.Unix(record.ExpiresAt.Int64, 0).UTC().Format("2006-01-02 15:04:05 UTC")
+		record.ExpiresText = i18n.FormatDateTimeForRequest(r, time.Unix(record.ExpiresAt.Int64, 0), lang)
 	}
 }
 
@@ -1142,14 +1144,14 @@ func (s *Server) handleOwnerTokensPage(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		page.HasOwner = true
 		page.Primary = record
-		prepareOwnerTokenPageRecord(record)
+		prepareOwnerTokenPageRecord(r, record)
 		rows, queryErr := s.database.Read().QueryContext(r.Context(), `SELECT id, owner_id, kind, scope, name, token_prefix, token_last4, token_enc, created_at, expires_at, last_used_at, revoked_at FROM api_tokens WHERE owner_id = ? AND kind = 'linked' ORDER BY created_at`, record.OwnerID)
 		if queryErr == nil {
 			defer func() { _ = rows.Close() }()
 			for rows.Next() {
 				linked := &ownerTokenRecord{}
 				if rows.Scan(&linked.ID, &linked.OwnerID, &linked.Kind, &linked.Scope, &linked.Name, &linked.Prefix, &linked.Last4, &linked.Encrypted, &linked.CreatedAt, &linked.ExpiresAt, &linked.LastUsed, &linked.RevokedAt) == nil {
-					prepareOwnerTokenPageRecord(linked)
+					prepareOwnerTokenPageRecord(r, linked)
 					page.Linked = append(page.Linked, linked)
 				}
 			}
@@ -1205,7 +1207,7 @@ func (s *Server) handleRestoreOwnerTokenPage(w http.ResponseWriter, r *http.Requ
 	if s.authFailureBlocked(w, r) {
 		return
 	}
-	token := strings.TrimSpace(r.FormValue("token"))
+	token := strings.TrimSpace(r.FormValue("owner_token"))
 	record, err := s.lookupOwnerToken(r.Context(), token)
 	if err != nil || record.Kind != "primary" {
 		if s.recordAuthFailure(w, r) {

@@ -155,15 +155,27 @@ func (s *Server) CheckTrackingAllowed(r *http.Request) bool {
 // the "trackingAllowed" / "trackingScript" / "preferencesAllowed" template
 // calls (AI.md PART 16 — Cookie Consent Banner, Consent check in templates).
 func (s *Server) consentTemplateFuncs(r *http.Request) template.FuncMap {
+	trackingAllowed := func() bool {
+		if _, ok := torRequestIdentity(r); ok || isI2PRequest(r) {
+			return false
+		}
+		return s.CheckTrackingAllowed(r)
+	}
 	return template.FuncMap{
 		"trackingAllowed": func() bool {
-			return s.CheckTrackingAllowed(r)
+			return trackingAllowed()
 		},
 		"trackingScript": func() template.HTML {
-			if !s.CheckTrackingAllowed(r) {
+			if !trackingAllowed() {
 				return ""
 			}
 			return s.generateTrackingScript()
+		},
+		"trackingNoscript": func() template.HTML {
+			if !trackingAllowed() || s.config.Tracking.Type != "simple" {
+				return ""
+			}
+			return template.HTML(`<noscript><img src="https://queue.simpleanalyticscdn.com/noscript.gif" alt="" referrerpolicy="no-referrer-when-downgrade" /></noscript>`)
 		},
 		"preferencesAllowed": func() bool {
 			consent := getConsentFromRequest(r)

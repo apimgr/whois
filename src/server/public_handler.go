@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -61,8 +62,14 @@ func (s *Server) handlePublicWHOISPage(w http.ResponseWriter, r *http.Request) {
 
 	// JSON API clients get the API info response.
 	accept := r.Header.Get("Accept")
-	if strings.Contains(accept, "application/json") {
+	clientType := DetectClientType(r)
+	if acceptsExplicit(accept, "application/json") || clientType == ClientTypeJSON {
 		s.handleRootAPI(w, r)
+		return
+	}
+	if acceptsExplicit(accept, "text/plain") || clientType == ClientTypeText {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = fmt.Fprintf(w, "%s\n%s\nAPI: %s\n", s.brandName(), s.config.Branding.Description, s.config.APIBasePath())
 		return
 	}
 
@@ -82,7 +89,7 @@ func (s *Server) handleWHOISPage(w http.ResponseWriter, r *http.Request) {
 	clientType := DetectClientType(r)
 
 	// Plain-text clients (curl, wget, etc.) get raw WHOIS output.
-	if clientType == ClientTypeText || strings.Contains(r.Header.Get("Accept"), "text/plain") {
+	if clientType == ClientTypeText || acceptsExplicit(r.Header.Get("Accept"), "text/plain") {
 		if q == "" {
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			w.WriteHeader(http.StatusBadRequest)
@@ -102,7 +109,7 @@ func (s *Server) handleWHOISPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// JSON clients get the structured response.
-	if clientType == ClientTypeJSON || strings.Contains(r.Header.Get("Accept"), "application/json") {
+	if clientType == ClientTypeJSON || acceptsExplicit(r.Header.Get("Accept"), "application/json") {
 		if q == "" {
 			SendError(w, ErrBadRequest, "Query parameter q is required")
 			return
@@ -140,13 +147,19 @@ func (s *Server) handleWHOISPage(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// handleRootAPI returns API information for root endpoint when Accept: application/json.
-func (s *Server) handleRootAPI(w http.ResponseWriter, r *http.Request) {
-	SendSuccess(w, map[string]interface{}{
-		"service":     constants.InternalName,
-		"description": "WHOIS lookup service — query domains, IPs, and ASNs",
-		"version":     "0.1.0",
-		"endpoints": []string{
+type rootAPIResponseData struct {
+	Service     string   `json:"service"`
+	Description string   `json:"description"`
+	Version     string   `json:"version"`
+	Endpoints   []string `json:"endpoints"`
+}
+
+func (s *Server) rootAPIResponse() rootAPIResponseData {
+	return rootAPIResponseData{
+		Service:     constants.InternalName,
+		Description: "WHOIS lookup service — query domains, IPs, and ASNs",
+		Version:     "0.1.0",
+		Endpoints: []string{
 			"GET " + s.config.APIBasePath() + "/whois/{query}         — generic lookup",
 			"GET " + s.config.APIBasePath() + "/whois/domain/{domain} — domain lookup",
 			"GET " + s.config.APIBasePath() + "/whois/ip/{ip}         — IP lookup",
@@ -157,5 +170,10 @@ func (s *Server) handleRootAPI(w http.ResponseWriter, r *http.Request) {
 			"GET " + s.config.APIBasePath() + "/server/stats          — service statistics",
 			"GET /server/healthz               — health check",
 		},
-	})
+	}
+}
+
+// handleRootAPI returns API information for root endpoint when Accept: application/json.
+func (s *Server) handleRootAPI(w http.ResponseWriter, r *http.Request) {
+	SendSuccess(w, s.rootAPIResponse())
 }

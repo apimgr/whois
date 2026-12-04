@@ -922,14 +922,14 @@ func TestTranslateKeyUnsupportedLanguageFallsBackToEnglish(t *testing.T) {
 
 // --- content.go: DetectClientType edge cases ---
 
-// TestDetectClientTypeXHRNoAccept verifies XHR with no Accept header returns
-// text (no Accept header + empty UA defaults to text for programmatic access).
+// TestDetectClientTypeXHRNoAccept verifies an XHR request with no Accept header
+// and an empty User-Agent uses the browser HTML fallback.
 func TestDetectClientTypeXHRNoAccept(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Header.Set("X-Requested-With", "XMLHttpRequest")
 	got := DetectClientType(req)
-	if got != ClientTypeText {
-		t.Errorf("DetectClientType(XHR no Accept) = %v, want ClientTypeText", got)
+	if got != ClientTypeHTML {
+		t.Errorf("DetectClientType(XHR no Accept) = %v, want ClientTypeHTML", got)
 	}
 }
 

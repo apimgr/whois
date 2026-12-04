@@ -1,16 +1,20 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"strconv"
@@ -18,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/apimgr/whois/src/blocklist"
 	"github.com/apimgr/whois/src/cache"
 	"github.com/apimgr/whois/src/config"
 	"github.com/apimgr/whois/src/geoip"
@@ -160,6 +165,128 @@ func BlocklistMiddleware(next http.Handler) http.Handler {
 	})
 }
 
+func BlocklistManagerMiddleware(manager *blocklist.Manager, action, rejectMessage string, logBlocked bool, trusted []string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if manager == nil {
+				next.ServeHTTP(w, r)
+				return
+			}
+			clientIP := extractClientIP(r, trusted)
+			source := manager.BlockedIPSource(net.ParseIP(clientIP))
+			domainValues := []string{domainHost(r.Header.Get("Origin")), domainHost(r.Header.Get("Referer"))}
+			for key, values := range r.URL.Query() {
+				if isDomainTargetField(key) {
+					domainValues = append(domainValues, values...)
+				}
+			}
+			if bodyValues := readDomainTargetFields(r); len(bodyValues) > 0 {
+				domainValues = append(domainValues, bodyValues...)
+			}
+			for _, value := range domainValues {
+				if source != "" {
+					break
+				}
+				if strings.Contains(value, "@") && !strings.Contains(value, "://") {
+					value = value[strings.LastIndex(value, "@")+1:]
+				}
+				if strings.Contains(value, "://") {
+					value = domainHost(value)
+				}
+				if host := domainHost(value); host != "" {
+					if source = manager.BlockedDomainSource(host); source != "" {
+						break
+					}
+				}
+				if source = manager.BlockedDomainSource(value); source != "" {
+					break
+				}
+			}
+			if source == "" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if logBlocked {
+				log.Printf("blocklist rejected request from %s source=%s", clientIP, source)
+			}
+			if action == "drop" {
+				if r.ProtoMajor < 2 {
+					w.Header().Set("Connection", "close")
+				}
+				return
+			}
+			if rejectMessage != "" {
+				http.Error(w, rejectMessage, http.StatusForbidden)
+				return
+			}
+			writeRequestError(w, r, http.StatusForbidden)
+		})
+	}
+}
+
+func isDomainTargetField(key string) bool {
+	key = strings.ToLower(strings.TrimSpace(key))
+	return key == "email" || key == "url" || key == "endpoint" || key == "link" || key == "destination" || strings.HasSuffix(key, "_url") || strings.HasSuffix(key, "_uri")
+}
+
+func readDomainTargetFields(r *http.Request) []string {
+	if r.Body == nil || r.ContentLength == 0 {
+		return nil
+	}
+	contentType := strings.ToLower(strings.TrimSpace(strings.SplitN(r.Header.Get("Content-Type"), ";", 2)[0]))
+	if contentType != "application/x-www-form-urlencoded" && contentType != "application/json" {
+		return nil
+	}
+	const bodyLimit = 10 << 20
+	body, err := io.ReadAll(io.LimitReader(r.Body, bodyLimit+1))
+	r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(body), r.Body))
+	if err != nil || len(body) > bodyLimit {
+		return nil
+	}
+	fields := make(map[string][]string)
+	if contentType == "application/x-www-form-urlencoded" {
+		parsed, err := url.ParseQuery(string(body))
+		if err != nil {
+			return nil
+		}
+		fields = parsed
+	} else {
+		var payload map[string]any
+		if json.Unmarshal(body, &payload) != nil {
+			return nil
+		}
+		flattenDomainFields(payload, fields)
+	}
+	var values []string
+	for key, entries := range fields {
+		if isDomainTargetField(key) {
+			values = append(values, entries...)
+		}
+	}
+	return values
+}
+
+func flattenDomainFields(payload map[string]any, fields map[string][]string) {
+	for key, value := range payload {
+		switch current := value.(type) {
+		case string:
+			if isDomainTargetField(key) {
+				fields[key] = append(fields[key], current)
+			}
+		case map[string]any:
+			flattenDomainFields(current, fields)
+		}
+	}
+}
+
+func domainHost(value string) string {
+	u, err := url.Parse(value)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	return u.Hostname()
+}
+
 // GeoIPMiddleware blocks or allows requests based on the GeoIP country deny/allow lists.
 // When geoipMgr is nil or no countries are configured, all requests pass through.
 // additional is the trusted_proxies.additional list from config (AI.md PART 12).
@@ -233,6 +360,10 @@ const permissionsPolicy = "accelerometer=(), ambient-light-sensor=(), battery=()
 // debugMode switches CSP to report-only mode.
 // MUST be FOURTH in middleware chain (after CORS, PathSecurity, RequestID).
 func SecurityHeadersMiddleware(fqdn, apiVersion string, sslEnabled, debugMode bool, configuredNEL ...config.NELConfig) func(http.Handler) http.Handler {
+	return securityHeadersMiddleware(fqdn, apiVersion, sslEnabled, debugMode, nil, "", configuredNEL...)
+}
+
+func securityHeadersMiddleware(fqdn, apiVersion string, sslEnabled, debugMode bool, trustedProxies []string, trackingType string, configuredNEL ...config.NELConfig) func(http.Handler) http.Handler {
 	nel := config.NELConfig{Enabled: true, MaxAgeSeconds: 2592000, IncludeSubdomains: true, SampleRate: 1.0}
 	if len(configuredNEL) > 0 {
 		nel = configuredNEL[0]
@@ -265,8 +396,12 @@ func SecurityHeadersMiddleware(fqdn, apiVersion string, sslEnabled, debugMode bo
 	}
 
 	// CSP directive — style-src allows 'unsafe-inline' for inline styles in Go templates.
+	scriptSources := "'self'"
+	if trackingType == "simple" {
+		scriptSources += " https://scripts.simpleanalyticscdn.com"
+	}
 	cspDirective := "default-src 'self'; " +
-		"script-src 'self'; " +
+		"script-src " + scriptSources + "; " +
 		"style-src 'self' 'unsafe-inline'; " +
 		"img-src 'self' data: blob: https:; " +
 		"font-src 'self' https:; " +
@@ -292,6 +427,19 @@ func SecurityHeadersMiddleware(fqdn, apiVersion string, sslEnabled, debugMode bo
 
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			effectiveHTTPS := r.TLS != nil
+			if !effectiveHTTPS {
+				peerHost, _, _ := net.SplitHostPort(r.RemoteAddr)
+				if isTrustedPeer(peerHost, trustedProxies) {
+					forwardedProto := strings.TrimSpace(strings.SplitN(r.Header.Get("X-Forwarded-Proto"), ",", 2)[0])
+					effectiveHTTPS = strings.EqualFold(forwardedProto, "https")
+				}
+			}
+			torOverlay := false
+			if _, ok := torRequestIdentity(r); ok {
+				torOverlay = true
+			}
+			i2pOverlay := isI2PRequest(r)
 			// Honor inbound Sec-GPC: 1 opt-out signal (CCPA/GDPR — AI.md PART 11).
 			ctx := r.Context()
 			if r.Header.Get("Sec-GPC") == "1" {
@@ -315,7 +463,11 @@ func SecurityHeadersMiddleware(fqdn, apiVersion string, sslEnabled, debugMode bo
 			w.Header().Set("Cross-Origin-Embedder-Policy", "unsafe-none")
 			w.Header().Set("Cross-Origin-Resource-Policy", "cross-origin")
 			// Content Security Policy.
-			w.Header().Set(cspHeaderName, cspDirective)
+			csp := cspDirective
+			if !effectiveHTTPS || torOverlay || i2pOverlay {
+				csp = strings.Replace(csp, "; upgrade-insecure-requests", "", 1)
+			}
+			w.Header().Set(cspHeaderName, csp)
 			// Permissions-Policy — all sensors and tracking off by default.
 			w.Header().Set("Permissions-Policy", permissionsPolicy)
 
@@ -329,7 +481,7 @@ func SecurityHeadersMiddleware(fqdn, apiVersion string, sslEnabled, debugMode bo
 			}
 
 			// HSTS — emitted only when SSL is active (PART 11 / RFC 6797).
-			if sslEnabled {
+			if sslEnabled && !torOverlay && !i2pOverlay {
 				w.Header().Set("Strict-Transport-Security",
 					"max-age=63072000; includeSubDomains; preload")
 			}

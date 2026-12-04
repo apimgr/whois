@@ -90,7 +90,14 @@
     "error": "Error",
     "starting": "Starting",
     "unavailable": "Unavailable",
-    "disabled": "Disabled"
+    "disabled": "Disabled",
+    "reason": "Reason",
+    "since": "Since",
+    "recovery": "Recovery",
+    "attempts": "Attempts",
+    "last_attempt": "Last attempt",
+    "next_attempt": "Next attempt",
+    "exhausted": "Recovery attempts exhausted"
   },
   "whois": {
     "title": "WHOIS Lookup",
@@ -114,11 +121,14 @@
     "error_network": "Network error:"
   },
   "pwa": {
-    "update_available": "Update available",
-    "update_action": "Update",
     "offline_title": "You're offline",
     "offline_message": "This page requires a network connection. Check your connection and try again.",
     "offline_retry": "Retry"
+  },
+  "update": {
+    "available": "A new version is available",
+    "now": "Update now",
+    "later": "Later"
   },
   "errors": {
     "bad_request": "Bad request",
@@ -486,6 +496,16 @@
     }
   },
   "help": {
+    "install_heading": "Install the app",
+    "install_why": "Open caswhois in its own window, add a launcher or home-screen icon, and reach pages already cached by your browser while offline.",
+    "install_not": "Installing adds no account or permissions and uses no app store. Remove it with your browser or system's normal uninstall option.",
+    "install_how": "How to install",
+    "install_chrome_edge": "Chrome and Edge: use the install icon in the address bar, or choose Install from the browser menu.",
+    "install_ios": "Safari on iPhone or iPad: open Share, then choose Add to Home Screen.",
+    "install_safari_macos": "Safari on macOS: choose File, then Add to Dock.",
+    "install_firefox_android": "Firefox on Android: open the menu and choose Install.",
+    "install_firefox_desktop": "Firefox on desktop does not support installing this app.",
+    "install_button": "Install",
     "title": "Help",
     "i2p_heading": "I2P eepsite",
     "i2p_intro": "This service is also available through the I2P network at:",
@@ -748,7 +768,7 @@
   "format": {
     "date": "01/02/2006",
     "time": "3:04 PM",
-    "datetime": "01/02/2006 3:04 PM",
+    "datetime": "January 02, 2006 at 15:04:05 MST",
     "am": "AM",
     "pm": "PM",
     "digits": "0123456789"

@@ -241,11 +241,11 @@ Caching backends: `memory` (default), `redis`, or `valkey`. Database drivers: `s
 
 ### REST API
 
-The versioned API returns JSON to browsers and API clients. Non-interactive
-HTTP tools such as curl receive plain text unless they send an explicit
-`Accept` header; `Accept: application/json` always requests JSON. Add `.txt` to
-a versioned API path or send `Accept: text/plain` for plain text. Web pages are
-rendered on the server.
+Versioned API routes return JSON to browsers and API clients. Non-interactive
+HTTP tools such as curl receive plain text when no `Accept` header is sent;
+`Accept: application/json` requests JSON, and `Accept: text/plain` or a `.txt`
+suffix requests plain text. An HTML `Accept` header does not turn a versioned
+API response into a web page. Web pages are rendered on the server.
 
 **Health Check:**
 ```bash

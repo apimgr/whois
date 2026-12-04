@@ -14,6 +14,7 @@ import (
 	"github.com/apimgr/whois/src/cache"
 	"github.com/apimgr/whois/src/common/constants"
 	humanformat "github.com/apimgr/whois/src/common/format"
+	"github.com/apimgr/whois/src/common/i18n"
 	"github.com/apimgr/whois/src/config"
 	"github.com/apimgr/whois/src/health"
 	"github.com/apimgr/whois/src/i2p"
@@ -30,6 +31,7 @@ type HealthResponse struct {
 	// 2. Overall status
 	// Status is one of "healthy", "degraded", or "unhealthy".
 	Status string `json:"status"`
+	Reason string `json:"reason,omitempty"`
 	// PendingRestart is true when a restart is needed to apply a config change.
 	PendingRestart bool `json:"pending_restart,omitempty"`
 	// RestartReason lists settings that changed and require a restart.
@@ -144,8 +146,11 @@ type StatsInfo struct {
 
 type healthPageData struct {
 	translatablePageData
-	AppName       string
-	UptimeDisplay string
+	AppName                       string
+	UptimeDisplay                 string
+	MaintenanceSinceDisplay       string
+	MaintenanceLastAttemptDisplay string
+	MaintenanceNextAttemptDisplay string
 	HealthResponse
 }
 
@@ -219,6 +224,7 @@ func RenderMaintenanceHealth(w http.ResponseWriter, r *http.Request, cfg *config
 			UptimeDisplay:        response.Uptime,
 			HealthResponse:       response,
 		}
+		populateHealthPageTimes(&data, r)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(healthHTTPStatus(response.Status))
 		if err := s.renderTemplate(healthPageTmpl, w, r, data); err != nil {
@@ -227,7 +233,7 @@ func RenderMaintenanceHealth(w http.ResponseWriter, r *http.Request, cfg *config
 		return
 	}
 	accept := r.Header.Get("Accept")
-	if strings.Contains(accept, "application/json") {
+	if acceptsExplicit(accept, "application/json") {
 		s.renderHealthJSON(w, response)
 		return
 	}
@@ -235,7 +241,7 @@ func RenderMaintenanceHealth(w http.ResponseWriter, r *http.Request, cfg *config
 		s.renderHealthFrontendText(w, r, response)
 		return
 	}
-	if strings.Contains(accept, "text/plain") {
+	if acceptsExplicit(accept, "text/plain") {
 		s.renderHealthText(w, response)
 		return
 	}
@@ -288,6 +294,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 			UptimeDisplay:        humanformat.Duration(time.Since(s.startTime), LangFromContext(r.Context())),
 			HealthResponse:       response,
 		}
+		populateHealthPageTimes(&data, r)
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(statusCode)
 		if err := s.renderTemplate(healthPageTmpl, w, r, data); err != nil {
@@ -300,7 +307,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	// Only serve text/plain when the client explicitly requests it.
 	// Default (no Accept header, or unknown) → JSON.
 	accept := r.Header.Get("Accept")
-	if strings.Contains(accept, "application/json") {
+	if acceptsExplicit(accept, "application/json") {
 		s.renderHealthJSON(w, response)
 		return
 	}
@@ -308,7 +315,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		s.renderHealthFrontendText(w, r, response)
 		return
 	}
-	if strings.Contains(accept, "text/plain") {
+	if acceptsExplicit(accept, "text/plain") {
 		s.renderHealthText(w, response)
 		return
 	}
@@ -320,7 +327,7 @@ func (s *Server) renderHealthFrontendText(w http.ResponseWriter, r *http.Request
 	w.WriteHeader(healthHTTPStatus(response.Status))
 	lang := LangFromContext(r.Context())
 	formatTime := func(value time.Time) string {
-		return value.UTC().Format("January 2, 2006 at 3:04 PM UTC")
+		return i18n.FormatDateTimeForRequest(r, value, lang)
 	}
 	buildDate := response.Build.Date
 	if parsed, err := time.Parse(time.RFC3339, buildDate); err == nil {
@@ -333,6 +340,17 @@ func (s *Server) renderHealthFrontendText(w http.ResponseWriter, r *http.Request
 	}
 	_, _ = fmt.Fprintf(w, "%s - %s\n\n", response.Project.Name, response.Project.Tagline)
 	_, _ = fmt.Fprintf(w, "%s:    %s\n", translateKey(lang, "health.status"), statusLabel)
+	if response.Reason != "" {
+		_, _ = fmt.Fprintf(w, "%s:   %s\n", translateKey(lang, "health.reason"), response.Reason)
+	}
+	if response.Maintenance != nil {
+		_, _ = fmt.Fprintf(w, "%s: %s\n", translateKey(lang, "health.maintenance"), response.Maintenance.Message)
+		_, _ = fmt.Fprintf(w, "%s: %s\n", translateKey(lang, "health.since"), formatTime(response.Maintenance.Since))
+		_, _ = fmt.Fprintf(w, "%s: %d\n", translateKey(lang, "health.attempts"), response.Maintenance.SelfHealing.Attempts)
+		if response.Maintenance.SelfHealing.NextAttempt != nil {
+			_, _ = fmt.Fprintf(w, "%s: %s\n", translateKey(lang, "health.next_attempt"), formatTime(*response.Maintenance.SelfHealing.NextAttempt))
+		}
+	}
 	_, _ = fmt.Fprintf(w, "%s:   %s\n", translateKey(lang, "health.version"), response.Version)
 	_, _ = fmt.Fprintf(w, "%s:     %s (%s)\n", translateKey(lang, "health.build"), response.Build.Commit, buildDate)
 	_, _ = fmt.Fprintf(w, "%s:        %s\n", translateKey(lang, "health.go_version"), response.GoVersion)
@@ -375,6 +393,20 @@ func (s *Server) renderHealthFrontendText(w http.ResponseWriter, r *http.Request
 	_, _ = fmt.Fprintf(w, "  %s: %s\n", translateKey(lang, "health.requests_total"), humanformat.Count(response.Stats.RequestsTotal, lang))
 	_, _ = fmt.Fprintf(w, "  %s: %s\n", translateKey(lang, "health.requests_24h"), humanformat.Count(response.Stats.Requests24h, lang))
 	_, _ = fmt.Fprintf(w, "  %s: %s\n", translateKey(lang, "health.active_connections"), humanformat.Count(int64(response.Stats.ActiveConns), lang))
+}
+
+func populateHealthPageTimes(data *healthPageData, r *http.Request) {
+	if data == nil || data.Maintenance == nil {
+		return
+	}
+	lang := LangFromContext(r.Context())
+	data.MaintenanceSinceDisplay = i18n.FormatDateTimeForRequest(r, data.Maintenance.Since, lang)
+	if data.Maintenance.SelfHealing.LastAttempt != nil {
+		data.MaintenanceLastAttemptDisplay = i18n.FormatDateTimeForRequest(r, *data.Maintenance.SelfHealing.LastAttempt, lang)
+	}
+	if data.Maintenance.SelfHealing.NextAttempt != nil {
+		data.MaintenanceNextAttemptDisplay = i18n.FormatDateTimeForRequest(r, *data.Maintenance.SelfHealing.NextAttempt, lang)
+	}
 }
 
 func parseHealthUptime(value string) time.Duration {
@@ -465,6 +497,24 @@ func (s *Server) buildHealthResponse() HealthResponse {
 	}
 
 	status := getOverallStatus(checks)
+	var reason string
+	if s.config.SecretsUnreadable {
+		if status == "healthy" {
+			status = "degraded"
+		}
+		reason = "secrets_unreadable"
+	} else if s.config.ServerTokenInvalid {
+		if status == "healthy" {
+			status = "degraded"
+		}
+		reason = "server_token_invalid"
+	}
+	var maintenanceInfo *MaintenanceInfo
+	if maintenanceReason, message, active := s.database.MaintenanceStatus(); active {
+		status = "maintenance"
+		reason = maintenanceReason
+		maintenanceInfo = &MaintenanceInfo{Reason: maintenanceReason, Message: message, Since: s.database.MaintenanceSince()}
+	}
 	var pendingRestart bool
 	var restartReason []string
 	if s.configManager != nil {
@@ -486,6 +536,8 @@ func (s *Server) buildHealthResponse() HealthResponse {
 			Description: description,
 		},
 		Status:         status,
+		Reason:         reason,
+		Maintenance:    maintenanceInfo,
 		PendingRestart: pendingRestart,
 		RestartReason:  restartReason,
 		Version:        Version,
@@ -783,6 +835,9 @@ func getOverallStatus(checks ChecksInfo) string {
 // checkDatabase verifies the database connection is alive
 func (s *Server) checkDatabase() string {
 	if s.database == nil {
+		return "error"
+	}
+	if _, _, active := s.database.MaintenanceStatus(); active {
 		return "error"
 	}
 	if err := s.database.Read().PingContext(context.Background()); err != nil {

@@ -49,26 +49,26 @@ func Detect() *RuntimeInfo {
 
 // GetFQDN returns the fully qualified domain name
 func GetFQDN() string {
-	// 1. DOMAIN env var (explicit user override, comma-separated)
-	if domain := os.Getenv("DOMAIN"); domain != "" {
-		// Return first domain as primary
-		if idx := strings.Index(domain, ","); idx > 0 {
-			return strings.TrimSpace(domain[:idx])
+	// DOMAIN is the explicit public host override; invalid values are skipped.
+	if domains := GetAllDomains(); len(domains) > 0 {
+		for _, domain := range domains {
+			if validPublicHost(domain) {
+				return strings.ToLower(strings.TrimSuffix(domain, "."))
+			}
 		}
-		return domain
 	}
 
 	// 2. os.Hostname() - cross-platform (Linux, macOS, Windows, BSD)
-	if hostname, err := os.Hostname(); err == nil && hostname != "" {
+	if hostname, err := os.Hostname(); err == nil && validPublicHost(hostname) {
 		if !isLoopback(hostname) {
-			return hostname
+			return strings.ToLower(strings.TrimSuffix(hostname, "."))
 		}
 	}
 
 	// 3. $HOSTNAME env var (skip loopback)
-	if hostname := os.Getenv("HOSTNAME"); hostname != "" {
+	if hostname := os.Getenv("HOSTNAME"); validPublicHost(hostname) {
 		if !isLoopback(hostname) {
-			return hostname
+			return strings.ToLower(strings.TrimSuffix(hostname, "."))
 		}
 	}
 
@@ -82,8 +82,34 @@ func GetFQDN() string {
 		return ipv4
 	}
 
-	// Last resort (not recommended)
-	return "localhost"
+	return ""
+}
+
+func validPublicHost(host string) bool {
+	host = strings.TrimSuffix(strings.TrimSpace(host), ".")
+	if host == "" || strings.ContainsAny(host, ":/@?#[]") {
+		return false
+	}
+	if net.ParseIP(host) != nil {
+		return false
+	}
+	if strings.HasSuffix(strings.ToLower(host), ".onion") || strings.HasSuffix(strings.ToLower(host), ".i2p") || strings.HasSuffix(strings.ToLower(host), ".exit") {
+		return false
+	}
+	if len(host) > 253 {
+		return false
+	}
+	for _, label := range strings.Split(host, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, r := range label {
+			if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '-' {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // isLoopback checks if host is a loopback address

@@ -85,6 +85,35 @@ pipeline {
             }
         }
 
+        stage('Check API Schema Snapshots') {
+            agent { label 'amd64' }
+            steps {
+                sh '''
+                    docker run --rm \
+                        --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \\n' | cut -c1-8)" \
+                        -v ${WORKSPACE}:/app \
+                        -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
+                        -v ${GO_BUILD}:/usr/local/share/go/cache \
+                        -w /app \
+                        -e PROJECT_ORG=${PROJECT_ORG} \
+                        -e PROJECT_NAME=${PROJECT_NAME} \
+                        -e "GOFLAGS=-buildvcs=false -mod=mod" \
+                        casjaysdev/go:latest \
+                        sh -lc 'go run ./src/tools/graphql-schema -check'
+                    docker run --rm --memory=4g --cpus=2 \
+                        -v ${WORKSPACE}:/app \
+                        -v ${GO_CACHE}:/usr/local/share/go/pkg/mod \
+                        -v ${GO_BUILD}:/usr/local/share/go/cache \
+                        -w /app \
+                        -e PROJECT_ORG=${PROJECT_ORG} \
+                        -e PROJECT_NAME=${PROJECT_NAME} \
+                        -e "GOFLAGS=-buildvcs=false -mod=mod" \
+                        casjaysdev/go:latest \
+                        sh -lc 'go run ./src/tools/openapi-schema -check'
+                '''
+            }
+        }
+
         stage('Build Server') {
             parallel {
                 // Linux

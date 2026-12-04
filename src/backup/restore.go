@@ -628,7 +628,8 @@ func performRestore(backupDir string, manifest *Manifest, opts *RestoreOptions) 
 	}{
 		{filepath.Join(backupDir, "server.yml"), filepath.Join(opts.ConfigDir, "server.yml"), false},
 		{filepath.Join(backupDir, "secrets.yml"), filepath.Join(opts.ConfigDir, "secrets.yml"), false},
-		{filepath.Join(backupDir, "yaml.d"), filepath.Join(opts.ConfigDir, "yaml.d"), true},
+		{filepath.Join(backupDir, "server.d"), filepath.Join(opts.ConfigDir, "server.d"), true},
+		{filepath.Join(backupDir, "yaml.d"), filepath.Join(opts.ConfigDir, "server.d"), true},
 		{filepath.Join(backupDir, "assets"), filepath.Join(opts.ConfigDir, "assets"), true},
 		{filepath.Join(backupDir, "server.db"), filepath.Join(opts.DataDir, "server.db"), false},
 		{filepath.Join(backupDir, "users.db"), filepath.Join(opts.DataDir, "users.db"), false},

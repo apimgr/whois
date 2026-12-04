@@ -806,12 +806,12 @@ func TestDetectClientTypeBrowserUA(t *testing.T) {
 	}
 }
 
-// TestDetectClientTypeEmptyUA verifies empty User-Agent defaults to text.
+// TestDetectClientTypeEmptyUA verifies empty User-Agent defaults to HTML.
 func TestDetectClientTypeEmptyUA(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	got := DetectClientType(req)
-	if got != ClientTypeText {
-		t.Errorf("DetectClientType(empty UA) = %q, want text", got)
+	if got != ClientTypeHTML {
+		t.Errorf("DetectClientType(empty UA) = %q, want html", got)
 	}
 }
 

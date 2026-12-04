@@ -51,20 +51,45 @@ type mcpHelpAPIData struct {
 	Project string    `json:"project"`
 }
 
+type mcpInputSchema struct {
+	Type                 string                            `json:"type"`
+	Properties           map[string]mcpInputPropertySchema `json:"properties"`
+	Required             []string                          `json:"required"`
+	AdditionalProperties bool                              `json:"additionalProperties"`
+}
+
+type mcpInputPropertySchema struct {
+	Type       string                   `json:"type"`
+	Format     string                   `json:"format,omitempty"`
+	Items      *mcpSchemaAtom           `json:"items,omitempty"`
+	Properties map[string]mcpSchemaAtom `json:"properties,omitempty"`
+}
+
+type mcpSchemaAtom struct {
+	Type   string `json:"type"`
+	Format string `json:"format,omitempty"`
+}
+
+type mcpToolAnnotations struct {
+	ReadOnlyHint    bool `json:"readOnlyHint"`
+	DestructiveHint bool `json:"destructiveHint"`
+	IdempotentHint  bool `json:"idempotentHint"`
+}
+
 var mcpHelpTmpl = mustParseTemplate("mcp_help", "page/mcp_help.tmpl")
 
 type mcpTool struct {
-	Name        string         `json:"name"`
-	Description string         `json:"description"`
-	InputSchema map[string]any `json:"inputSchema"`
-	Annotations map[string]any `json:"annotations"`
-	Method      string         `json:"-"`
-	Path        string         `json:"-"`
-	Properties  map[string]any `json:"-"`
-	PathArgs    []string       `json:"-"`
-	QueryArgs   []string       `json:"-"`
-	Required    []string       `json:"-"`
-	Operator    bool           `json:"-"`
+	Name        string             `json:"name"`
+	Description string             `json:"description"`
+	InputSchema mcpInputSchema     `json:"inputSchema"`
+	Annotations mcpToolAnnotations `json:"annotations"`
+	Method      string             `json:"-"`
+	Path        string             `json:"-"`
+	Properties  map[string]any     `json:"-"`
+	PathArgs    []string           `json:"-"`
+	QueryArgs   []string           `json:"-"`
+	Required    []string           `json:"-"`
+	Operator    bool               `json:"-"`
 }
 
 func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
@@ -253,7 +278,13 @@ func mcpSameOrigin(origin, base string) bool {
 }
 
 func (s *Server) mcpTools(r *http.Request, operator bool) []mcpTool {
-	spec := swagger.BuildSpecFromRoutes(s.BuildURL(r, "/"), Version, s.config.APIBasePath(), s.apiRoutes())
+	routes := make([]swagger.Route, 0)
+	for _, route := range s.apiRoutes() {
+		if route.Binary == "" {
+			routes = append(routes, route)
+		}
+	}
+	spec := swagger.BuildSpecFromRoutes(s.BuildURL(r, "/"), Version, s.config.APIBasePath(), routes)
 	apiBase := s.config.APIBasePath()
 	tools := make([]mcpTool, 0)
 	for path, item := range spec.Paths {
@@ -275,9 +306,11 @@ func (s *Server) mcpTools(r *http.Request, operator bool) []mcpTool {
 				continue
 			}
 			properties := make(map[string]any)
+			inputProperties := make(map[string]mcpInputPropertySchema)
 			var required, paths, queries []string
 			for _, parameter := range op.Parameters {
-				properties[parameter.Name] = mcpSchema(parameter.Schema, spec.Components.Schemas)
+				inputProperties[parameter.Name] = mcpSchema(parameter.Schema, spec.Components.Schemas)
+				properties[parameter.Name] = inputProperties[parameter.Name]
 				if parameter.Required {
 					required = append(required, parameter.Name)
 				}
@@ -293,23 +326,25 @@ func (s *Server) mcpTools(r *http.Request, operator bool) []mcpTool {
 					if media.Schema.Ref != "" {
 						if bodySchema, ok := spec.Components.Schemas[strings.TrimPrefix(media.Schema.Ref, "#/components/schemas/")]; ok {
 							for key, value := range bodySchema.Properties {
-								properties[key] = mcpSchema(value, spec.Components.Schemas)
+								inputProperties[key] = mcpSchema(value, spec.Components.Schemas)
+								properties[key] = inputProperties[key]
 							}
 							required = append(required, bodySchemaRequired(bodySchema)...)
 						}
 					} else {
 						for key, value := range media.Schema.Properties {
-							properties[key] = mcpSchema(value, spec.Components.Schemas)
+							inputProperties[key] = mcpSchema(value, spec.Components.Schemas)
+							properties[key] = inputProperties[key]
 						}
 					}
 				}
 			}
-			annotations := map[string]any{"readOnlyHint": candidate.method == http.MethodGet, "destructiveHint": candidate.method == http.MethodDelete, "idempotentHint": candidate.method == http.MethodPut || candidate.method == http.MethodDelete}
+			annotations := mcpToolAnnotations{ReadOnlyHint: candidate.method == http.MethodGet, DestructiveHint: candidate.method == http.MethodDelete, IdempotentHint: candidate.method == http.MethodPut || candidate.method == http.MethodDelete}
 			description := strings.TrimSpace(op.Description)
 			if description == "" {
 				description = strings.TrimSpace(op.Summary)
 			}
-			tools = append(tools, mcpTool{Name: op.OperationID, Description: description, InputSchema: map[string]any{"type": "object", "properties": properties, "required": required, "additionalProperties": false}, Annotations: annotations, Method: candidate.method, Path: apiBase + basePath, Properties: properties, PathArgs: paths, QueryArgs: queries, Required: required, Operator: operatorOnly})
+			tools = append(tools, mcpTool{Name: op.OperationID, Description: description, InputSchema: mcpInputSchema{Type: "object", Properties: inputProperties, Required: required, AdditionalProperties: false}, Annotations: annotations, Method: candidate.method, Path: apiBase + basePath, Properties: properties, PathArgs: paths, QueryArgs: queries, Required: required, Operator: operatorOnly})
 		}
 	}
 	sort.Slice(tools, func(i, j int) bool { return tools[i].Name < tools[j].Name })
@@ -340,27 +375,34 @@ func decodeMCPName(value string) (string, error) {
 	return value, nil
 }
 
-func mcpSchema(schema swagger.Schema, components map[string]swagger.Schema) map[string]any {
+func mcpSchema(schema swagger.Schema, components map[string]swagger.Schema) mcpInputPropertySchema {
 	if schema.Ref != "" {
 		if resolved, ok := components[strings.TrimPrefix(schema.Ref, "#/components/schemas/")]; ok {
 			return mcpSchema(resolved, components)
 		}
 	}
-	result := map[string]any{"type": schema.Type}
-	if schema.Format != "" {
-		result["format"] = schema.Format
-	}
+	result := mcpInputPropertySchema{Type: schema.Type, Format: schema.Format}
 	if schema.Items != nil {
-		result["items"] = mcpSchema(*schema.Items, components)
+		item := mcpSchemaAtomFor(*schema.Items, components)
+		result.Items = &item
 	}
 	if len(schema.Properties) > 0 {
-		properties := map[string]any{}
+		properties := make(map[string]mcpSchemaAtom, len(schema.Properties))
 		for key, property := range schema.Properties {
-			properties[key] = mcpSchema(property, components)
+			properties[key] = mcpSchemaAtomFor(property, components)
 		}
-		result["properties"] = properties
+		result.Properties = properties
 	}
 	return result
+}
+
+func mcpSchemaAtomFor(schema swagger.Schema, components map[string]swagger.Schema) mcpSchemaAtom {
+	if schema.Ref != "" {
+		if resolved, ok := components[strings.TrimPrefix(schema.Ref, "#/components/schemas/")]; ok {
+			return mcpSchemaAtomFor(resolved, components)
+		}
+	}
+	return mcpSchemaAtom{Type: schema.Type, Format: schema.Format}
 }
 
 func bodySchemaRequired(schema swagger.Schema) []string {

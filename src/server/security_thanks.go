@@ -17,6 +17,10 @@ type securityThanksPageData struct {
 	Entries []securityThanksEntry
 }
 
+type securityThanksAPIResponse struct {
+	Entries []securityThanksEntry `json:"entries"`
+}
+
 var securityThanksTemplate = mustParseTemplate("security-thanks", "page/security_thanks.tmpl")
 
 func (s *Server) securityThanksEntries() ([]securityThanksEntry, error) {

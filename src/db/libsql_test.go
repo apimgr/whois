@@ -39,36 +39,12 @@ func TestValidateLibSQL_ValidURL(t *testing.T) {
 	}
 }
 
-// --- buildLibSQLDSN ---
-
-func TestBuildLibSQLDSN_NoToken(t *testing.T) {
-	dsn := buildLibSQLDSN("libsql://example.turso.io", "")
-	if dsn != "libsql://example.turso.io" {
-		t.Errorf("buildLibSQLDSN = %q, want unchanged url", dsn)
-	}
-}
-
-func TestBuildLibSQLDSN_TokenAppendedWithQuestionMark(t *testing.T) {
-	dsn := buildLibSQLDSN("libsql://example.turso.io", "secret-token")
-	want := "libsql://example.turso.io?authToken=secret-token"
-	if dsn != want {
-		t.Errorf("buildLibSQLDSN = %q, want %q", dsn, want)
-	}
-}
-
-func TestBuildLibSQLDSN_TokenAppendedWithAmpersand(t *testing.T) {
-	dsn := buildLibSQLDSN("libsql://example.turso.io?foo=bar", "secret-token")
-	want := "libsql://example.turso.io?foo=bar&authToken=secret-token"
-	if dsn != want {
-		t.Errorf("buildLibSQLDSN = %q, want %q", dsn, want)
-	}
-}
-
-func TestBuildLibSQLDSN_ExistingAuthTokenNotDuplicated(t *testing.T) {
-	url := "libsql://example.turso.io?authToken=already-set"
-	dsn := buildLibSQLDSN(url, "different-token")
-	if dsn != url {
-		t.Errorf("buildLibSQLDSN = %q, want unchanged url %q", dsn, url)
+func TestValidateLibSQLRejectsCredentialAndTLSQueryParameters(t *testing.T) {
+	for _, key := range []string{"authToken", "auth_token", "jwt", "tls"} {
+		err := validateLibSQL(&DatabaseConfig{Driver: "libsql", URL: "libsql://example.turso.io?" + key + "=value"})
+		if err == nil || !strings.Contains(err.Error(), key) {
+			t.Errorf("validateLibSQL(%s query) = %v, want a rejection naming the query key", key, err)
+		}
 	}
 }
 

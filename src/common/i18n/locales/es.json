@@ -90,7 +90,14 @@
     "error": "error",
     "starting": "Comenzando",
     "unavailable": "No disponible",
-    "disabled": "Discapacitado"
+    "disabled": "Desactivado",
+    "reason": "Razón",
+    "since": "Desde",
+    "recovery": "Recuperación",
+    "attempts": "Intentos",
+    "last_attempt": "Último intento",
+    "next_attempt": "Próximo intento",
+    "exhausted": "Se agotaron los intentos de recuperación"
   },
   "whois": {
     "title": "Consulta WHOIS",
@@ -114,11 +121,14 @@
     "error_network": "Error de red:"
   },
   "pwa": {
-    "update_available": "Actualización disponible",
-    "update_action": "Actualizar",
     "offline_title": "Estás sin conexión",
     "offline_message": "Esta página requiere conexión a internet. Comprueba tu conexión e inténtalo de nuevo.",
     "offline_retry": "Reintentar"
+  },
+  "update": {
+    "available": "Hay una nueva versión disponible",
+    "now": "Actualizar ahora",
+    "later": "Más tarde"
   },
   "errors": {
     "bad_request": "Solicitud incorrecta",
@@ -439,6 +449,16 @@
     }
   },
   "help": {
+    "install_heading": "Instalar la aplicación",
+    "install_why": "Abre caswhois en su propia ventana, añade un acceso directo o icono a la pantalla de inicio y consulta sin conexión las páginas que el navegador ya haya guardado.",
+    "install_not": "La instalación no crea una cuenta ni solicita permisos, y no usa una tienda de aplicaciones. Para quitarla, usa la opción habitual de desinstalación del navegador o del sistema.",
+    "install_how": "Cómo instalar",
+    "install_chrome_edge": "Chrome y Edge: usa el icono de instalación de la barra de direcciones o elige Instalar en el menú del navegador.",
+    "install_ios": "Safari en iPhone o iPad: abre Compartir y elige Añadir a pantalla de inicio.",
+    "install_safari_macos": "Safari en macOS: elige Archivo y luego Añadir al Dock.",
+    "install_firefox_android": "Firefox en Android: abre el menú y elige Instalar.",
+    "install_firefox_desktop": "Firefox para escritorio no permite instalar esta aplicación.",
+    "install_button": "Instalar",
     "title": "Ayuda",
     "i2p_heading": "Sitio eepsite de I2P",
     "i2p_intro": "Este servicio también está disponible a través de la red I2P en:",

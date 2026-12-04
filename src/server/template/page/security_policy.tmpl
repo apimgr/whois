@@ -6,7 +6,7 @@
 {{define "page_content"}}
 {{if .ConsentRequired}}<p role="status"><a href="{{path "/server/preferences#privacy"}}">{{t .Lang "preferences.consent_required"}}</a></p>{{end}}
 
-<main id="main-content">
+<main id="main-content" class="site-main">
   <div class="container container-md">
     <header class="page-header"><h1 class="page-title">{{t .Lang "security.policy_title"}}</h1><p class="page-lead">{{t .Lang "security.policy_description"}}</p></header>
     <section class="section-card" aria-labelledby="policy-content-heading">

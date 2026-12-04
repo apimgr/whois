@@ -12,12 +12,11 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// replaceBinary replaces the running binary (Windows)
+// replaceBinary replaces the companion CLI binary (Windows).
 // Windows cannot delete/rename a running executable, so we:
 // 1. Rename current binary to .old
 // 2. Move new binary to current path
 // 3. Schedule .old for deletion on reboot (or delete after restart)
-// Per AI.md PART 22 specification
 func replaceBinary(currentPath, newBinaryPath string) error {
 	oldPath := currentPath + ".old"
 
@@ -44,34 +43,6 @@ func replaceBinary(currentPath, newBinaryPath string) error {
 		windows.MoveFileEx(oldPathPtr, nil, windows.MOVEFILE_DELAY_UNTIL_REBOOT)
 	}
 
-	return nil
-}
-
-// restartSelf starts a new instance and exits (Windows)
-// Windows doesn't support exec() replacement, so we spawn new process and exit
-// Per AI.md PART 22 specification
-func restartSelf() error {
-	exe, err := os.Executable()
-	if err != nil {
-		return fmt.Errorf("get executable path: %w", err)
-	}
-
-	// Start new process
-	cmd := exec.Command(exe, os.Args[1:]...)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	cmd.Stdin = os.Stdin
-
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("failed to start new process: %w", err)
-	}
-
-	// Give the new process time to start
-	time.Sleep(100 * time.Millisecond)
-
-	// Exit current process
-	os.Exit(0)
-	// Unreachable
 	return nil
 }
 

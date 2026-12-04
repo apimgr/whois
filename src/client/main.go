@@ -23,11 +23,12 @@ import (
 
 // Build info — set via -ldflags at build time
 var (
-	Version      = "dev"
-	CommitID     = "unknown"
-	BuildEpoch   = "0"
-	BuildDate    = "N/A"
-	OfficialSite = ""
+	clientOutputLanguage = "en"
+	Version              = "dev"
+	CommitID             = "unknown"
+	BuildEpoch           = "0"
+	BuildDate            = "N/A"
+	OfficialSite         = ""
 )
 
 func init() {
@@ -136,12 +137,7 @@ func run(args []string) int {
 	}
 
 	applyEnvOverrides(cfg)
-	if flagVersion {
-		showVersion(cfg.Server)
-		return 0
-	}
-
-	// Resolve language: flag > config > env > default
+	// Resolve language: flag > config > env > default.
 	lang := flagLang
 	if lang == "" {
 		lang = cfg.Lang
@@ -155,8 +151,13 @@ func run(args []string) int {
 	if !i18n.IsSupported(lang) {
 		lang = "en"
 	}
+	clientOutputLanguage = lang
 	tr, _ := i18n.Load(lang)
 	_ = tr
+	if flagVersion {
+		showVersion(cfg.Server)
+		return 0
+	}
 
 	// Resolve color: flag > NO_COLOR env > auto-detect
 	colorEnabled := resolveColor(flagColor)
@@ -196,7 +197,7 @@ func run(args []string) int {
 	switch mode {
 	case display.ModeTUI:
 		client := lookup.New(cfg.Server, cfg.Token, Version)
-		if err := tui.Run(client); err != nil {
+		if err := tui.Run(client, lang); err != nil {
 			fmt.Fprintf(os.Stderr, "TUI error: %v\n", err)
 			return 1
 		}
@@ -243,8 +244,8 @@ func runUpdateCommand(cmd string, cfg *config.CLIConfig, configPath string) int 
 		cmd = "yes"
 	}
 
-	switch {
-	case cmd == "check":
+	switch cmd {
+	case "check":
 		// Update discovery follows the configured server and its release channel.
 		if cfg.Server != "" {
 			info, err := update.CheckCLIUpdates(cfg.Server, Version)
@@ -263,7 +264,7 @@ func runUpdateCommand(cmd string, cfg *config.CLIConfig, configPath string) int 
 			return 1
 		}
 
-	case cmd == "yes":
+	case "yes":
 		// Update discovery follows the configured server and its release channel.
 		if cfg.Server != "" {
 			fmt.Println("Checking for updates via server…")
@@ -445,6 +446,17 @@ func runQuery(query string, cfg *config.CLIConfig) int {
 	return printResult(result, err, cfg.Format)
 }
 
+func formatClientTimestamp(raw, lang string) string {
+	value, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		return raw
+	}
+	if !i18n.IsSupported(lang) {
+		lang = "en"
+	}
+	return i18n.FormatTimeInZone(value, lang, time.Local.String())
+}
+
 // printResult outputs a lookup result in the requested format and returns an exit code.
 func printResult(result *lookup.Result, err error, format string) int {
 	if err != nil {
@@ -468,16 +480,24 @@ func printResult(result *lookup.Result, err error, format string) int {
 		fmt.Printf("Query:     %s\n", result.Query)
 		fmt.Printf("Type:      %s\n", result.Type)
 		fmt.Printf("Server:    %s\n", result.Server)
-		fmt.Printf("Timestamp: %s\n\n", result.Timestamp)
+		fmt.Printf("Timestamp: %s\n\n", formatClientTimestamp(result.Timestamp, clientOutputLanguage))
 		fmt.Println(result.Raw)
 	}
 	return 0
 }
 
+func formatClientBuildDate(epoch, fallback, lang string) string {
+	seconds, err := strconv.ParseInt(epoch, 10, 64)
+	if err != nil || seconds <= 0 {
+		return fallback
+	}
+	return i18n.FormatTimeInZone(time.Unix(seconds, 0), lang, time.Local.String())
+}
+
 func showVersion(serverURL string) {
 	binaryName := filepath.Base(os.Args[0])
 	fmt.Printf("%s version %s (%s) built on %s for %s/%s\n",
-		binaryName, Version, CommitID, BuildDate, runtime.GOOS, runtime.GOARCH)
+		binaryName, Version, CommitID, formatClientBuildDate(BuildEpoch, BuildDate, clientOutputLanguage), runtime.GOOS, runtime.GOARCH)
 	if strings.TrimSpace(serverURL) == "" {
 		return
 	}
@@ -519,6 +539,7 @@ func showHelp() {
 	fmt.Println("  lookup <query>     Auto-detect query type")
 	fmt.Println("  validate <query>   Validate query without lookup")
 	fmt.Println("  <query>            Direct lookup (auto-detect)")
+	fmt.Println("Screen readers: use CLI commands; the full-screen TUI is not accessible.")
 	fmt.Println()
 	fmt.Println("Flags:")
 	fmt.Println("  -h, --help                   Show this help")

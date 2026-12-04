@@ -5,9 +5,13 @@ import (
 	"encoding/base64"
 	"fmt"
 	"gopkg.in/yaml.v3"
+	"log"
 	"math/big"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 )
 
 const tokenAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
@@ -115,27 +119,26 @@ func GenerateDefaultConfig(configDir string) error {
 		}
 	}
 
-	// A fresh installation writes only this node's settings. Area files are
-	// created by explicit workflows or by migration of an existing full file.
+	// A fresh installation writes the merged base settings and credentials only.
 	serverConfig := Default()
+	seedInitEnvironment(serverConfig)
 	serverConfig.Port = port
-	configData, err := marshalNodeConfig(serverConfig)
+	configData, seededSecrets, err := marshalServerConfig(serverConfig)
 	if err != nil {
-		return fmt.Errorf("marshal default node configuration: %w", err)
+		return fmt.Errorf("marshal initial configuration: %w", err)
 	}
 
 	// Write the public configuration without credentials.
-	if err := os.WriteFile(configPath, configData, 0600); err != nil {
+	if err := atomicPrivateWrite(configPath, configData); err != nil {
 		return fmt.Errorf("failed to write config file: %w", err)
 	}
-	if err := os.Chmod(configPath, 0600); err != nil {
-		return fmt.Errorf("secure config file: %w", err)
+	if len(seededSecrets) > 0 {
+		if err := writeSecretMap(filepath.Join(configDir, "secrets.yml"), seededSecrets); err != nil {
+			return fmt.Errorf("persist init-only credentials: %w", err)
+		}
 	}
 	if err := writeServerSecrets(filepath.Join(configDir, "secrets.yml"), token, encryptionKey); err != nil {
 		return fmt.Errorf("failed to write secrets file: %w", err)
-	}
-	if err := ensureDefaultPagesConfig(configDir, serverConfig.Pages.Help.MCP); err != nil {
-		return fmt.Errorf("failed to write default pages config: %w", err)
 	}
 	if newToken {
 		fmt.Printf("Generated operator token: %s\n", token)
@@ -144,44 +147,72 @@ func GenerateDefaultConfig(configDir string) error {
 	return nil
 }
 
-func ensureDefaultPagesConfig(configDir, mcpHelp string) error {
-	dropDir := filepath.Join(configDir, "yaml.d")
-	if err := os.MkdirAll(dropDir, 0700); err != nil {
-		return err
+func seedInitEnvironment(cfg *ServerConfig) {
+	if value := os.Getenv("APPLICATION_NAME"); value != "" {
+		cfg.Branding.Title = value
 	}
-	if err := os.Chmod(dropDir, 0700); err != nil {
-		return err
+	if value := os.Getenv("APPLICATION_TAGLINE"); value != "" {
+		cfg.Branding.Tagline = value
 	}
-	data, err := yaml.Marshal(map[string]any{
-		"server": map[string]any{
-			"pages": map[string]any{
-				"help": map[string]any{"mcp": mcpHelp},
-			},
-		},
-	})
-	if err != nil {
-		return err
+	if value := strings.TrimSpace(os.Getenv("DATABASE_URL")); value != "" {
+		cfg.Database.URL = value
+		selectedDriver := "sqlite"
+		if parsed, err := url.Parse(value); err == nil {
+			switch parsed.Scheme {
+			case "libsql", "https", "http":
+				selectedDriver = "libsql"
+			}
+		}
+		cfg.Database.Driver = selectedDriver
+		if requested := strings.TrimSpace(os.Getenv("DATABASE_DRIVER")); requested != "" && !strings.EqualFold(requested, selectedDriver) {
+			log.Printf("WARN: DATABASE_DRIVER disagrees with DATABASE_URL scheme; the URL scheme selects the driver")
+		}
+	} else if value := strings.TrimSpace(os.Getenv("DATABASE_DRIVER")); value != "" {
+		cfg.Database.Driver = value
 	}
-	path := filepath.Join(dropDir, "pages.yml")
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if os.IsExist(err) {
-		return nil
+	if value := strings.TrimSpace(os.Getenv("CACHE_URL")); value != "" {
+		cfg.Cache.URL = value
+		if parsed, err := url.Parse(value); err == nil {
+			cfg.Cache.Type = strings.ToLower(parsed.Scheme)
+		}
 	}
-	if err != nil {
-		return err
+	if value := strings.TrimSpace(os.Getenv("I2P_ENABLED")); value != "" {
+		switch strings.ToLower(value) {
+		case "1", "true", "yes", "on":
+			cfg.I2P.Enabled = true
+		case "0", "false", "no", "off":
+			cfg.I2P.Enabled = false
+		default:
+			log.Printf("WARN: invalid I2P_ENABLED value; using the default")
+		}
+	} else if isApplicationContainer() {
+		cfg.I2P.Enabled = true
 	}
-	if _, err = file.Write(data); err == nil {
-		err = file.Sync()
+	if value := os.Getenv("SMTP_HOST"); value != "" {
+		cfg.Notifications.Email.SMTP.Host = value
 	}
-	closeErr := file.Close()
-	if err == nil {
-		err = closeErr
+	if value := os.Getenv("SMTP_PORT"); value != "" {
+		if port, err := strconv.Atoi(value); err == nil && port > 0 && port <= 65535 {
+			cfg.Notifications.Email.SMTP.Port = port
+		} else {
+			log.Printf("WARN: invalid SMTP_PORT value; using the default")
+		}
 	}
-	if err != nil {
-		_ = os.Remove(path)
-		return err
+	if value := os.Getenv("SMTP_USERNAME"); value != "" {
+		cfg.Notifications.Email.SMTP.Username = value
 	}
-	return nil
+	if value := os.Getenv("SMTP_PASSWORD"); value != "" {
+		cfg.Notifications.Email.SMTP.Password = value
+	}
+	if value := os.Getenv("SMTP_TLS"); value != "" {
+		cfg.Notifications.Email.SMTP.TLS = value
+	}
+	if value := os.Getenv("SMTP_FROM_NAME"); value != "" {
+		cfg.Notifications.Email.From.Name = value
+	}
+	if value := os.Getenv("SMTP_FROM_EMAIL"); value != "" {
+		cfg.Notifications.Email.From.Email = value
+	}
 }
 
 func writeServerSecrets(path, token, encryptionKey string) error {

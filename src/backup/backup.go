@@ -332,8 +332,6 @@ func readBackupArchive(path, password string) ([]byte, *Manifest, error) {
 		if err != nil {
 			return nil, nil, err
 		}
-	} else if password == "" {
-		// Unencrypted archives do not need a password.
 	}
 	if err := verifyBackupIntegrity(data); err != nil {
 		return nil, nil, err
@@ -481,7 +479,7 @@ func buildContentArchive(opts *BackupOptions, manifest *Manifest) ([]byte, error
 	if err := addPathToTar(tw, opts.ConfigDir, "server.yml", &manifest.Contents); err != nil {
 		return nil, err
 	}
-	for _, directory := range []string{"yaml.d", "assets"} {
+	for _, directory := range []string{"server.d", "assets"} {
 		path := filepath.Join(opts.ConfigDir, directory)
 		if dirExists(path) {
 			if err := addDirToTar(tw, path, directory, &manifest.Contents); err != nil {

@@ -117,7 +117,7 @@ func TestBuildOpenAPISpec(t *testing.T) {
 		t.Error("missing bearerAuth security scheme")
 	}
 
-	if _, ok := spec.Paths["/api/v1/server/schedulers"]; ok {
-		t.Error("operator-only routes must not appear in public OpenAPI")
+	if schedulers, ok := spec.Paths["/api/v1/server/schedulers"]; !ok || schedulers.Get == nil || len(schedulers.Get.Security) == 0 {
+		t.Error("operator-only routes must appear with bearer authentication in OpenAPI")
 	}
 }

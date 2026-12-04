@@ -14,6 +14,9 @@ import (
 // getServerTokenHash returns the cached SHA-256 hash of the server token.
 func (s *Server) getServerTokenHash() []byte {
 	s.serverTokenHashOnce.Do(func() {
+		if s.config.ServerTokenInvalid || s.config.SecretsUnreadable {
+			return
+		}
 		h := sha256.Sum256([]byte(s.config.ServerToken))
 		s.serverTokenHash = h
 	})

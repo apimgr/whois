@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	pathpkg "path"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -19,11 +21,13 @@ import (
 
 	"github.com/apimgr/whois/src/backup"
 	"github.com/apimgr/whois/src/common/constants"
+	"github.com/apimgr/whois/src/common/i18n"
 	"github.com/apimgr/whois/src/common/terminal"
 	"github.com/apimgr/whois/src/config"
 	"github.com/apimgr/whois/src/db"
 	caslogger "github.com/apimgr/whois/src/logger"
 	"github.com/apimgr/whois/src/security"
+	"github.com/apimgr/whois/src/svcmgr"
 	"github.com/apimgr/whois/src/update"
 	"gopkg.in/yaml.v3"
 )
@@ -34,6 +38,56 @@ func okMark() string {
 		return "+"
 	}
 	return "✓"
+}
+
+func formatCLIUserDateTime(value time.Time) string {
+	lang := cliOutputLanguage
+	if !i18n.IsSupported(lang) {
+		lang = "en"
+	}
+	return i18n.FormatTimeInZone(value, lang, time.Local.String())
+}
+
+func printPersistedUpdateStatus(output io.Writer, configDir string, settings statusServerSettings) {
+	databaseDir := settings.DatabaseDir
+	if databaseDir == "" {
+		databaseDir = filepath.Join(getDataDir(configDir), "db")
+	}
+	databasePath, err := filepath.Abs(filepath.Join(databaseDir, "server.db"))
+	if err != nil {
+		_, _ = fmt.Fprintln(output, "  Update:  unknown")
+		return
+	}
+	dsn := "file:" + (&url.URL{Path: filepath.ToSlash(databasePath)}).EscapedPath() + "?mode=ro"
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	readDB, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		_, _ = fmt.Fprintln(output, "  Update:  unknown")
+		return
+	}
+	defer func() { _ = readDB.Close() }()
+	var currentVersion, latestVersion string
+	var available int
+	var checkedAt int64
+	err = readDB.QueryRowContext(ctx, `SELECT current_version,latest_version,available,checked_at FROM update_check_state WHERE id='server'`).Scan(&currentVersion, &latestVersion, &available, &checkedAt)
+	if err != nil {
+		_, _ = fmt.Fprintln(output, "  Update:  unknown")
+		return
+	}
+	checkedTime := time.Unix(checkedAt, 0).UTC()
+	state := "unknown"
+	if age := time.Since(checkedTime); age >= 0 && age <= 48*time.Hour && currentVersion == Version {
+		state = "current"
+		if available != 0 {
+			state = "available (" + latestVersion + ")"
+		}
+	}
+	_, _ = fmt.Fprintf(output, "  Update:  %s (checked %s)\n", state, formatCLIUserDateTime(checkedTime))
+	var taskStatus string
+	if err := readDB.QueryRowContext(ctx, `SELECT COALESCE(last_status,'') FROM scheduler_tasks WHERE id='update_check'`).Scan(&taskStatus); err == nil && strings.EqualFold(taskStatus, "failed") {
+		_, _ = fmt.Fprintln(output, "  Update check task: failed; showing last successful result")
+	}
 }
 
 // failMark returns ✗ when color/emoji output is enabled, or "x" when NO_COLOR is set.
@@ -122,19 +176,24 @@ func checkStatusWithPID(configDir, dataDirOverride, pidFileOverride string) int 
 
 	healthy := health.Status == "healthy"
 	output := os.Stdout
-	if !healthy {
-		output = os.Stderr
-	}
 	if healthy {
-		fmt.Fprintf(output, "%s Server Status: Running\n", okMark())
+		_, _ = fmt.Fprintf(output, "%s Server Status: Running\n", okMark())
 	} else {
-		fmt.Fprintf(output, "%s Server Status: Running (unhealthy)\n", failMark())
-		fmt.Fprintf(output, "  Status: %s\n", health.Status)
+		_, _ = fmt.Fprintf(output, "%s Server Status: Running (unhealthy)\n", failMark())
+		_, _ = fmt.Fprintf(output, "  Status: %s\n", health.Status)
 	}
-	fmt.Fprintf(output, "  Port:    %d\n", port)
-	fmt.Fprintf(output, "  Version: %s\n", health.Version)
-	fmt.Fprintf(output, "  Uptime:  %s\n", health.Uptime)
-	fmt.Fprintf(output, "  Mode:    %s\n", health.Mode)
+	_, _ = fmt.Fprintf(output, "  Port:    %d\n", port)
+	_, _ = fmt.Fprintf(output, "  Version: %s\n", health.Version)
+	_, _ = fmt.Fprintf(output, "  Uptime:  %s\n", health.Uptime)
+	_, _ = fmt.Fprintf(output, "  Mode:    %s\n", health.Mode)
+	if runtime.GOOS == "windows" {
+		serviceState, serviceErr := svcmgr.QueryWindowsServiceState(constants.InternalName)
+		_, _ = fmt.Fprintf(output, "  Windows service: %s\n", serviceState)
+		if serviceErr != nil {
+			fmt.Fprintf(os.Stderr, "Warning: Windows service state is unknown: %v\n", serviceErr)
+		}
+	}
+	printPersistedUpdateStatus(output, configDir, settings)
 
 	torLabel := "Disabled"
 	switch health.Features.Tor.Status {
@@ -146,9 +205,9 @@ func checkStatusWithPID(configDir, dataDirOverride, pidFileOverride string) int 
 		torLabel = "Unavailable"
 	}
 	if health.Features.Tor.Enabled || health.Features.Tor.Status != "" {
-		fmt.Fprintf(output, "Tor Hidden Service: %s\n", torLabel)
+		_, _ = fmt.Fprintf(output, "Tor Hidden Service: %s\n", torLabel)
 		if health.Features.Tor.Hostname != "" {
-			fmt.Fprintf(output, "  Address: %s\n", health.Features.Tor.Hostname)
+			_, _ = fmt.Fprintf(output, "  Address: %s\n", health.Features.Tor.Hostname)
 		}
 	}
 
@@ -166,15 +225,16 @@ func checkStatusWithPID(configDir, dataDirOverride, pidFileOverride string) int 
 		case "error":
 			label = "Error"
 		}
-		fmt.Fprintf(output, "I2P Eepsite: %s (%s)\n", label, health.Features.I2P.Provider)
+		_, _ = fmt.Fprintf(output, "I2P Eepsite: %s (%s)\n", label, health.Features.I2P.Provider)
 		if health.Features.I2P.Hostname != "" {
-			fmt.Fprintf(output, "  Address: %s\n", health.Features.I2P.Hostname)
+			_, _ = fmt.Fprintf(output, "  Address: %s\n", health.Features.I2P.Hostname)
 		}
 	}
 
 	if healthy {
 		return 0
 	}
+	fmt.Fprintf(os.Stderr, "Error: server health is %s\n", health.Status)
 	return 1
 }
 
@@ -217,10 +277,11 @@ func findServerPortWithPID(configDir, dataDirOverride, pidFileOverride string) (
 }
 
 type statusServerSettings struct {
-	Port       int
-	BaseURL    string
-	APIVersion string
-	DataDir    string
+	Port        int
+	BaseURL     string
+	APIVersion  string
+	DataDir     string
+	DatabaseDir string
 }
 
 // readStatusServerSettings reads listener and API routing values without
@@ -229,7 +290,10 @@ func readStatusServerSettings(configDir string) (statusServerSettings, error) {
 	configDir = getConfigDir(configDir)
 	settings := statusServerSettings{BaseURL: "/", APIVersion: config.DefaultAPIVersion}
 	files := []string{filepath.Join(configDir, "server.yml")}
-	dropinDir := filepath.Join(configDir, "yaml.d")
+	dropinDir := filepath.Join(configDir, "server.d")
+	if _, err := os.Stat(dropinDir); os.IsNotExist(err) {
+		dropinDir = filepath.Join(configDir, "yaml.d")
+	}
 	if entries, err := os.ReadDir(dropinDir); err == nil {
 		var dropins []string
 		for _, entry := range entries {
@@ -255,11 +319,17 @@ func readStatusServerSettings(configDir string) (statusServerSettings, error) {
 				BaseURL    string `yaml:"baseurl"`
 				APIVersion string `yaml:"api_version"`
 				DataDir    string `yaml:"data_dir"`
+				Database   struct {
+					Dir string `yaml:"dir"`
+				} `yaml:"database"`
 			} `yaml:"server"`
 			Port       any    `yaml:"port"`
 			BaseURL    string `yaml:"baseurl"`
 			APIVersion string `yaml:"api_version"`
 			DataDir    string `yaml:"data_dir"`
+			Database   struct {
+				Dir string `yaml:"dir"`
+			} `yaml:"database"`
 		}
 		if err := yaml.Unmarshal(data, &document); err != nil {
 			return statusServerSettings{}, fmt.Errorf("parse %s: %w", file, err)
@@ -294,6 +364,16 @@ func readStatusServerSettings(configDir string) (statusServerSettings, error) {
 		if dataDir != "" {
 			settings.DataDir = dataDir
 		}
+		databaseDir := document.Server.Database.Dir
+		if databaseDir == "" {
+			databaseDir = document.Database.Dir
+		}
+		if databaseDir != "" {
+			settings.DatabaseDir = databaseDir
+		}
+	}
+	if envDatabaseDir := strings.TrimSpace(os.Getenv("DATABASE_DIR")); envDatabaseDir != "" {
+		settings.DatabaseDir = envDatabaseDir
 	}
 	if envPort := strings.TrimSpace(os.Getenv("PORT")); envPort != "" {
 		port, err := configuredHTTPPort(envPort)
@@ -425,7 +505,7 @@ func handleMaintenance(cmd, configDir, dataDir string) int {
 			return 1
 		}
 		cfg.Mode = newMode
-		if saveErr := cfg.Save(configDir); saveErr != nil {
+		if saveErr := config.SetConfigValue(configDir, "server.mode", newMode); saveErr != nil {
 			fmt.Fprintf(os.Stderr, "Error: could not save config: %v\n", saveErr)
 			return 1
 		}
@@ -765,14 +845,14 @@ func handleToken(args []string, configDir string) int {
 				return 1
 			}
 			count++
-			created := time.Unix(createdAt, 0).UTC().Format(time.RFC3339)
+			created := formatCLIUserDateTime(time.Unix(createdAt, 0))
 			expires := "never"
 			if expiresAt.Valid {
-				expires = time.Unix(expiresAt.Int64, 0).UTC().Format(time.RFC3339)
+				expires = formatCLIUserDateTime(time.Unix(expiresAt.Int64, 0))
 			}
 			lastUsed := "never"
 			if lastUsedAt.Valid {
-				lastUsed = time.Unix(lastUsedAt.Int64, 0).UTC().Format(time.RFC3339)
+				lastUsed = formatCLIUserDateTime(time.Unix(lastUsedAt.Int64, 0))
 			}
 			label := "primary"
 			if kind == "linked" {
@@ -1012,6 +1092,9 @@ func handleUpdate(cmd, binaryName string) int {
 
 	case "yes":
 		if err := performUpdate(binaryName); err != nil {
+			if errors.Is(err, update.ErrRestartRequired) {
+				return 75
+			}
 			fmt.Fprintf(os.Stderr, "Error: Update failed: %v\n", err)
 			return 1
 		}
@@ -1126,17 +1209,18 @@ func performBackup(configDir, dataDir string, requestedName ...string) error {
 	}
 
 	opts := &backup.BackupOptions{
-		ConfigDir:          resolvedConfigDir,
-		DataDir:            resolvedDataDir,
-		OutputFile:         outputFile,
-		Password:           password,
-		IncludeSSL:         false,
-		IncludeData:        false,
-		AdminUser:          "cli-user",
-		AppVersion:         Version,
-		AppSecrets:         appSecrets,
-		ConnectionTLSFiles: []string{cfg.Cache.TLSCA, cfg.Cache.TLSCert, cfg.Cache.TLSKey},
-		ExternalTLSFiles:   []backup.ExternalTLSFile{{Name: "cert.pem", Path: cfg.TLS.Cert}, {Name: "key.pem", Path: cfg.TLS.Key}},
+		ConfigDir:   resolvedConfigDir,
+		DataDir:     resolvedDataDir,
+		OutputFile:  outputFile,
+		Password:    password,
+		IncludeSSL:  false,
+		IncludeData: false,
+		AdminUser:   "cli-user",
+		AppVersion:  Version,
+		AppSecrets:  appSecrets,
+		ConnectionTLSFiles: []string{cfg.Cache.TLSCA, cfg.Cache.TLSCert, cfg.Cache.TLSKey,
+			cfg.Logs.Remote.Syslog.TLS.CAFile, cfg.Logs.Remote.Syslog.TLS.ClientCertFile, cfg.Logs.Remote.Syslog.TLS.ClientKeyFile},
+		ExternalTLSFiles: []backup.ExternalTLSFile{{Name: "cert.pem", Path: cfg.TLS.Cert}, {Name: "key.pem", Path: cfg.TLS.Key}},
 	}
 
 	// Create backup
@@ -1299,7 +1383,7 @@ func performRestore(backupFile, configDir, dataDir string) error {
 	if err := backup.Restore(opts); err != nil {
 		return err
 	}
-	if auditLogger, err := caslogger.Open(cfg.GetLogDir()); err == nil {
+	if auditLogger, err := caslogger.OpenConfigured(cfg.GetLogDir(), cfg.Logs.Audit.Filename, false); err == nil {
 		auditLogger.WriteAudit(caslogger.AuditEntry{Category: "backup", Action: "backup.restored", Source: "system", TargetType: "backup", TargetID: filepath.Base(backupFile), Success: true})
 		auditLogger.Close()
 	}
@@ -1360,6 +1444,17 @@ func checkForUpdates(binaryName string) error {
 	if err != nil {
 		return err
 	}
+	if cfg != nil {
+		database, dbErr := initDatabase(cfg)
+		if dbErr != nil {
+			return fmt.Errorf("open database to save update check: %w", dbErr)
+		}
+		persistErr := update.PersistCheck(context.Background(), database, channel, info)
+		_ = database.Close()
+		if persistErr != nil {
+			return fmt.Errorf("save update check result: %w", persistErr)
+		}
+	}
 
 	if !info.Available {
 		fmt.Printf("%s You are running the latest version: %s\n", okMark(), info.CurrentVersion)
@@ -1379,9 +1474,12 @@ func checkForUpdates(binaryName string) error {
 func performUpdate(binaryName string) error {
 	// Read update channel from config
 	cfg, err := config.LoadServerConfig(getConfigDir(""))
+	if err != nil {
+		return fmt.Errorf("load server configuration: %w", err)
+	}
 	// Default to the stable channel; overridden below if server.yml configures otherwise.
 	channel := update.ChannelStable
-	if err == nil && cfg.Update.Branch != "" {
+	if cfg.Update.Branch != "" {
 		switch cfg.Update.Branch {
 		case "stable":
 			channel = update.ChannelStable
@@ -1404,13 +1502,36 @@ func performUpdate(binaryName string) error {
 	}
 
 	fmt.Printf("Updating from %s to %s...\n", info.CurrentVersion, info.LatestVersion)
-
-	if err := update.PerformUpdate(Version, channel); err != nil {
+	binaryPath, err := os.Executable()
+	if err != nil {
+		return fmt.Errorf("resolve current executable: %w", err)
+	}
+	if !update.CanManageInstall(binaryPath) {
+		return errors.New("current user cannot safely replace this installation")
+	}
+	dataDir := cfg.DataDir
+	if dataDir == "" {
+		dataDir = getDataDir(cfg.ConfigDir)
+	}
+	expectedUID, err := expectedUpdateServiceUID(cfg.User)
+	if err != nil {
+		return fmt.Errorf("resolve update service UID: %w", err)
+	}
+	if err := update.StageUpdate(context.Background(), dataDir, info); err != nil {
+		if errors.Is(err, update.ErrPreviouslyFailed) {
+			return err
+		}
+		writeUpdateAudit(cfg, "update.failed", info.LatestVersion, "failure_stage=stage reason=release_staging_failed", false)
+		notifyUpdateFailure(cfg, info.LatestVersion, Version, "stage", "release_staging_failed")
+		return fmt.Errorf("stage update: %w", err)
+	}
+	writeUpdateAudit(cfg, "update.staged", info.LatestVersion, "", true)
+	if err := update.InstallStagedUpdate(context.Background(), dataDir, Version, expectedUID); err != nil {
+		writeUpdateAudit(cfg, "update.failed", info.LatestVersion, "failure_stage=install reason=protected_install_failed", false)
+		notifyUpdateFailure(cfg, info.LatestVersion, Version, "install", "protected_install_failed")
 		return err
 	}
-
-	// Note: PerformUpdate calls restartSelf(), so this is unreachable
-	return nil
+	return update.ErrRestartRequired
 }
 
 // switchUpdateChannel changes update channel (PART 23)
@@ -1427,8 +1548,8 @@ func switchUpdateChannel(channel, binaryName string) error {
 		return fmt.Errorf("invalid channel: %s (must be: stable, beta, or daily)", channel)
 	}
 
-	// Get config path from environment variable or use default
-	configPath := os.Getenv("CASWHOIS_CONFIG_DIR")
+	// Get config path from the supported every-start variable or use the default.
+	configPath := os.Getenv("CONFIG_DIR")
 	if configPath == "" {
 		configPath = getConfigDir("")
 	}

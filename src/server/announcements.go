@@ -134,7 +134,7 @@ func (s *Server) announcementsHTML(w http.ResponseWriter, r *http.Request) templ
 }
 
 // handleAnnouncementDismiss processes the site-banner dismiss form
-// (AI.md PART 16 — Site Banner, Dismissal: POST /announcements/dismiss).
+// (AI.md PART 16 — Site Banner, Dismissal: POST /server/announcements/dismiss).
 // It appends the announcement id to the dismissed_announcements cookie and
 // redirects back to the originating page.
 func (s *Server) handleAnnouncementDismiss(w http.ResponseWriter, r *http.Request) {

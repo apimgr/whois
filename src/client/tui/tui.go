@@ -3,9 +3,11 @@ package tui
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/apimgr/whois/src/client/lookup"
 	"github.com/apimgr/whois/src/common/constants"
+	"github.com/apimgr/whois/src/common/i18n"
 	"github.com/apimgr/whois/src/common/theme"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
@@ -50,17 +52,22 @@ type lookupDoneMsg struct {
 
 // TUIModel is the bubbletea model for the TUI
 type TUIModel struct {
-	client  *lookup.Client
-	input   textinput.Model
-	result  string
-	loading bool
-	err     error
-	width   int
-	height  int
+	client   *lookup.Client
+	language string
+	input    textinput.Model
+	result   string
+	loading  bool
+	err      error
+	width    int
+	height   int
 }
 
 // New creates a new TUI model bound to the given lookup client
-func New(client *lookup.Client) TUIModel {
+func New(client *lookup.Client, language ...string) TUIModel {
+	lang := "en"
+	if len(language) > 0 && i18n.IsSupported(language[0]) {
+		lang = language[0]
+	}
 	ti := textinput.New()
 	ti.Placeholder = "example.com, 8.8.8.8, AS15169…"
 	ti.Focus()
@@ -68,8 +75,9 @@ func New(client *lookup.Client) TUIModel {
 	ti.Width = 40
 
 	return TUIModel{
-		client: client,
-		input:  ti,
+		client:   client,
+		language: lang,
+		input:    ti,
 	}
 }
 
@@ -119,7 +127,7 @@ func (m TUIModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			m.err = msg.err
 		} else {
-			m.result = formatResult(msg.result)
+			m.result = formatResult(msg.result, m.language)
 		}
 		return m, nil
 	}
@@ -174,7 +182,7 @@ func (m TUIModel) doLookup(query string) tea.Cmd {
 }
 
 // formatResult formats a lookup.Result for display in the TUI
-func formatResult(r *lookup.Result) string {
+func formatResult(r *lookup.Result, language ...string) string {
 	if r == nil {
 		return ""
 	}
@@ -182,7 +190,15 @@ func formatResult(r *lookup.Result) string {
 	fmt.Fprintf(&sb, "Query:     %s\n", r.Query)
 	fmt.Fprintf(&sb, "Type:      %s\n", r.Type)
 	fmt.Fprintf(&sb, "Server:    %s\n", r.Server)
-	fmt.Fprintf(&sb, "Timestamp: %s\n", r.Timestamp)
+	timestamp := r.Timestamp
+	if parsed, err := time.Parse(time.RFC3339, r.Timestamp); err == nil {
+		lang := "en"
+		if len(language) > 0 && i18n.IsSupported(language[0]) {
+			lang = language[0]
+		}
+		timestamp = i18n.FormatTimeInZone(parsed, lang, time.Local.String())
+	}
+	fmt.Fprintf(&sb, "Timestamp: %s\n", timestamp)
 	if r.Raw != "" {
 		sb.WriteString("\n")
 		sb.WriteString(r.Raw)
@@ -191,8 +207,8 @@ func formatResult(r *lookup.Result) string {
 }
 
 // Run starts the TUI program
-func Run(client *lookup.Client) error {
-	p := tea.NewProgram(New(client), tea.WithAltScreen())
+func Run(client *lookup.Client, language ...string) error {
+	p := tea.NewProgram(New(client, language...), tea.WithAltScreen())
 	_, err := p.Run()
 	return err
 }

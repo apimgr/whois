@@ -6,7 +6,7 @@
 {{define "page_content"}}
 {{if .ConsentRequired}}<p role="status"><a href="{{path "/server/preferences#privacy"}}">{{t .Lang "preferences.consent_required"}}</a></p>{{end}}
 
-<main id="main-content">
+<main id="main-content" class="site-main">
   <div class="container container-md">
     <header class="page-header">
       <h1 class="page-title">{{t .Lang "health.title"}}</h1>
@@ -15,6 +15,24 @@
     <section class="section-card" aria-labelledby="health-summary">
       <h2 id="health-summary">{{t .Lang "health.status"}}</h2>
       <p class="status-banner {{if eq .Status "healthy"}}status-ok{{else if or (eq .Status "degraded") (eq .Status "restart_required")}}status-warning{{else}}status-error{{end}}" role="status"><strong>{{if eq .Status "healthy"}}{{t .Lang "health.healthy"}}{{else if eq .Status "degraded"}}{{t .Lang "health.degraded"}}{{else if eq .Status "restart_required"}}{{t .Lang "health.restart_required"}}{{else if eq .Status "maintenance"}}{{t .Lang "health.maintenance"}}{{else if eq .Status "shutting_down"}}{{t .Lang "health.shutting_down"}}{{else}}{{t .Lang "health.unhealthy"}}{{end}}</strong></p>
+      {{if .Reason}}<p><strong>{{t .Lang "health.reason"}}:</strong> <code>{{.Reason}}</code></p>{{end}}
+      {{if .Maintenance}}<section class="section-card" aria-labelledby="maintenance-guidance">
+        <h3 id="maintenance-guidance">{{t .Lang "health.maintenance"}}</h3>
+        <p>{{.Maintenance.Message}}</p>
+        <dl>
+          <dt>{{t .Lang "health.reason"}}</dt><dd><code>{{.Maintenance.Reason}}</code></dd>
+          <dt>{{t .Lang "health.since"}}</dt><dd>{{.MaintenanceSinceDisplay}}</dd>
+          <dt>{{t .Lang "health.recovery"}}</dt><dd>{{if .Maintenance.SelfHealing.Enabled}}{{t .Lang "health.enabled"}}{{else}}{{t .Lang "health.disabled"}}{{end}}</dd>
+          <dt>{{t .Lang "health.attempts"}}</dt><dd>{{.Maintenance.SelfHealing.Attempts}}</dd>
+          {{if .Maintenance.SelfHealing.LastAttempt}}<dt>{{t .Lang "health.last_attempt"}}</dt><dd>{{.MaintenanceLastAttemptDisplay}}</dd>{{end}}
+          {{if .Maintenance.SelfHealing.NextAttempt}}<dt>{{t .Lang "health.next_attempt"}}</dt><dd>{{.MaintenanceNextAttemptDisplay}}</dd>{{end}}
+        </dl>
+        {{if .Maintenance.SelfHealing.Exhausted}}<p role="status">{{t .Lang "health.exhausted"}}</p>{{end}}
+      </section>{{end}}
+      {{if .PendingRestart}}<section class="section-card" aria-labelledby="restart-guidance">
+        <h3 id="restart-guidance">{{t .Lang "health.restart_required"}}</h3>
+        <ul>{{range .RestartReason}}<li><code>{{.}}</code></li>{{end}}</ul>
+      </section>{{end}}
       <dl>
         <dt>{{t .Lang "health.version"}}</dt><dd>{{.Version}}</dd>
         <dt>{{t .Lang "health.uptime"}}</dt><dd>{{.UptimeDisplay}}</dd>

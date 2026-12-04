@@ -1,0 +1,16 @@
+Subject: Update Available - {app_name}
+---
+UPDATE AVAILABLE
+
+From: {app_name} ({fqdn})
+Time: {timestamp}
+
+Current version: {current_version}
+Available version: {latest_version}
+
+To install manually, run:
+{command}
+{instruction}
+
+--
+{app_name}

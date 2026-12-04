@@ -21,6 +21,7 @@ services:
       # NO DEBUG/MODE - production defaults apply
       PORT: 80
       TZ: ${TZ:-America/New_York}
+      # CACHE_URL seeds the first run; later changes belong in server.yml.
       CACHE_URL: valkey://caswhois-cache:6379
       # For remote libsql/Turso: set DATABASE_DRIVER and DATABASE_URL
       # DATABASE_DRIVER: libsql

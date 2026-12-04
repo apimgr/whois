@@ -247,6 +247,15 @@ func (db *DB) ensureSchema(ctx context.Context) error {
 			FOREIGN KEY (task_id) REFERENCES scheduler_tasks(id) ON DELETE CASCADE
 		)`,
 
+		`CREATE TABLE IF NOT EXISTS update_check_state (
+			id              TEXT PRIMARY KEY,
+			channel         TEXT NOT NULL,
+			current_version TEXT NOT NULL,
+			latest_version  TEXT NOT NULL,
+			available       INTEGER NOT NULL,
+			checked_at      INTEGER NOT NULL
+		)`,
+
 		// Backup file metadata (see PART 21)
 		`CREATE TABLE IF NOT EXISTS backups (
 			id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -391,6 +400,9 @@ func (db *DB) ensureSchema(ctx context.Context) error {
 
 	if err := db.initializeAppSecrets(ctx); err != nil {
 		return fmt.Errorf("initialize application secrets: %w", err)
+	}
+	if err := db.validateSchemaContract(ctx); err != nil {
+		return err
 	}
 
 	return nil

@@ -40,3 +40,20 @@ func TestAPITextErrorPreservesStatusAndFormat(t *testing.T) {
 		t.Fatalf("body = %q", got)
 	}
 }
+
+func TestAPIExplicitHTMLAcceptKeepsDefaultJSONForHTTPTools(t *testing.T) {
+	handler := apiContentNegotiation(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "healthy"})
+	}), nil)
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/server/healthz", nil)
+	request.Header.Set("Accept", "text/html")
+	request.Header.Set("User-Agent", "curl/8.0")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK || !strings.HasPrefix(recorder.Header().Get("Content-Type"), "application/json") {
+		t.Fatalf("explicit HTML Accept API response = %d %q", recorder.Code, recorder.Header().Get("Content-Type"))
+	}
+	if !strings.Contains(recorder.Body.String(), `"status": "healthy"`) {
+		t.Fatalf("API JSON body = %q", recorder.Body.String())
+	}
+}

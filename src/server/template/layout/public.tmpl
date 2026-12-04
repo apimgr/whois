@@ -1,16 +1,21 @@
 {{define "public.tmpl"}}
 <!DOCTYPE html>
 <html lang="{{.Lang}}" dir="{{.Dir}}" class="theme-{{.Theme}}">
-<head>{{template "head" .}}</head>
-<body data-toast-duration="{{.ToastDuration}}" data-toast-warning-duration="{{.ToastWarningDuration}}">
+<head><meta name="offline-variant" content="{{.OfflineVariant}}">{{template "head" .}}</head>
+<body>
 <a class="skip-link" href="#main-content">{{t .Lang "nav.skip_to_content"}}</a>
 <a class="skip-link" href="#navigation">{{t .Lang "nav.skip_to_nav"}}</a>
-{{if ne .CurrentPath "/server/preferences"}}{{.ConsentBannerHTML}}{{end}}
 {{.AnnouncementsHTML}}
-<div id="toast-container" data-js-toast-container role="status" aria-live="polite" aria-atomic="true"></div>
+<div class="banner-dock" id="banner-dock" aria-live="polite" data-update-available="{{t .Lang "update.available"}}" data-update-now="{{t .Lang "update.now"}}" data-update-later="{{t .Lang "update.later"}}">
+{{if ne .CurrentPath "/server/preferences"}}{{.ConsentBannerHTML}}{{end}}
+</div>
+<input type="checkbox" id="nav-toggle" class="nav-checkbox" aria-label="{{t .Lang "nav.toggle_navigation"}}">
 {{template "site_header" .}}
+{{template "mobile_navigation" .}}
 {{template "page_content" .}}
 {{template "public_footer" .}}
+<div id="toast-container" class="toast-container" data-js-toast-container data-toast-duration="{{.ToastDuration}}" data-toast-warning-duration="{{.ToastWarningDuration}}" role="region" aria-label="Notifications" aria-live="polite"></div>
+{{trackingNoscript}}
 {{template "scripts" .}}
 </body>
 </html>

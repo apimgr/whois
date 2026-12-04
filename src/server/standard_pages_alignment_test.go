@@ -103,7 +103,7 @@ func TestRegisteredServerPagesUseSharedShell(t *testing.T) {
 	}
 	paths := []string{
 		"/", "/server/about", "/server/docs", "/server/docs/swagger",
-		"/server/docs/graphql", "/server/privacy", "/server/contact", "/server/preferences",
+		"/server/docs/graphql", "/server/privacy", "/server/contact", "/server/contact?type=privacy", "/server/preferences",
 		"/server/help", "/server/terms",
 		"/server/dpo", "/server/security", "/server/security/policy", "/server/security/thanks", "/server/healthz",
 		"/server/security/report/" + trackingID + "?token=" + statusToken,
@@ -146,6 +146,7 @@ func TestRegisteredServerPagesUseSharedShell(t *testing.T) {
 				count int
 			}{
 				{name: "main landmark", count: strings.Count(body, "<main")},
+				{name: "main layout class", count: strings.Count(body, `<main id="main-content" class="site-main`)},
 				{name: "page title", count: strings.Count(body, "<h1")},
 				{name: "shared header", count: strings.Count(body, `<header class="site-header">`)},
 				{name: "main skip link", count: strings.Count(body, `href="#main-content"`)},
@@ -392,7 +393,103 @@ func assertRenderedPageConformance(t *testing.T, path, body string) {
 	if strings.HasPrefix(path, "/server/") {
 		assertSectionCardConformance(t, path, doc)
 	}
+	if strings.HasPrefix(path, "/server/contact?") {
+		assertHoneypotConformance(t, path, doc)
+	}
 	assertHeaderConformance(t, path, doc)
+}
+
+func assertHoneypotConformance(t *testing.T, path string, doc *htmlparse.Node) {
+	t.Helper()
+	var honeypot *htmlparse.Node
+	count := 0
+	var visit func(*htmlparse.Node)
+	visit = func(node *htmlparse.Node) {
+		if node.Type == htmlparse.ElementNode && node.Data == "input" {
+			if name, _ := htmlAttribute(node, "name"); name == "website" {
+				count++
+				honeypot = node
+			}
+		}
+		for child := node.FirstChild; child != nil; child = child.NextSibling {
+			visit(child)
+		}
+	}
+	visit(doc)
+	if count != 1 || honeypot == nil {
+		t.Errorf("%s has %d contact honeypot fields; want exactly one", path, count)
+		return
+	}
+	container := honeypot.Parent
+	if hidden, ok := htmlAttribute(container, "aria-hidden"); !ok || hidden != "true" {
+		t.Errorf("%s honeypot is not inside an aria-hidden=true container", path)
+	}
+	if tabindex, ok := htmlAttribute(honeypot, "tabindex"); !ok || tabindex != "-1" {
+		t.Errorf("%s honeypot tabindex = %q; want -1", path, tabindex)
+	}
+	if autocomplete, ok := htmlAttribute(honeypot, "autocomplete"); !ok || autocomplete != "off" {
+		t.Errorf("%s honeypot autocomplete = %q; want off", path, autocomplete)
+	}
+	if _, ok := htmlAttribute(honeypot, "disabled"); ok {
+		t.Errorf("%s honeypot must remain submitted and cannot be disabled", path)
+	}
+	if className, _ := htmlAttribute(container, "class"); !strings.Contains(" "+className+" ", " visually-hidden ") {
+		t.Errorf("%s honeypot container lacks the off-screen visually-hidden utility", path)
+	}
+	css, err := staticFiles.ReadFile("static/css/common.css")
+	if err != nil {
+		t.Errorf("%s cannot read shared CSS for honeypot placement: %v", path, err)
+	} else if !strings.Contains(string(css), ".visually-hidden{position:absolute;inset-inline-start:-10000px;") {
+		t.Errorf("%s visually-hidden utility does not place the honeypot far outside the viewport", path)
+	}
+	labelFound := false
+	id, _ := htmlAttribute(honeypot, "id")
+	var checkLabel func(*htmlparse.Node)
+	checkLabel = func(node *htmlparse.Node) {
+		if node.Type == htmlparse.ElementNode && node.Data == "label" {
+			if forAttr, _ := htmlAttribute(node, "for"); forAttr == id && strings.TrimSpace(nodeText(node)) != "" {
+				labelFound = true
+			}
+		}
+		for child := node.FirstChild; child != nil; child = child.NextSibling {
+			checkLabel(child)
+		}
+	}
+	checkLabel(container)
+	if !labelFound {
+		t.Errorf("%s honeypot has no associated non-empty label", path)
+	}
+	var checkFocusable func(*htmlparse.Node)
+	checkFocusable = func(node *htmlparse.Node) {
+		if node != honeypot && node.Type == htmlparse.ElementNode {
+			switch node.Data {
+			case "a", "button", "input", "select", "textarea", "iframe", "object", "embed":
+				t.Errorf("%s honeypot container contains another focusable %s element", path, node.Data)
+			case "audio", "video":
+				if _, controls := htmlAttribute(node, "controls"); controls {
+					t.Errorf("%s honeypot container contains another focusable %s element", path, node.Data)
+				}
+			}
+			if value, ok := htmlAttribute(node, "tabindex"); ok && value != "-1" {
+				t.Errorf("%s honeypot container contains another tabbable element", path)
+			}
+		}
+		for child := node.FirstChild; child != nil; child = child.NextSibling {
+			checkFocusable(child)
+		}
+	}
+	checkFocusable(container)
+}
+
+func nodeText(node *htmlparse.Node) string {
+	if node.Type == htmlparse.TextNode {
+		return node.Data
+	}
+	var text strings.Builder
+	for child := node.FirstChild; child != nil; child = child.NextSibling {
+		text.WriteString(nodeText(child))
+	}
+	return text.String()
 }
 
 func assertSectionCardConformance(t *testing.T, path string, doc *htmlparse.Node) {
@@ -508,12 +605,23 @@ func hasAncestorClass(node *htmlparse.Node, className string) bool {
 func assertHeaderConformance(t *testing.T, path string, doc *htmlparse.Node) {
 	t.Helper()
 	var header *htmlparse.Node
+	var checkbox, panel, overlay *htmlparse.Node
 	var visit func(*htmlparse.Node)
 	visit = func(node *htmlparse.Node) {
-		if node.Type == htmlparse.ElementNode && node.Data == "header" {
+		if node.Type == htmlparse.ElementNode {
 			classes, _ := htmlAttribute(node, "class")
-			if strings.Contains(" "+classes+" ", " site-header ") {
+			classList := " " + classes + " "
+			if node.Data == "header" && strings.Contains(classList, " site-header ") {
 				header = node
+			}
+			if strings.Contains(classList, " nav-checkbox ") {
+				checkbox = node
+			}
+			if strings.Contains(classList, " nav-panel ") {
+				panel = node
+			}
+			if strings.Contains(classList, " nav-overlay ") {
+				overlay = node
 			}
 		}
 		for child := node.FirstChild; child != nil; child = child.NextSibling {
@@ -525,24 +633,24 @@ func assertHeaderConformance(t *testing.T, path string, doc *htmlparse.Node) {
 		t.Errorf("%s is missing the shared header", path)
 		return
 	}
+	if checkbox == nil || checkbox.Parent == nil || checkbox.Parent.Data != "body" {
+		t.Errorf("%s navigation checkbox is not a body child outside the header", path)
+	}
+	if panel == nil || panel.Parent == nil || panel.Parent.Data != "body" || overlay == nil || overlay.Parent == nil || overlay.Parent.Data != "body" {
+		t.Errorf("%s mobile drawer or scrim is not a body child outside the header", path)
+	}
 	counts := map[string]int{}
+	var order []string
 	for child := header.FirstChild; child != nil; child = child.NextSibling {
 		if child.Type != htmlparse.ElementNode {
 			continue
 		}
 		classes, _ := htmlAttribute(child, "class")
-		if child.Data == "input" {
-			id, _ := htmlAttribute(child, "id")
-			inputType, _ := htmlAttribute(child, "type")
-			if id != "nav-toggle" || inputType != "checkbox" || !strings.Contains(" "+classes+" ", " nav-checkbox ") {
-				t.Errorf("%s header has an unexpected direct input", path)
-			} else {
-				counts["nav-checkbox"]++
-			}
-			continue
-		}
 		if child.Data != "a" && child.Data != "nav" && child.Data != "label" && child.Data != "div" && child.Data != "span" {
 			t.Errorf("%s header has disallowed direct child <%s>", path, child.Data)
+		}
+		if child.Data == "a" || child.Data == "nav" || child.Data == "label" || strings.Contains(" "+classes+" ", " site-header-actions ") {
+			order = append(order, child.Data+"."+classes)
 		}
 		for _, class := range strings.Fields(classes) {
 			if class == "site-header-actions" {
@@ -553,8 +661,8 @@ func assertHeaderConformance(t *testing.T, path string, doc *htmlparse.Node) {
 	if counts["site-header-actions"] != 1 {
 		t.Errorf("%s header has %d actions blocks; want one", path, counts["site-header-actions"])
 	}
-	if counts["nav-checkbox"] != 1 {
-		t.Errorf("%s header has %d mobile navigation checkboxes; want one", path, counts["nav-checkbox"])
+	if len(order) < 4 || !strings.HasPrefix(order[0], "a.site-brand") || !strings.HasPrefix(order[1], "nav.nav-links") || !strings.HasPrefix(order[2], "label.nav-toggle") || !strings.Contains(order[3], "site-header-actions") {
+		t.Errorf("%s header zones are out of order: %v", path, order)
 	}
 }
 

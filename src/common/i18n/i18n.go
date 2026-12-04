@@ -354,32 +354,48 @@ func FormatDate(value time.Time, lang string, zone ...*time.Location) string {
 // FormatTime formats a time in UTC for Tor requests and in the configured
 // server timezone for ordinary requests.
 func FormatTime(r *http.Request, value time.Time, lang string) string {
-	zone := serverLocation()
+	zone := requestTimeLocation(r)
+	return localizedTime(value, lang, "format.time", "3:04 PM", []*time.Location{zone})
+}
+
+// FormatDateTimeForRequest formats a user-facing timestamp in the request's
+// privacy-safe timezone and the selected locale's datetime layout.
+func FormatDateTimeForRequest(r *http.Request, value time.Time, lang string) string {
+	return localizedTime(value, lang, "format.datetime", "January 02, 2006 at 15:04:05 MST", []*time.Location{requestTimeLocation(r)})
+}
+
+func requestTimeLocation(r *http.Request) *time.Location {
 	if r != nil {
-		host := r.Host
-		if requestHost, _, err := strings.Cut(host, ":"); err {
-			host = requestHost
-		}
-		if strings.HasSuffix(strings.ToLower(host), ".onion") {
-			zone = time.UTC
+		host, _, _ := strings.Cut(strings.ToLower(r.Host), ":")
+		if strings.HasSuffix(host, ".onion") {
+			return time.UTC
 		}
 	}
-	return localizedTime(value, lang, "format.time", "3:04 PM", []*time.Location{zone})
+	return serverLocation()
 }
 
 // FormatDateTime formats a date and time with the locale's embedded layout.
 func FormatDateTime(value time.Time, lang string, zone ...*time.Location) string {
-	return localizedTime(value, lang, "format.datetime", "01/02/2006 3:04 PM", zone)
+	return localizedTime(value, lang, "format.datetime", "January 02, 2006 at 15:04:05 MST", zone)
 }
 
 // FormatTimeInZone formats a time using an explicit IANA timezone. Invalid or
 // empty zones use the application default and never inherit the host timezone.
 func FormatTimeInZone(value time.Time, lang, zone string) string {
-	location, err := time.LoadLocation(zone)
-	if err != nil {
-		location = serverLocation()
+	location := time.Local
+	if zone != "Local" {
+		var err error
+		location, err = time.LoadLocation(zone)
+		if err != nil {
+			location = serverLocation()
+		}
 	}
-	return localizedTime(value, lang, "format.time", "3:04 PM", []*time.Location{location})
+	return localizedTime(value, lang, "format.datetime", "January 02, 2006 at 15:04:05 MST", []*time.Location{location})
+}
+
+// ServerTimeZone returns the configured server timezone, including its fallback.
+func ServerTimeZone() string {
+	return serverLocation().String()
 }
 
 func serverLocation() *time.Location {
@@ -415,16 +431,19 @@ func lookupKey(data map[string]interface{}, key string) string {
 }
 
 // ParseAcceptLanguage parses the Accept-Language HTTP header and returns
-// the first supported language code, or "en" if none match.
+// the best supported language code, or "en" if none match.
 func ParseAcceptLanguage(header string) string {
-	return ParseAcceptLanguageFor(header, SupportedLanguages())
+	if lang := ParseAcceptLanguageFor(header, SupportedLanguages()); lang != "" {
+		return lang
+	}
+	return "en"
 }
 
 // ParseAcceptLanguageFor selects the best language from the enabled set while
 // rejecting codes absent from the shared registry.
 func ParseAcceptLanguageFor(header string, supported []string) string {
 	if header == "" {
-		return "en"
+		return ""
 	}
 	if len(supported) == 0 {
 		supported = SupportedLanguages()
@@ -486,7 +505,7 @@ func ParseAcceptLanguageFor(header string, supported []string) string {
 			return base
 		}
 	}
-	return "en"
+	return ""
 }
 
 // LocaleJSON returns the raw JSON bytes for the given language code.

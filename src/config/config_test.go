@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"encoding/base64"
 	"os"
 	"path/filepath"
@@ -11,6 +12,28 @@ import (
 	"github.com/apimgr/whois/src/common/i18n"
 	"gopkg.in/yaml.v3"
 )
+
+func TestMergedConfigLoadsSecretsWhenDropInDirectoryIsSymlink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(t.TempDir(), "dropins")
+	if err := os.Mkdir(target, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(dir, "server.d")); err != nil {
+		t.Skipf("symlinks are unavailable: %v", err)
+	}
+	const token = "adm_testsecret0123456789012345"
+	if err := os.WriteFile(filepath.Join(dir, "secrets.yml"), []byte("server:\n  token: "+token+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	merged, err := mergedConfigYAML(dir, Default(), true)
+	if err != nil {
+		t.Fatalf("mergedConfigYAML() error = %v", err)
+	}
+	if !strings.Contains(string(merged), token) {
+		t.Fatalf("merged config does not include secret token: %s", merged)
+	}
+}
 
 // ---------------------------------------------------------------------------
 // Default()
@@ -292,16 +315,16 @@ func TestI2PDefaultsAndExplicitSettingDetection(t *testing.T) {
 
 func TestLoadServerConfigMergesOrderedDropIns(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.Mkdir(filepath.Join(dir, "yaml.d"), 0700); err != nil {
+	if err := os.Mkdir(filepath.Join(dir, "server.d"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "server.yml"), []byte("server:\n  mode: development\n  branding:\n    title: base\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "yaml.d", "10-brand.yml"), []byte("server:\n  branding:\n    description: first\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "server.d", "10-brand.yml"), []byte("server:\n  branding:\n    description: first\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "yaml.d", "20-brand.yaml"), []byte("server:\n  branding:\n    title: later\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "server.d", "20-brand.yaml"), []byte("server:\n  branding:\n    title: later\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := LoadServerConfig(dir)
@@ -313,7 +336,95 @@ func TestLoadServerConfigMergesOrderedDropIns(t *testing.T) {
 	}
 }
 
-func TestSaveSeparatesNodeAreaAndSecretFiles(t *testing.T) {
+func TestConfigDropinDirectoryMigratesLegacyYamlDirectory(t *testing.T) {
+	dir := t.TempDir()
+	legacy := filepath.Join(dir, "yaml.d")
+	if err := os.Mkdir(legacy, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacy, "10-setting.yml"), []byte("server:\n  mode: development\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	resolved := ConfigDropinDirectory(dir)
+	if resolved != filepath.Join(dir, "server.d") {
+		t.Fatalf("resolved directory = %q, want server.d", resolved)
+	}
+	if _, err := os.Stat(filepath.Join(resolved, "10-setting.yml")); err != nil {
+		t.Fatalf("legacy drop-in was not preserved: %v", err)
+	}
+	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
+		t.Fatalf("legacy directory remains after migration: %v", err)
+	}
+}
+
+func TestSetConfigValueUpdatesWinningSource(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "server.d"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	base := []byte("# base comment\nserver:\n  mode: production\n")
+	dropin := []byte("server:\n  mode: development\n")
+	if err := os.WriteFile(filepath.Join(dir, "server.yml"), base, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "server.d", "20-mode.yml"), dropin, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetConfigValue(dir, "server.mode", "testing"); err != nil {
+		t.Fatal(err)
+	}
+	gotBase, err := os.ReadFile(filepath.Join(dir, "server.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotDropin, err := os.ReadFile(filepath.Join(dir, "server.d", "20-mode.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(gotBase, base) || !strings.Contains(string(gotDropin), "mode: testing") {
+		t.Fatalf("setting did not remain in its winning source: base=%q drop-in=%q", gotBase, gotDropin)
+	}
+}
+
+func TestGenerateDefaultConfigSeedsInitOnlyVariablesOnce(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("APPLICATION_NAME", "Seeded Name")
+	t.Setenv("APPLICATION_TAGLINE", "Seeded tagline")
+	t.Setenv("DATABASE_URL", "https://db-user:db-pass@example.invalid/db")
+	t.Setenv("DATABASE_DRIVER", "sqlite")
+	t.Setenv("CACHE_URL", "redis://cache-user:cache-pass@example.invalid/2")
+	t.Setenv("SMTP_HOST", "smtp.example.invalid")
+	t.Setenv("SMTP_PASSWORD", "smtp-seed-secret")
+
+	if err := GenerateDefaultConfig(dir); err != nil {
+		t.Fatal(err)
+	}
+	configBytes, err := os.ReadFile(filepath.Join(dir, "server.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(configBytes), "db-pass") || strings.Contains(string(configBytes), "cache-pass") || strings.Contains(string(configBytes), "smtp-seed-secret") {
+		t.Fatal("server.yml contains a seeded credential")
+	}
+	if !strings.Contains(string(configBytes), "Seeded Name") || !strings.Contains(string(configBytes), "smtp.example.invalid") {
+		t.Fatal("server.yml is missing init-only non-secret seed values")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "server.d")); !os.IsNotExist(err) {
+		t.Fatalf("first run created server.d: %v", err)
+	}
+
+	t.Setenv("APPLICATION_NAME", "Changed Name")
+	t.Setenv("SMTP_HOST", "changed.example.invalid")
+	cfg, err := LoadServerConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Branding.Title != "Seeded Name" || cfg.Notifications.Email.SMTP.Host != "smtp.example.invalid" {
+		t.Fatalf("existing values were overridden by changed init-only environment: %+v", cfg.Branding)
+	}
+}
+
+func TestSaveWritesMergedConfigAndSeparatesSecrets(t *testing.T) {
 	dir := t.TempDir()
 	cfg := Default()
 	cfg.Port = 64123
@@ -327,15 +438,11 @@ func TestSaveSeparatesNodeAreaAndSecretFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(server), "This node only") || strings.Contains(string(server), "branch:") || strings.Contains(string(server), cfg.ServerToken) {
-		t.Fatalf("server.yml contains area or secret data: %s", server)
+	if !strings.Contains(string(server), "Base configuration") || !strings.Contains(string(server), "branch: beta") || strings.Contains(string(server), cfg.ServerToken) {
+		t.Fatalf("server.yml missing settings or contains secret data: %s", server)
 	}
-	area, err := os.ReadFile(filepath.Join(dir, "yaml.d", "maintenance.yml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(area), "branch: beta") {
-		t.Fatalf("maintenance area file missing update branch: %s", area)
+	if _, err := os.Stat(filepath.Join(dir, "server.d")); !os.IsNotExist(err) {
+		t.Fatalf("Save created server.d unexpectedly: err=%v", err)
 	}
 	secrets, err := os.ReadFile(filepath.Join(dir, "secrets.yml"))
 	if err != nil {
@@ -346,7 +453,7 @@ func TestSaveSeparatesNodeAreaAndSecretFiles(t *testing.T) {
 	}
 }
 
-func TestMigrateConfigLayoutPreservesAreaWinnerAndMovesSecrets(t *testing.T) {
+func TestMigrateConfigLayoutKeepsFileSourcesAndMovesSecrets(t *testing.T) {
 	dir := t.TempDir()
 	drop := filepath.Join(dir, "yaml.d")
 	if err := os.Mkdir(drop, 0700); err != nil {
@@ -366,14 +473,14 @@ func TestMigrateConfigLayoutPreservesAreaWinnerAndMovesSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(server), "branding:") || strings.Contains(string(server), "adm_migrationtoken") {
-		t.Fatalf("legacy settings remained in server.yml: %s", server)
+	if !strings.Contains(string(server), "branding:") || strings.Contains(string(server), "adm_migrationtoken") {
+		t.Fatalf("settings moved or secret remained in server.yml: %s", server)
 	}
 	backup, err := os.ReadFile(filepath.Join(dir, "server.yml.bak"))
 	if err != nil || string(backup) != legacy {
 		t.Fatalf("backup mismatch: err=%v data=%q", err, backup)
 	}
-	area, err := os.ReadFile(filepath.Join(drop, "branding.yml"))
+	area, err := os.ReadFile(filepath.Join(dir, "server.d", "branding.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -734,8 +841,8 @@ func TestLoadServerConfigWithValidYAML(t *testing.T) {
 	if cfg.Pages.Help.MCP == "" || !strings.Contains(cfg.Pages.Help.MCP, "whoisLookup") {
 		t.Errorf("cfg.Pages.Help.MCP = %q, want the project-specific default", cfg.Pages.Help.MCP)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "yaml.d", "pages.yml")); err != nil {
-		t.Errorf("yaml.d/pages.yml was not created: %v", err)
+	if _, err := os.Stat(filepath.Join(dir, "server.d")); !os.IsNotExist(err) {
+		t.Errorf("server.d was created on first run: %v", err)
 	}
 }
 
@@ -1234,12 +1341,12 @@ func TestGetBackupDir(t *testing.T) {
 
 // TestGetDatabaseConfig covers the three configuration tiers.
 func TestGetDatabaseConfig(t *testing.T) {
-	// When DATABASE_URL is set the env var wins over config fields.
-	t.Run("DATABASE_URL env overrides config", func(t *testing.T) {
+	// Init-only variables seed first-run values before they are persisted.
+	t.Run("first-run DATABASE_URL seed", func(t *testing.T) {
 		t.Setenv("DATABASE_URL", "libsql://mydb.turso.io?authToken=xxx")
-		_ = os.Unsetenv("DATABASE_DRIVER")
 
 		cfg := Default()
+		seedInitEnvironment(cfg)
 		driver, url, path := cfg.GetDatabaseConfig()
 
 		if url != "libsql://mydb.turso.io?authToken=xxx" {
@@ -1253,12 +1360,13 @@ func TestGetDatabaseConfig(t *testing.T) {
 		}
 	})
 
-	// When DATABASE_DRIVER env is also set it is used as the driver.
-	t.Run("DATABASE_DRIVER env used when DATABASE_URL present", func(t *testing.T) {
+	// The URL scheme selects the driver even when DATABASE_DRIVER disagrees.
+	t.Run("DATABASE_URL scheme selects driver", func(t *testing.T) {
 		t.Setenv("DATABASE_URL", "libsql://db.example.com")
-		t.Setenv("DATABASE_DRIVER", "libsql")
+		t.Setenv("DATABASE_DRIVER", "sqlite")
 
 		cfg := Default()
+		seedInitEnvironment(cfg)
 		driver, _, _ := cfg.GetDatabaseConfig()
 
 		if driver != "libsql" {
@@ -1511,12 +1619,8 @@ func TestGenerateDefaultConfig(t *testing.T) {
 	if strings.Contains(content, secretFile.Server.Security.EncryptionKey) {
 		t.Error("server.yml contains the encryption key")
 	}
-	pages, err := os.ReadFile(filepath.Join(dir, "yaml.d", "pages.yml"))
-	if err != nil {
-		t.Fatalf("ReadFile default pages config: %v", err)
-	}
-	if !strings.Contains(string(pages), "server:") || !strings.Contains(string(pages), "pages:") || !strings.Contains(string(pages), "mcp:") || !strings.Contains(string(pages), "whoisLookup") {
-		t.Fatalf("default pages config does not contain project MCP guidance: %s", pages)
+	if _, err := os.Stat(filepath.Join(dir, "server.d")); !os.IsNotExist(err) {
+		t.Fatalf("default generation created server.d: %v", err)
 	}
 }
 
@@ -1547,29 +1651,6 @@ func TestGenerateDefaultConfigIdempotent(t *testing.T) {
 	// File content must be identical — second call is a no-op
 	if string(first) != string(second) {
 		t.Error("GenerateDefaultConfig second call overwrote existing server.yml")
-	}
-}
-
-func TestEnsureDefaultPagesConfigPreservesOperatorConfig(t *testing.T) {
-	dir := t.TempDir()
-	pagesDir := filepath.Join(dir, "yaml.d")
-	if err := os.MkdirAll(pagesDir, 0700); err != nil {
-		t.Fatalf("create pages config directory: %v", err)
-	}
-	path := filepath.Join(pagesDir, "pages.yml")
-	want := []byte("server:\n  pages:\n    help:\n      mcp: operator guidance\n")
-	if err := os.WriteFile(path, want, 0600); err != nil {
-		t.Fatalf("write operator pages config: %v", err)
-	}
-	if err := ensureDefaultPagesConfig(dir, DefaultMCPHelpContent); err != nil {
-		t.Fatalf("ensure default pages config: %v", err)
-	}
-	got, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read operator pages config: %v", err)
-	}
-	if string(got) != string(want) {
-		t.Fatalf("operator pages config changed: got %q, want %q", got, want)
 	}
 }
 

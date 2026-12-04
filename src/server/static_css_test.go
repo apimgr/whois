@@ -123,7 +123,7 @@ func checkCSSContract(source []byte, documented map[string]bool) error {
 			}
 			if strings.Contains(declaration, "! important") || strings.Contains(declaration, "!important") {
 				media := currentCSSScope(scopes, false)
-				if currentCSSScope(scopes, true) != "utilities" || !(strings.Contains(media, "print") || strings.Contains(media, "prefers-reduced-motion")) {
+				if currentCSSScope(scopes, true) != "utilities" || !strings.Contains(media, "print") && !strings.Contains(media, "prefers-reduced-motion") {
 					return fmt.Errorf("!important outside the print or reduced-motion utility blocks: %s", declaration)
 				}
 			}

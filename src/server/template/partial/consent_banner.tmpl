@@ -7,15 +7,15 @@
       <form method="post" action="{{path "/server/consent"}}">
         <input type="hidden" name="choice" value="decline">
         <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-        <button type="submit" class="btn btn-decline">{{.DeclineText}}</button>
+        <button type="submit" class="btn btn-secondary btn-sm">{{.DeclineText}}</button>
       </form>
       <form method="post" action="{{path "/server/consent"}}">
         <input type="hidden" name="choice" value="accept">
         <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-        <button type="submit" class="btn btn-accept">{{.AcceptText}}</button>
+        <button type="submit" class="btn btn-primary btn-sm">{{.AcceptText}}</button>
       </form>
       {{if .ShowPreferences}}
-      <button type="button" class="btn btn-decline" data-action="cookie-preferences">{{.PreferencesText}}</button>
+      <a href="{{path "/server/privacy#cookies"}}" class="policy-link" data-js-cookie-preferences data-action="cookie-preferences">{{.PreferencesText}}</a>
       {{end}}
     </div>
   </div>
@@ -40,8 +40,8 @@
       <label class="check"><input type="checkbox" id="pref-analytics" name="analytics" checked><span class="check-box"></span><span class="check-label">{{.AnalyticsLabel}}</span></label>
     </div>
     <div class="modal-actions">
-      <button type="button" class="btn btn-decline" data-action="cookie-preferences-close">{{.CloseText}}</button>
-      <button type="submit" class="btn btn-accept">{{.SavePreferencesText}}</button>
+      <button type="button" class="btn btn-secondary btn-sm" data-action="cookie-preferences-close">{{.CloseText}}</button>
+      <button type="submit" class="btn btn-primary btn-sm">{{.SavePreferencesText}}</button>
     </div>
   </form>
 </dialog>

@@ -104,7 +104,7 @@ func (m *ConfigManager) checkFileChanges() {
 
 func configTreeState(configDir string) uint64 {
 	h := fnv.New64a()
-	for _, root := range []string{filepath.Join(configDir, "server.yml"), filepath.Join(configDir, "secrets.yml"), filepath.Join(configDir, "yaml.d"), filepath.Join(configDir, "assets")} {
+	for _, root := range []string{filepath.Join(configDir, "server.yml"), filepath.Join(configDir, "secrets.yml"), configDropinDirectory(configDir), filepath.Join(configDir, "assets")} {
 		_ = filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
 			if err == nil && info != nil {
 				_, _ = fmt.Fprintf(h, "%s:%d:%d:%d", path, info.Size(), info.ModTime().UnixNano(), info.Mode())

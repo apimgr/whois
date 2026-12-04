@@ -471,7 +471,7 @@ func writeSecretRotationAudit(ctx context.Context, database *db.DB, cfg *config.
 	if _, err := database.ExecResult(ctx, `INSERT INTO audit_log(category,action,details,success) VALUES('security',?,?,1)`, event, details); err != nil {
 		return fmt.Errorf("write database audit event: %w", err)
 	}
-	lgr, err := logger.Open(cfg.GetLogDir())
+	lgr, err := logger.OpenConfigured(cfg.GetLogDir(), cfg.Logs.Audit.Filename, false)
 	if err != nil {
 		return fmt.Errorf("open audit log: %w", err)
 	}

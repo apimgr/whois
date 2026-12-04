@@ -63,6 +63,7 @@ func TestMCPRequiresBearerAndFiltersOperatorTools(t *testing.T) {
 	}
 	callBody := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"getHealth","arguments":{},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}`
 	callRequest := httptest.NewRequest(http.MethodPost, "/api/mcp", strings.NewReader(callBody))
+	callRequest.RemoteAddr = "198.51.100.74:1234"
 	callRequest.Header.Set("Authorization", "Bearer "+token)
 	callRequest.Header.Set("Accept", "application/json")
 	callRequest.Header.Set("MCP-Protocol-Version", mcpProtocolVersion)
@@ -225,7 +226,17 @@ func TestMCPHelpAPIUsesLiveToolsAndRequestURL(t *testing.T) {
 	}
 	found := false
 	for _, tool := range response.Data.Tools {
+		if tool.Name == "downloadCLIBinary" {
+			t.Fatal("binary download must not be exposed as an MCP JSON tool")
+		}
 		if tool.Name == "whoisLookup" && tool.Description != "" {
+			querySchema, hasQuery := tool.InputSchema.Properties["query"]
+			if tool.InputSchema.Type != "object" || !hasQuery || querySchema.Type != "string" {
+				t.Fatalf("whoisLookup input schema = %+v", tool.InputSchema)
+			}
+			if !tool.Annotations.ReadOnlyHint || tool.Annotations.DestructiveHint || tool.Annotations.IdempotentHint {
+				t.Fatalf("whoisLookup annotations = %+v", tool.Annotations)
+			}
 			found = true
 		}
 	}

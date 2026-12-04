@@ -1,4 +1,4 @@
-package service
+package svcmgr
 
 import (
 	"fmt"
@@ -268,6 +268,9 @@ func (sm *ServiceManager) PrintHelp() {
 	fmt.Printf("  %s --service status\n", sm.Name)
 	fmt.Printf("  %s --service --uninstall\n", sm.Name)
 }
+
+// IsInstalled reports whether this service is installed for the current platform.
+func (sm *ServiceManager) IsInstalled() bool { return sm.isSystemServiceInstalled() }
 
 // isSystemServiceInstalled checks if system service is installed
 func (sm *ServiceManager) isSystemServiceInstalled() bool {

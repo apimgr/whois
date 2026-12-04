@@ -24,6 +24,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/apimgr/whois/src/common/i18n"
 	"github.com/apimgr/whois/src/email"
 	"github.com/apimgr/whois/src/security"
 )
@@ -553,7 +554,7 @@ func (s *Server) deliverContact(fields contactFields) error {
 	if appName == "" {
 		appName = "Whois"
 	}
-	return s.email.SendEmailWithReplyTo(recipient, strings.TrimSpace(fields["email"]), "contact", map[string]string{"subject": "[" + appName + " contact] " + fields["subject"], "app_name": appName, "fqdn": s.config.FQDN, "sender_name": strings.TrimSpace(fields["name"]), "sender_email": strings.TrimSpace(fields["email"]), "message": strings.TrimSpace(fields["message"]), "type": fields["type"], "timestamp": time.Now().UTC().Format(time.RFC3339)})
+	return s.email.SendEmailWithReplyTo(recipient, strings.TrimSpace(fields["email"]), "contact", map[string]string{"subject": "[" + appName + " contact] " + fields["subject"], "app_name": appName, "fqdn": s.config.FQDN, "sender_name": strings.TrimSpace(fields["name"]), "sender_email": strings.TrimSpace(fields["email"]), "message": strings.TrimSpace(fields["message"]), "type": fields["type"], "timestamp": i18n.FormatTimeInZone(time.Now(), "en", i18n.ServerTimeZone())})
 }
 
 var contactAccepted = struct {
@@ -686,6 +687,16 @@ func (s *Server) handleContactFlow(w http.ResponseWriter, r *http.Request, isAPI
 		return
 	}
 	if r.Method == http.MethodGet {
+		if !isAPI {
+			if cookie, cookieErr := r.Cookie("caswhois_contact_success"); cookieErr == nil {
+				if message, decodeErr := base64.RawURLEncoding.DecodeString(cookie.Value); decodeErr == nil && len(message) > 0 {
+					http.SetCookie(w, &http.Cookie{Name: "caswhois_contact_success", Value: "", Path: "/", MaxAge: -1, HttpOnly: true, Secure: csrfCookieSecure(s.config.CSRF.Secure, r), SameSite: http.SameSiteLaxMode})
+					w.Header().Set("Cache-Control", "no-store")
+					s.renderContactForm(w, r, nil, false, string(message), "")
+					return
+				}
+			}
+		}
 		if isAPI {
 			fields := []map[string]any{{"name": "name", "type": "text", "required": true, "max_length": 255}, {"name": "email", "type": "email", "required": true, "max_length": 255}, {"name": "type", "type": "select", "required": true, "max_length": nil}, {"name": "subject", "type": "text", "required": true, "max_length": 200}, {"name": "message", "type": "textarea", "required": true, "max_length": 10000}, {"name": "reported_url", "type": "url", "required": false, "required_when": map[string]any{"field": "type", "in": []string{"abuse", "dmca"}}, "max_length": 2048}, {"name": "good_faith", "type": "checkbox", "required": false, "max_length": nil}, {"name": "accurate", "type": "checkbox", "required": false, "max_length": nil}, {"name": "signature", "type": "text", "required": false, "max_length": 100}, {"name": "researcher_gpg", "type": "text", "required": false, "max_length": 16384, "max_length_when": []map[string]any{{"prefix": "https://", "max_length": 2048}}}, {"name": "component", "type": "text", "required": true, "max_length": 255}, {"name": "endpoint", "type": "text", "required": false, "max_length": 2048}, {"name": "severity", "type": "select", "required": true, "max_length": nil}, {"name": "summary", "type": "text", "required": true, "max_length": 200}, {"name": "steps", "type": "textarea", "required": true, "max_length": 10000}, {"name": "impact", "type": "textarea", "required": true, "max_length": 5000}, {"name": "suggested_fix", "type": "textarea", "required": false, "max_length": 5000}, {"name": "cve_requested", "type": "checkbox", "required": false, "max_length": nil}, {"name": "disclosure_timeline_preference", "type": "number", "required": false, "max_length": nil}, {"name": "credit_preference", "type": "select", "required": true, "max_length": nil}, {"name": "credit_handle", "type": "text", "required": false, "max_length": 100, "required_when": map[string]any{"field": "credit_preference", "equals": "handle"}}, {"name": "coordinated_disclosure_agreement", "type": "checkbox", "required": true, "max_length": nil}}
 			fields = append(fields, map[string]any{"name": "reason", "type": "select", "required": false, "required_when": map[string]any{"field": "type", "equals": "abuse"}, "max_length": nil}, map[string]any{"name": "copyrighted_work", "type": "textarea", "required": false, "required_when": map[string]any{"field": "type", "equals": "dmca"}, "max_length": 2000}, map[string]any{"name": "request_kind", "type": "select", "required": false, "required_when": map[string]any{"field": "type", "equals": "privacy"}, "max_length": nil})
@@ -843,7 +854,7 @@ func (s *Server) handleContactFlow(w http.ResponseWriter, r *http.Request, isAPI
 		return
 	}
 	if securityMode {
-		input := securityReportInput{Name: fields["name"], Email: fields["email"], ResearcherGPG: fields["researcher_gpg"], Component: fields["component"], Endpoint: fields["endpoint"], Severity: fields["severity"], Summary: fields["summary"], Steps: fields["steps"], Impact: fields["impact"], SuggestedFix: fields["suggested_fix"], Timeline: fields["disclosure_timeline_preference"], CreditPreference: fields["credit_preference"], CreditHandle: fields["credit_handle"], CVERequested: fields["cve_requested"] == "true", CoordinatedAgreement: fields["coordinated_disclosure_agreement"] == "true", AppVersion: Version, CommitHash: CommitID, Timestamp: time.Now().UTC().Format(time.RFC3339), UserAgent: r.UserAgent()}
+		input := securityReportInput{Name: fields["name"], Email: fields["email"], ResearcherGPG: fields["researcher_gpg"], Component: fields["component"], Endpoint: fields["endpoint"], Severity: fields["severity"], Summary: fields["summary"], Steps: fields["steps"], Impact: fields["impact"], SuggestedFix: fields["suggested_fix"], Timeline: fields["disclosure_timeline_preference"], CreditPreference: fields["credit_preference"], CreditHandle: fields["credit_handle"], CVERequested: fields["cve_requested"] == "true", CoordinatedAgreement: fields["coordinated_disclosure_agreement"] == "true", AppVersion: Version, CommitHash: CommitID, Timestamp: i18n.FormatTimeInZone(time.Now(), "en", i18n.ServerTimeZone()), UserAgent: r.UserAgent()}
 		var researcherKey []byte
 		if input.ResearcherGPG != "" {
 			var keyErr error
@@ -862,34 +873,54 @@ func (s *Server) handleContactFlow(w http.ResponseWriter, r *http.Request, isAPI
 		statusURL := s.BuildURL(r, "/server/security/report/"+tracking) + "?token=" + url.QueryEscape(token)
 		notified := false
 		securityRecipient := s.config.Contact.Security.Email
-		if securityRecipient == "" {
+		adminSummaryOnly := securityRecipient == ""
+		if adminSummaryOnly {
 			securityRecipient = s.config.Contact.Admin.Email
 		}
 		if s.email != nil && s.email.IsEnabled() && securityRecipient != "" {
-			var encrypted []byte
-			var algorithm string
-			if err := s.database.Read().QueryRowContext(r.Context(), "SELECT body_enc,body_alg FROM security_reports WHERE tracking_id=?", tracking).Scan(&encrypted, &algorithm); err != nil || len(encrypted) == 0 {
-				if s.logger != nil {
-					s.logger.WriteSecurity(fmt.Sprintf("security.report_notification_failed tracking_id=%q reason=%q", tracking, "encrypted report unavailable"))
+			if adminSummaryOnly {
+				notification := map[string]string{
+					"app_name":  s.config.Branding.Title,
+					"fqdn":      s.config.FQDN,
+					"timestamp": i18n.FormatTimeInZone(time.Now(), "en", i18n.ServerTimeZone()),
+					"event":     "Coordinated disclosure report received",
+					"ip":        "redacted",
+					"details":   fmt.Sprintf("Tracking ID: %s\nSeverity: %s\nComponent: %s", tracking, fields["severity"], sanitizeLogField(fields["component"])),
 				}
-			} else {
-				notification := map[string]string{"app_name": s.config.Branding.Title, "fqdn": s.config.FQDN, "timestamp": time.Now().UTC().Format(time.RFC3339), "event": "Coordinated disclosure report received", "ip": "redacted", "details": string(encrypted)}
-				var notificationErr error
-				switch algorithm {
-				case "aes-256-gcm":
-					notification["details"] = "WARNING: No project PGP key is configured. The report is attached as AES-256-GCM ciphertext, not plaintext."
-					notificationErr = s.email.SendEmailWithAttachment(securityRecipient, "security_alert", notification, email.EmailAttachment{Filename: tracking + ".enc", ContentType: "application/octet-stream", Content: encrypted})
-				case "pgp":
-					notificationErr = s.email.SendEmail(securityRecipient, "security_alert", notification)
-				default:
-					notificationErr = fmt.Errorf("unsupported report encryption algorithm")
-				}
-				if notificationErr == nil {
+				if err := s.email.SendEmail(securityRecipient, "security_alert", notification); err == nil {
 					notified = true
 				} else if s.logger != nil {
-					s.logger.WriteSecurity(fmt.Sprintf("security.report_notification_failed tracking_id=%q reason=%q", tracking, "encrypted notification delivery failed"))
+					s.logger.WriteSecurity(fmt.Sprintf("security.report_notification_failed tracking_id=%q reason=%q", tracking, "summary notification delivery failed"))
+				}
+			} else {
+				var encrypted []byte
+				var algorithm string
+				if err := s.database.Read().QueryRowContext(r.Context(), "SELECT body_enc,body_alg FROM security_reports WHERE tracking_id=?", tracking).Scan(&encrypted, &algorithm); err != nil || len(encrypted) == 0 {
+					if s.logger != nil {
+						s.logger.WriteSecurity(fmt.Sprintf("security.report_notification_failed tracking_id=%q reason=%q", tracking, "encrypted report unavailable"))
+					}
+				} else {
+					notification := map[string]string{"app_name": s.config.Branding.Title, "fqdn": s.config.FQDN, "timestamp": i18n.FormatTimeInZone(time.Now(), "en", i18n.ServerTimeZone()), "event": "Coordinated disclosure report received", "ip": "redacted", "details": string(encrypted)}
+					var notificationErr error
+					switch algorithm {
+					case "aes-256-gcm":
+						notification["details"] = "WARNING: No project PGP key is configured. The report is attached as AES-256-GCM ciphertext, not plaintext."
+						notificationErr = s.email.SendEmailWithAttachment(securityRecipient, "security_alert", notification, email.EmailAttachment{Filename: tracking + ".enc", ContentType: "application/octet-stream", Content: encrypted})
+					case "pgp":
+						notificationErr = s.email.SendEmail(securityRecipient, "security_alert", notification)
+					default:
+						notificationErr = fmt.Errorf("unsupported report encryption algorithm")
+					}
+					if notificationErr == nil {
+						notified = true
+					} else if s.logger != nil {
+						s.logger.WriteSecurity(fmt.Sprintf("security.report_notification_failed tracking_id=%q reason=%q", tracking, "encrypted notification delivery failed"))
+					}
 				}
 			}
+		}
+		if s.dispatchSecuritySummary(r, tracking, fields["severity"], fields["component"], adminSummaryOnly) {
+			notified = true
 		}
 		message := "We received your report. Your tracking ID is " + tracking + "."
 		if s.email != nil && s.email.IsEnabled() {
@@ -903,7 +934,7 @@ func (s *Server) handleContactFlow(w http.ResponseWriter, r *http.Request, isAPI
 				}
 			}
 			if details != "" {
-				if err := s.email.SendEmail(fields["email"], "security_alert", map[string]string{"app_name": s.config.Branding.Title, "fqdn": s.config.FQDN, "timestamp": time.Now().UTC().Format(time.RFC3339), "event": "Your report tracking details", "ip": "redacted", "details": details}); err == nil {
+				if err := s.email.SendEmail(fields["email"], "security_alert", map[string]string{"app_name": s.config.Branding.Title, "fqdn": s.config.FQDN, "timestamp": i18n.FormatTimeInZone(time.Now(), "en", i18n.ServerTimeZone()), "event": "Your report tracking details", "ip": "redacted", "details": details}); err == nil {
 					message += " A confirmation email is on its way."
 				}
 			}
@@ -914,7 +945,7 @@ func (s *Server) handleContactFlow(w http.ResponseWriter, r *http.Request, isAPI
 		if isAPI {
 			SendSuccess(w, map[string]string{"tracking_id": tracking, "message": message})
 		} else {
-			s.renderContactForm(w, r, nil, false, message, "")
+			s.redirectContactSuccess(w, r, message)
 		}
 		return
 	}
@@ -939,8 +970,18 @@ func (s *Server) handleContactFlow(w http.ResponseWriter, r *http.Request, isAPI
 	if isAPI {
 		SendSuccess(w, map[string]string{"message": message})
 	} else {
-		s.renderContactForm(w, r, nil, false, message, "")
+		s.redirectContactSuccess(w, r, message)
 	}
+}
+
+func (s *Server) redirectContactSuccess(w http.ResponseWriter, r *http.Request, message string) {
+	value := base64.RawURLEncoding.EncodeToString([]byte(message))
+	if len(value) > 3500 {
+		value = base64.RawURLEncoding.EncodeToString([]byte("Thank you for your message."))
+	}
+	http.SetCookie(w, &http.Cookie{Name: "caswhois_contact_success", Value: value, Path: "/", MaxAge: 60, HttpOnly: true, Secure: csrfCookieSecure(s.config.CSRF.Secure, r), SameSite: http.SameSiteLaxMode})
+	w.Header().Set("Cache-Control", "no-store")
+	http.Redirect(w, r, s.BuildURL(r, "/server/contact"), http.StatusSeeOther)
 }
 
 func (s *Server) renderContactForm(w http.ResponseWriter, r *http.Request, values contactFields, review bool, success, problem string) {

@@ -5,7 +5,11 @@ import (
 	"net"
 	"net/http"
 	"path"
+	"strconv"
 	"strings"
+
+	runtimeinfo "github.com/apimgr/whois/src/runtime"
+	"golang.org/x/net/publicsuffix"
 )
 
 // alwaysTrustedCIDRs is the set of CIDRs that are always trusted as reverse-proxy
@@ -115,38 +119,49 @@ func (s *Server) GetURLVars(r *http.Request) (proto, fqdn, port string) {
 		return "http", strings.ToLower(host), ""
 	}
 
-	// Resolve FQDN from proxy headers (trusted peers only) or r.Host.
+	// Resolve FQDN from validated proxy headers (trusted peers only), then a
+	// validated request host constrained by DOMAIN when it is configured.
 	if trusted {
 		if xfh := r.Header.Get("X-Forwarded-Host"); xfh != "" {
-			fqdn = strings.TrimSpace(strings.SplitN(xfh, ",", 2)[0])
+			fqdn, port = splitValidatedHost(strings.TrimSpace(strings.SplitN(xfh, ",", 2)[0]))
 		} else if v := r.Header.Get("X-Real-Host"); v != "" {
-			fqdn = strings.TrimSpace(v)
+			fqdn, port = splitValidatedHost(strings.TrimSpace(v))
 		} else if v := r.Header.Get("X-Original-Host"); v != "" {
-			fqdn = strings.TrimSpace(v)
+			fqdn, port = splitValidatedHost(strings.TrimSpace(v))
 		}
 	}
 	if fqdn == "" {
-		fqdn = r.Host
-	}
-	// Split port from fqdn if embedded.
-	if strings.Contains(fqdn, ":") {
-		if h, p, err := net.SplitHostPort(fqdn); err == nil {
-			fqdn = h
-			port = p
+		if host, hostPort := splitValidatedHost(r.Host); host != "" && allowedRequestHost(host, runtimeinfo.GetAllDomains()) {
+			fqdn, port = host, hostPort
 		}
 	}
 	if fqdn == "" {
-		fqdn = s.config.FQDN
+		fqdn = runtimeinfo.GetFQDN()
 	}
 
 	// Resolve proto from proxy headers (trusted peers only) or TLS config.
 	if trusted {
 		if v := r.Header.Get("X-Forwarded-Proto"); v != "" {
-			proto = strings.ToLower(strings.TrimSpace(strings.SplitN(v, ",", 2)[0]))
-		} else if r.Header.Get("X-Forwarded-Ssl") == "on" {
-			proto = "https"
-		} else if v := r.Header.Get("X-Url-Scheme"); v != "" {
-			proto = strings.ToLower(strings.TrimSpace(v))
+			proto = validatedScheme(strings.SplitN(v, ",", 2)[0])
+		}
+		if proto == "" {
+			switch strings.ToLower(strings.TrimSpace(r.Header.Get("X-Forwarded-Ssl"))) {
+			case "on":
+				proto = "https"
+			case "off":
+				proto = "http"
+			}
+		}
+		if proto == "" {
+			switch strings.ToLower(strings.TrimSpace(r.Header.Get("Front-End-Https"))) {
+			case "on":
+				proto = "https"
+			case "off":
+				proto = "http"
+			}
+		}
+		if proto == "" {
+			proto = validatedScheme(r.Header.Get("X-Url-Scheme"))
 		}
 	}
 	if proto == "" {
@@ -157,11 +172,23 @@ func (s *Server) GetURLVars(r *http.Request) (proto, fqdn, port string) {
 		}
 	}
 
-	// Resolve port from X-Forwarded-Port (trusted peer only) or keep the embedded one.
-	if port == "" && trusted {
+	// Resolve port from trusted proxy metadata, then Host, then the listener.
+	if trusted {
 		if v := r.Header.Get("X-Forwarded-Port"); v != "" {
-			port = strings.TrimSpace(v)
+			v = strings.TrimSpace(strings.SplitN(v, ",", 2)[0])
+			if validatedPort(v) {
+				port = v
+			}
 		}
+		if port == "" {
+			v := strings.TrimSpace(strings.SplitN(r.Header.Get("X-Real-Port"), ",", 2)[0])
+			if validatedPort(v) {
+				port = v
+			}
+		}
+	}
+	if port == "" && s.config.Port > 0 {
+		port = strconv.Itoa(s.config.Port)
 	}
 	// Strip standard ports — never include :80 or :443 in generated URLs.
 	if port == "80" || port == "443" {
@@ -170,10 +197,96 @@ func (s *Server) GetURLVars(r *http.Request) (proto, fqdn, port string) {
 	return proto, fqdn, port
 }
 
+func splitValidatedHost(value string) (string, string) {
+	value = strings.TrimSpace(value)
+	host, port := value, ""
+	if strings.Contains(value, ":") {
+		if h, p, err := net.SplitHostPort(value); err == nil {
+			if !validatedPort(p) {
+				return "", ""
+			}
+			host, port = h, p
+		} else {
+			return "", ""
+		}
+	}
+	if !validURLHostname(host) {
+		return "", ""
+	}
+	return strings.ToLower(strings.TrimSuffix(host, ".")), port
+}
+
+func validatedScheme(value string) string {
+	scheme := strings.ToLower(strings.TrimSpace(strings.SplitN(value, ",", 2)[0]))
+	if scheme == "http" || scheme == "https" {
+		return scheme
+	}
+	return ""
+}
+
+func validatedPort(value string) bool {
+	port, err := strconv.Atoi(strings.TrimSpace(value))
+	return err == nil && port > 0 && port <= 65535
+}
+
+func validURLHostname(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	if host == "" || host == "localhost" || strings.HasSuffix(host, ".localhost") || len(host) > 253 || net.ParseIP(host) != nil || strings.ContainsAny(host, "/\\@?#[]%") {
+		return false
+	}
+	for _, label := range strings.Split(strings.TrimSuffix(host, "."), ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, r := range label {
+			if (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '-' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func allowedRequestHost(host string, domains []string) bool {
+	if len(domains) == 0 {
+		return true
+	}
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	commonBase := ""
+	sameBase := true
+	for _, domain := range domains {
+		domain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
+		if !validURLHostname(domain) {
+			sameBase = false
+			continue
+		}
+		if host == domain {
+			return true
+		}
+		base, err := publicsuffix.EffectiveTLDPlusOne(domain)
+		if err != nil {
+			sameBase = false
+			continue
+		}
+		if commonBase == "" {
+			commonBase = base
+		} else if commonBase != base {
+			sameBase = false
+		}
+	}
+	if !sameBase || commonBase == "" || host == commonBase {
+		return false
+	}
+	return strings.HasSuffix(host, "."+commonBase)
+}
+
 // BuildURL constructs a full absolute URL for the given path.
 // :80 and :443 are never included per AI.md PART 12.
 func (s *Server) BuildURL(r *http.Request, urlPath string) string {
 	proto, fqdn, port := s.GetURLVars(r)
+	if fqdn == "" {
+		return ""
+	}
 	urlPath = s.withBaseURL(r, urlPath)
 	if port == "" {
 		return fmt.Sprintf("%s://%s%s", proto, fqdn, urlPath)

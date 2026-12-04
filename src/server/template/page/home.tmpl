@@ -4,7 +4,7 @@
 {{end}}
 
 {{define "page_content"}}
-<main id="main-content">
+<main id="main-content" class="site-main">
   <div class="container container-sm">
     {{if .ConsentRequired}}<p role="status"><a href="{{path "/server/preferences#privacy"}}">{{t .Lang "preferences.consent_required"}}</a></p>{{end}}
     <header class="page-header">
@@ -17,9 +17,7 @@
         data-api-base="{{.APIBase}}"
         data-msg-empty="{{t .Lang "whois.error_empty"}}"
         data-msg-failed="{{t .Lang "whois.error_failed"}}"
-        data-msg-network="{{t .Lang "whois.error_network"}}"
-        data-msg-update="{{t .Lang "pwa.update_available"}}"
-        data-msg-update-action="{{t .Lang "pwa.update_action"}}">
+        data-msg-network="{{t .Lang "whois.error_network"}}">
         <div class="form-group">
           <label class="form-group-label" for="q">{{t .Lang "whois.query_label"}}</label>
           <input id="q" class="input" name="q" type="text" placeholder="{{t .Lang "whois.placeholder"}}"

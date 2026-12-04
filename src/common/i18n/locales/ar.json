@@ -90,7 +90,14 @@
     "error": "خطأ",
     "starting": "البدء",
     "unavailable": "غير متاح",
-    "disabled": "معطل"
+    "disabled": "معطل",
+    "reason": "السبب",
+    "since": "منذ",
+    "recovery": "الاسترداد",
+    "attempts": "المحاولات",
+    "last_attempt": "آخر محاولة",
+    "next_attempt": "المحاولة التالية",
+    "exhausted": "استُنفدت محاولات الاسترداد"
   },
   "whois": {
     "title": "بحث WHOIS",
@@ -114,11 +121,14 @@
     "error_network": "خطأ في الشبكة:"
   },
   "pwa": {
-    "update_available": "تحديث متوفر",
-    "update_action": "تحديث",
     "offline_title": "أنت غير متصل",
     "offline_message": "تتطلب هذه الصفحة اتصالاً بالشبكة. تحقق من اتصالك وحاول مرة أخرى.",
     "offline_retry": "إعادة المحاولة"
+  },
+  "update": {
+    "available": "يتوفر إصدار جديد",
+    "now": "حدّث الآن",
+    "later": "لاحقًا"
   },
   "errors": {
     "bad_request": "طلب غير صالح",
@@ -439,6 +449,16 @@
     }
   },
   "help": {
+    "install_heading": "تثبيت التطبيق",
+    "install_why": "افتح caswhois في نافذة مستقلة، وأضف اختصارًا أو أيقونة إلى الشاشة الرئيسية، وافتح الصفحات التي حفظها المتصفح مؤقتًا عند عدم الاتصال.",
+    "install_not": "لا ينشئ التثبيت حسابًا ولا يطلب أذونات، ولا يستخدم متجر تطبيقات. لإزالته، استخدم خيار الإزالة المعتاد في المتصفح أو النظام.",
+    "install_how": "طريقة التثبيت",
+    "install_chrome_edge": "Chrome وEdge: استخدم أيقونة التثبيت في شريط العنوان أو اختر التثبيت من قائمة المتصفح.",
+    "install_ios": "Safari على iPhone أو iPad: افتح «مشاركة»، ثم اختر «إضافة إلى الشاشة الرئيسية».",
+    "install_safari_macos": "Safari على macOS: اختر «ملف»، ثم «إضافة إلى Dock».",
+    "install_firefox_android": "Firefox على Android: افتح القائمة واختر «تثبيت».",
+    "install_firefox_desktop": "لا يدعم Firefox على أجهزة الكمبيوتر تثبيت هذا التطبيق.",
+    "install_button": "تثبيت",
     "title": "المساعدة",
     "i2p_heading": "موقع I2P",
     "i2p_intro": "هذه الخدمة متاحة أيضًا عبر شبكة I2P على العنوان:",

@@ -1,7 +1,7 @@
 //go:build !windows
 // +build !windows
 
-package service
+package svcmgr
 
 import (
 	"fmt"

@@ -10,25 +10,28 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
 	"os"
-	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
+	"github.com/apimgr/whois/src/blocklist"
 	"github.com/apimgr/whois/src/cache"
 	"github.com/apimgr/whois/src/common/constants"
+	"github.com/apimgr/whois/src/common/i18n"
 	"github.com/apimgr/whois/src/config"
 	"github.com/apimgr/whois/src/db"
 	"github.com/apimgr/whois/src/email"
 	"github.com/apimgr/whois/src/geoip"
+	"github.com/apimgr/whois/src/graphql"
 	"github.com/apimgr/whois/src/health"
 	"github.com/apimgr/whois/src/i2p"
 	caslogger "github.com/apimgr/whois/src/logger"
@@ -36,13 +39,16 @@ import (
 	"github.com/apimgr/whois/src/ratelimit"
 	runtimeinfo "github.com/apimgr/whois/src/runtime"
 	"github.com/apimgr/whois/src/scheduler"
+	appsignal "github.com/apimgr/whois/src/signal"
 	casssl "github.com/apimgr/whois/src/ssl"
+	"github.com/apimgr/whois/src/svcmgr"
 	"github.com/apimgr/whois/src/swagger"
 	castor "github.com/apimgr/whois/src/tor"
 	"github.com/apimgr/whois/src/update"
 	"github.com/apimgr/whois/src/whois"
 	"github.com/apimgr/whois/src/whois/records"
 	"github.com/go-chi/chi/v5"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
@@ -63,6 +69,7 @@ type Server struct {
 	httpsServer        *http.Server
 	apiRouter          chi.Router
 	routeRegistry      *swagger.Registry
+	openAPISpec        *swagger.OpenAPISpec
 	info               *runtimeinfo.RuntimeInfo
 	cache              cache.Cache
 	ratelimit          *ratelimit.Limiter
@@ -74,6 +81,7 @@ type Server struct {
 	database           *db.DB
 	scheduler          *scheduler.Scheduler
 	geoip              *geoip.GeoIPManager
+	blocklists         *blocklist.Manager
 	email              *email.EmailManager
 	metrics            *metrics.Collector
 	torService         torRuntime
@@ -107,8 +115,12 @@ type Server struct {
 	// configManager polls server.yml for external edits and applies
 	// hot-reloadable settings in place, flagging restart-required ones
 	// (AI.md PART 8 — Smart Config Reload).
-	configManager *config.ConfigManager
-	shuttingDown  atomic.Bool
+	configManager          *config.ConfigManager
+	shuttingDown           atomic.Bool
+	startedElevated        bool
+	updateRestartCh        chan struct{}
+	updateRestartRequested atomic.Bool
+	candidateReadyCallback func() error
 }
 
 type torRequestContextKey struct{}
@@ -253,6 +265,32 @@ func New(cfg *config.ServerConfig, database *db.DB, lgr *caslogger.Logger) *Serv
 		log.Printf("WARN: Failed to initialize GeoIP: %v", err)
 		geoipMgr = nil
 	}
+	var blocklistMgr *blocklist.Manager
+	if cfg.Security.Blocklists.Enabled {
+		extraSources := make([]blocklist.Source, 0, len(cfg.Security.Blocklists.ExtraSources))
+		for _, source := range cfg.Security.Blocklists.ExtraSources {
+			enabled := true
+			if source.Enabled != nil {
+				enabled = *source.Enabled
+			}
+			extraSources = append(extraSources, blocklist.Source{ID: source.ID, Type: source.Type, URL: source.URL, Format: source.Format, Enabled: enabled})
+		}
+		blocklistMgr, err = blocklist.New(filepath.Join(cfg.DataDir, "security", "blocklists"), extraSources, cfg.TrustedProxies.Additional)
+		if err != nil {
+			log.Printf("WARN: Failed to initialize blocklists: %v", err)
+			blocklistMgr = nil
+		} else {
+			blocklistMgr.SetAutoUpdate(cfg.Security.Blocklists.AutoUpdate)
+		}
+	}
+	if blocklistMgr != nil {
+		for _, sourceID := range blocklistMgr.IDs() {
+			id := sourceID
+			health.Register("blocklist_"+id, false, func() string {
+				return blocklistMgr.HealthStatus(id, time.Now().UTC())
+			})
+		}
+	}
 	if cfg.GeoIP.Enabled {
 		for _, database := range []struct {
 			name    string
@@ -366,12 +404,14 @@ func New(cfg *config.ServerConfig, database *db.DB, lgr *caslogger.Logger) *Serv
 		database:           database,
 		scheduler:          sched,
 		geoip:              geoipMgr,
+		blocklists:         blocklistMgr,
 		email:              emailMgr,
 		metrics:            metricsCollector,
 		logger:             lgr,
 		startTime:          time.Now(),
 		lookupService:      lookupSvc,
 		rateLimitHMACKey:   rateLimitHMACKey,
+		updateRestartCh:    make(chan struct{}, 1),
 	}
 	srv.getServerTokenHash()
 	srv.refreshCLIBinaryVersions()
@@ -417,6 +457,18 @@ func New(cfg *config.ServerConfig, database *db.DB, lgr *caslogger.Logger) *Serv
 				}
 				health.Refresh()
 				return nil
+			}
+		}
+		if blocklistMgr != nil {
+			sched.BlocklistUpdateHook = func(ctx context.Context) error {
+				err := blocklistMgr.Update(ctx, false)
+				if err == nil {
+					if cacheErr := warmBlocklistSummary(ctx, srv.cache, blocklistMgr); cacheErr != nil {
+						log.Printf("WARN: could not warm blocklist cache: %v", cacheErr)
+					}
+				}
+				health.Refresh()
+				return err
 			}
 		}
 		// Wire Tor health hook if Tor is running (PART 31).
@@ -475,17 +527,100 @@ func New(cfg *config.ServerConfig, database *db.DB, lgr *caslogger.Logger) *Serv
 			if err != nil {
 				return err
 			}
+			var previousVersion string
+			_ = srv.database.Read().QueryRowContext(ctx, "SELECT latest_version FROM update_check_state WHERE id='server'").Scan(&previousVersion)
+			firstSeen := info.Available && info.LatestVersion != previousVersion
+			if err := update.PersistCheck(ctx, srv.database, channel, info); err != nil {
+				return fmt.Errorf("persist update check result: %w", err)
+			}
 			if !info.Available {
 				return nil
 			}
-
-			if !cfg.Update.AutoInstall {
-				log.Printf("INFO: update available: %s -> %s (server.update.auto_install is false; not installing)", info.CurrentVersion, info.LatestVersion)
-				return nil
+			manualCommand := constants.InternalName + " --update yes"
+			manualInstruction := ""
+			if runtime.GOOS == "windows" && svcmgr.IsRunningAsService() {
+				manualInstruction = "Run this command from an elevated prompt."
+			} else if runtime.GOOS != "windows" {
+				if executable, pathErr := update.CurrentBinaryPath(); pathErr == nil && !update.CanManageInstall(executable) {
+					manualCommand = "sudo " + manualCommand
+				}
 			}
 
-			log.Printf("INFO: update available: %s -> %s; installing (server.update.auto_install is true)", info.CurrentVersion, info.LatestVersion)
-			return update.InstallUpdate(info)
+			if firstSeen {
+				log.Printf("WARN: update available: %s -> %s", info.CurrentVersion, info.LatestVersion)
+				if cfg.Notifications.Email.SMTP.Host != "" && cfg.Notifications.Email.Events.UpdateAvailable && srv.email != nil && srv.email.IsEnabled() && cfg.Contact.Admin.Email != "" {
+					_ = srv.email.SendEmail(cfg.Contact.Admin.Email, "update_available", email.EmailData{
+						"app_name": cfg.Branding.Title, "fqdn": cfg.FQDN,
+						"current_version": info.CurrentVersion, "latest_version": info.LatestVersion,
+						"command": manualCommand, "instruction": manualInstruction,
+						"timestamp": i18n.FormatTimeInZone(time.Now(), "en", i18n.ServerTimeZone()),
+					})
+				}
+			}
+			if !cfg.Update.AutoInstall {
+				return nil
+			}
+			if !srv.startedElevated {
+				if firstSeen {
+					log.Printf("WARN: automatic installation skipped because the server was not started elevated; run '%s' %s", manualCommand, manualInstruction)
+					if srv.logger != nil {
+						srv.logger.WriteAudit(caslogger.AuditEntry{Category: "update", Action: "update.install_skipped", TargetType: "version", TargetID: info.LatestVersion, Details: "reason=not_elevated", Success: true})
+					}
+				}
+				return nil
+			}
+			if err := update.CheckFailureRecord(cfg.DataDir, info.LatestVersion); errors.Is(err, update.ErrPreviouslyFailed) {
+				return nil
+			} else if err != nil {
+				return fmt.Errorf("read failed update state: %w", err)
+			}
+			binaryPath, pathErr := update.CurrentBinaryPath()
+			if pathErr != nil {
+				return pathErr
+			}
+			if _, pendingErr := os.Lstat(update.PendingRecordPath(binaryPath)); pendingErr == nil {
+				return nil
+			} else if !os.IsNotExist(pendingErr) {
+				return fmt.Errorf("inspect pending update state: %w", pendingErr)
+			}
+			if err := update.StageUpdate(ctx, cfg.DataDir, info); err != nil {
+				if srv.logger != nil {
+					srv.logger.WriteAudit(caslogger.AuditEntry{Category: "update", Action: "update.failed", TargetType: "version", TargetID: info.LatestVersion, Details: "failure_stage=stage reason=release_staging_failed", Success: false})
+				}
+				if cfg.Notifications.Email.SMTP.Host != "" && cfg.Notifications.Email.Events.UpdateFailed && srv.email != nil && srv.email.IsEnabled() && cfg.Contact.Admin.Email != "" {
+					_ = srv.email.SendEmail(cfg.Contact.Admin.Email, "update_failed", email.EmailData{
+						"app_name": cfg.Branding.Title, "fqdn": cfg.FQDN,
+						"attempted_version": info.LatestVersion, "previous_version": info.CurrentVersion,
+						"failure_stage": "stage", "reason": "release_staging_failed",
+						"timestamp": i18n.FormatTimeInZone(time.Now(), "en", i18n.ServerTimeZone()),
+					})
+				}
+				return fmt.Errorf("stage update %s: %w", info.LatestVersion, err)
+			}
+			if srv.logger != nil {
+				srv.logger.WriteAudit(caslogger.AuditEntry{Category: "update", Action: "update.staged", TargetType: "version", TargetID: info.LatestVersion, Success: true})
+			}
+			if runtime.GOOS != "windows" {
+				switch svcmgr.DetectServiceManager() {
+				case "openrc", "sysv":
+					log.Printf("WARN: update %s is staged; restart the service to apply it", info.LatestVersion)
+					if cfg.Notifications.Email.SMTP.Host != "" && cfg.Notifications.Email.Events.UpdateStaged && srv.email != nil && srv.email.IsEnabled() && cfg.Contact.Admin.Email != "" {
+						_ = srv.email.SendEmail(cfg.Contact.Admin.Email, "update_staged", email.EmailData{
+							"app_name": cfg.Branding.Title, "fqdn": cfg.FQDN,
+							"latest_version": info.LatestVersion,
+							"instruction":    "Restart the service to apply this update.", "command": "",
+							"timestamp": i18n.FormatTimeInZone(time.Now(), "en", i18n.ServerTimeZone()),
+						})
+					}
+					return nil
+				}
+			}
+			srv.updateRestartRequested.Store(true)
+			select {
+			case srv.updateRestartCh <- struct{}{}:
+			default:
+			}
+			return nil
 		}
 
 		if err := sched.RegisterBuiltInTasks(); err != nil {
@@ -535,6 +670,12 @@ func (s *Server) SetPIDFilePath(path string) {
 	s.pidFileOverride = strings.TrimSpace(path)
 }
 
+// SetCandidateReadyCallback registers the callback for a verified update candidate
+// after its configured local listener passes the readiness check.
+func (s *Server) SetCandidateReadyCallback(callback func() error) {
+	s.candidateReadyCallback = callback
+}
+
 // Start starts the HTTP server and waits for an operating-system shutdown signal.
 func (s *Server) Start() error {
 	return s.Run(context.Background(), nil)
@@ -546,6 +687,7 @@ func (s *Server) Run(ctx context.Context, listener net.Listener) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	s.startedElevated = svcmgr.IsElevated() && !svcmgr.IsRunningAsService()
 	runCtx, cancelRun := context.WithCancel(ctx)
 	var configManagerDone <-chan struct{}
 	var extraSignalsDone <-chan struct{}
@@ -614,6 +756,18 @@ func (s *Server) Run(ctx context.Context, listener net.Listener) error {
 	}()
 
 	// Setup routes and middleware
+	if s.blocklists != nil {
+		ctx, cancel := context.WithTimeout(runCtx, 5*time.Minute)
+		updateErr := s.blocklists.Update(ctx, false)
+		if updateErr != nil {
+			log.Printf("WARN: Initial blocklist update failed: %v", updateErr)
+		}
+		if cacheErr := warmBlocklistSummary(ctx, s.cache, s.blocklists); cacheErr != nil {
+			log.Printf("WARN: could not warm blocklist cache: %v", cacheErr)
+		}
+		cancel()
+		health.Refresh()
+	}
 	s.torMaintenance = &castor.Maintenance{DataDir: s.config.DataDir}
 	s.torActions = make(chan torActionRequest, 16)
 	handler := s.setupRoutes()
@@ -689,6 +843,9 @@ func (s *Server) Run(ctx context.Context, listener net.Listener) error {
 
 	var httpsListener net.Listener
 	dualPort := s.config.HTTPPort > 0 && s.config.HTTPSPort > 0
+	if dualPort {
+		s.server.Handler = s.httpRedirectHandler(handler)
+	}
 	// A configured HTTPS port enables TLS even when the single-port SSL switch
 	// is off. TLS 1.2 is the minimum version; 1.3 is preferred.
 	if s.config.TLS.Enabled || s.config.HTTPSPort > 0 {
@@ -724,16 +881,11 @@ func (s *Server) Run(ctx context.Context, listener net.Listener) error {
 			listener = tls.NewListener(listener, tlsCfg)
 		}
 
-		// Start HTTP→HTTPS redirect server on port 80 (AI.md PART 15).
-		redirectMux := http.NewServeMux()
-		redirectMux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-			target := "https://" + r.Host + r.URL.RequestURI()
-			http.Redirect(w, r, target, http.StatusMovedPermanently)
-		})
+		// Start the legacy port-80 redirect for single-port TLS configurations.
 		redirectAddr := net.JoinHostPort(bindAddress, "80")
 		redirectSrv := &http.Server{
 			Addr:         redirectAddr,
-			Handler:      redirectMux,
+			Handler:      s.httpRedirectHandler(handler),
 			ReadTimeout:  readTimeout,
 			WriteTimeout: writeTimeout,
 		}
@@ -769,6 +921,9 @@ func (s *Server) Run(ctx context.Context, listener net.Listener) error {
 			log.Printf("HTTPS server starting on %s", s.httpsServer.Addr)
 			serverErrors <- s.httpsServer.Serve(httpsListener)
 		}()
+	}
+	if s.candidateReadyCallback != nil {
+		go s.waitForCandidateReadiness(runCtx, listener, httpsListener)
 	}
 
 	i2pCtx, i2pCancel := context.WithCancel(context.Background())
@@ -839,9 +994,8 @@ func (s *Server) Run(ctx context.Context, listener net.Listener) error {
 	configManagerDone = s.configManager.Start(runCtx)
 
 	// Channel for OS signals
-	shutdown := make(chan os.Signal, 1)
-	signal.Notify(shutdown, syscall.SIGINT, syscall.SIGTERM)
-	defer signal.Stop(shutdown)
+	shutdown, stopSignals := appsignal.Notify()
+	defer stopSignals()
 
 	// SIGUSR1 (log rotation) and SIGHUP (config reload) — Unix only.
 	extraSignalsDone = setupExtraSignals(runCtx, s)
@@ -852,6 +1006,8 @@ func (s *Server) Run(ctx context.Context, listener net.Listener) error {
 		return fmt.Errorf("server error: %w", err)
 	case sig := <-shutdown:
 		log.Printf("Received signal %v, shutting down gracefully...", sig)
+	case <-s.updateRestartCh:
+		log.Printf("Staged update requires a supervised restart; shutting down gracefully...")
 	case <-runCtx.Done():
 		log.Printf("Run context canceled; shutting down gracefully...")
 	}
@@ -889,7 +1045,82 @@ func (s *Server) Run(ctx context.Context, listener net.Listener) error {
 		}
 	}
 
+	if s.updateRestartRequested.Load() {
+		return update.ErrRestartRequired
+	}
 	return nil
+}
+
+func (s *Server) waitForCandidateReadiness(ctx context.Context, listener, httpsListener net.Listener) {
+	probeListener := listener
+	scheme := "http"
+	if httpsListener != nil {
+		probeListener = httpsListener
+		scheme = "https"
+	} else if s.config.TLS.Enabled || s.config.HTTPSPort > 0 {
+		scheme = "https"
+	}
+	host, port, err := net.SplitHostPort(probeListener.Addr().String())
+	if err != nil {
+		log.Printf("ERROR: cannot resolve local readiness listener")
+		return
+	}
+	if ip := net.ParseIP(strings.Trim(host, "[]")); ip != nil && ip.IsUnspecified() {
+		if ip.To4() != nil {
+			host = "127.0.0.1"
+		} else {
+			host = "::1"
+		}
+	}
+	base := strings.TrimRight(s.config.BaseURL, "/")
+	if base == "/" {
+		base = ""
+	}
+	probeURL := scheme + "://" + net.JoinHostPort(host, port) + base + s.config.APIBasePath() + "/server/healthz"
+	transport := &http.Transport{Proxy: nil}
+	if scheme == "https" {
+		// The probe is pinned to this process's bound local listener; the marker
+		// records availability and is never accepted as update authorization.
+		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}
+	}
+	client := &http.Client{Timeout: 2 * time.Second, Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	ticker := time.NewTicker(250 * time.Millisecond)
+	defer ticker.Stop()
+	defer transport.CloseIdleConnections()
+	for {
+		request, requestErr := http.NewRequestWithContext(ctx, http.MethodGet, probeURL, nil)
+		if requestErr == nil {
+			response, requestErr := client.Do(request)
+			if requestErr == nil {
+				_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
+				_ = response.Body.Close()
+				if response.StatusCode == http.StatusOK {
+					if callbackErr := s.candidateReadyCallback(); callbackErr != nil {
+						log.Printf("ERROR: candidate readiness marker could not be written: %v", callbackErr)
+					} else {
+						log.Printf("INFO: candidate update passed local readiness")
+					}
+					return
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func warmBlocklistSummary(ctx context.Context, target cache.Cache, manager *blocklist.Manager) error {
+	if target == nil || manager == nil {
+		return nil
+	}
+	data, err := json.Marshal(manager.Summary())
+	if err != nil {
+		return err
+	}
+	return target.Set(ctx, "security:blocklist", data, time.Hour)
 }
 
 func (s *Server) setI2PStatus(status string) {
@@ -1166,13 +1397,15 @@ func (s *Server) setupRoutes() http.Handler {
 
 	// API base path from config (AI.md PART 14 — never hardcode v1)
 	apiBase := s.config.APIBasePath()
-	s.addAPIRoute(r, http.MethodPost, apiBase+"/server/mcp", "mcpEndpoint", "Model Context Protocol endpoint", "token", false, true, http.HandlerFunc(s.handleMCP))
-	s.addAPIRoute(r, http.MethodPost, "/api/mcp", "mcpAlias", "Model Context Protocol endpoint alias", "token", false, true, http.HandlerFunc(s.handleMCP))
-	s.addAPIRoute(r, http.MethodPost, "/mcp", "mcpRootAlias", "Model Context Protocol endpoint alias", "token", false, true, http.HandlerFunc(s.handleMCP))
+	s.addAPIRouteWithResponse(r, http.MethodGet, apiBase, "getAPIRoot", "API endpoint overview", "none", true, false, rootAPIResponseData{}, http.HandlerFunc(s.handleRootAPI))
+	s.addAPIRouteWithResponse(r, http.MethodGet, apiBase+"/homepage", "getHomepage", "Homepage API overview", "none", true, false, rootAPIResponseData{}, http.HandlerFunc(s.handleRootAPI))
+	s.addAPIRoute(r, http.MethodPost, apiBase+"/server/mcp", "mcpEndpoint", "Model Context Protocol endpoint", "token", false, false, http.HandlerFunc(s.handleMCP))
+	s.addAPIRoute(r, http.MethodPost, "/api/mcp", "mcpAlias", "Model Context Protocol endpoint alias", "token", false, false, http.HandlerFunc(s.handleMCP))
+	s.addAPIRoute(r, http.MethodPost, "/mcp", "mcpRootAlias", "Model Context Protocol endpoint alias", "token", false, false, http.HandlerFunc(s.handleMCP))
 
 	// Health check endpoints (PART 13)
 	r.Get("/server/healthz", s.handleHealth)
-	s.addAPIRoute(r, http.MethodGet, apiBase+"/server/healthz", "getHealth", "Health check", "none", true, false, http.HandlerFunc(s.handleHealth))
+	s.addAPIRouteModel(r, swagger.Route{Method: http.MethodGet, Path: apiBase + "/server/healthz", OperationID: "getHealth", Summary: "Health check", Auth: "none", Listed: true, Response: HealthResponse{}, Handler: http.HandlerFunc(s.handleHealth)})
 	// Unversioned API alias — always enabled, machine-friendly versionless probing (AI.md PART 13/14)
 	s.addAPIRoute(r, http.MethodGet, "/api/healthz", "getHealthAlias", "Unversioned health check", "none", false, false, http.HandlerFunc(s.handleHealth))
 	// Root alias for load-balancer probes — only when server.healthz.root.enabled: true
@@ -1213,17 +1446,23 @@ func (s *Server) setupRoutes() http.Handler {
 	})
 	r.Get("/server/about", s.handleAboutPage)
 	r.Get("/about", s.handleAboutPage)
-	s.addAPIRoute(r, http.MethodGet, apiBase+"/server/about", "getAbout", "About this server", "none", true, false, http.HandlerFunc(s.handleAboutAPI))
+	s.addAPIRouteWithResponse(r, http.MethodGet, apiBase+"/server/about", "getAbout", "About this server", "none", true, false, struct {
+		Title   string `json:"title"`
+		Content string `json:"content"`
+		Format  string `json:"format"`
+	}{}, http.HandlerFunc(s.handleAboutAPI))
 	r.Get("/server/docs", s.handleDocsPage)
 	r.Get("/docs", s.handleDocsPage)
 
 	// Privacy, Contact, Help, Terms pages (AI.md PART 16) — dual web/API routes
 	r.Get("/server/privacy", s.handlePrivacyPage)
-	s.addAPIRoute(r, http.MethodGet, apiBase+"/server/privacy", "getPrivacy", "Privacy policy", "none", true, false, http.HandlerFunc(s.handlePrivacyAPI))
+	s.addAPIRouteWithResponse(r, http.MethodGet, apiBase+"/server/privacy", "getPrivacy", "Privacy policy", "none", true, false, privacyAPIResponse{}, http.HandlerFunc(s.handlePrivacyAPI))
 	r.Get("/server/contact", s.handleContactPage)
 	r.Post("/server/contact", s.requireCSRF(s.handleContactPage))
-	s.addAPIRoute(r, http.MethodGet, apiBase+"/server/contact", "getContact", "Contact information", "none", true, false, http.HandlerFunc(s.handleContactAPI))
-	s.addAPIRoute(r, http.MethodGet, apiBase+"/server/auth/check", "checkAuth", "Check bearer token kind", "token", false, true, http.HandlerFunc(s.handleAuthCheckAPI))
+	s.addAPIRouteModel(r, swagger.Route{Method: http.MethodGet, Path: apiBase + "/server/contact", OperationID: "getContact", Summary: "Contact information", Auth: "none", Listed: true, Response: swagger.APIResponseModel{}, ResponseData: contactAPIResponse{}, Request: struct {
+		SecurityID string `json:"security_id,omitempty"`
+	}{}, Handler: http.HandlerFunc(s.handleContactAPI)})
+	s.addAPIRoute(r, http.MethodGet, apiBase+"/server/auth/check", "checkAuth", "Check bearer token kind", "token", false, false, http.HandlerFunc(s.handleAuthCheckAPI))
 	s.addAPIRoute(r, http.MethodPost, apiBase+"/server/contact", "submitContact", "Submit a contact request", "none", true, false, http.HandlerFunc(s.handleContactAPI))
 	r.Get("/server/security/report/{tracking_id}", s.handleSecurityReportStatus)
 	// Anonymous owner tokens (AI.md PART 12 — Owner Token Management).
@@ -1259,39 +1498,51 @@ func (s *Server) setupRoutes() http.Handler {
 	s.addAPIRoute(r, http.MethodPatch, apiBase+"/server/preferences/tokens/{id}", "updateLinkedToken", "Update a linked token", "owner", true, false, http.HandlerFunc(s.handleUpdateLinkedTokenAPI))
 	s.addAPIRoute(r, http.MethodDelete, apiBase+"/server/preferences/tokens/{id}", "revokeLinkedToken", "Revoke a linked token", "owner", true, false, http.HandlerFunc(s.handleRevokeLinkedTokenAPI))
 	r.Get("/server/help", s.handleHelpPage)
-	s.addAPIRoute(r, http.MethodGet, apiBase+"/server/help", "getHelp", "Server help", "none", true, false, http.HandlerFunc(s.handleHelpAPI))
+	s.addAPIRouteWithResponse(r, http.MethodGet, apiBase+"/server/help", "getHelp", "Server help", "none", true, false, helpAPIResponse{}, http.HandlerFunc(s.handleHelpAPI))
 	r.Get("/server/help/mcp", s.handleMCPHelpPage)
-	s.addAPIRoute(r, http.MethodGet, apiBase+"/server/help/mcp", "getMCPHelp", "MCP integration help", "none", true, false, http.HandlerFunc(s.handleMCPHelpAPI))
+	s.addAPIRouteWithResponse(r, http.MethodGet, apiBase+"/server/help/mcp", "getMCPHelp", "MCP integration help", "none", true, false, mcpHelpAPIData{}, http.HandlerFunc(s.handleMCPHelpAPI))
 	r.Get("/server/terms", s.handleTermsPage)
-	s.addAPIRoute(r, http.MethodGet, apiBase+"/server/terms", "getTerms", "Terms of service", "none", true, false, http.HandlerFunc(s.handleTermsAPI))
+	s.addAPIRouteWithResponse(r, http.MethodGet, apiBase+"/server/terms", "getTerms", "Terms of service", "none", true, false, struct {
+		Title   string `json:"title"`
+		Content string `json:"content"`
+		Format  string `json:"format"`
+	}{}, http.HandlerFunc(s.handleTermsAPI))
 	r.Get("/server/dpo", s.handleDPOPage)
-	s.addAPIRoute(r, http.MethodGet, apiBase+"/server/dpo", "getDPO", "Data protection officer contact", "none", true, false, http.HandlerFunc(s.handleDPOAPI))
+	s.addAPIRouteWithResponse(r, http.MethodGet, apiBase+"/server/dpo", "getDPO", "Data protection officer contact", "none", true, false, dpoAPIResponse{}, http.HandlerFunc(s.handleDPOAPI))
 	r.Get("/server/security", s.handleSecurityPage)
 	r.Get("/server/security/policy", s.handleSecurityPolicyPage)
 	r.Get("/server/security/thanks", s.handleSecurityThanksPage)
-	s.addAPIRoute(r, http.MethodGet, apiBase+"/server/security", "getSecurity", "Security policy information", "none", true, false, http.HandlerFunc(s.handleSecurityAPI))
-	s.addAPIRoute(r, http.MethodGet, apiBase+"/server/security/policy", "getSecurityPolicy", "Security disclosure policy", "none", true, false, http.HandlerFunc(s.handleSecurityPolicyAPI))
-	s.addAPIRoute(r, http.MethodGet, apiBase+"/server/security/thanks", "getSecurityThanks", "Security acknowledgments", "none", true, false, http.HandlerFunc(s.handleSecurityThanksAPI))
+	s.addAPIRouteWithResponse(r, http.MethodGet, apiBase+"/server/security", "getSecurity", "Security policy information", "none", true, false, securityAPIResponse{}, http.HandlerFunc(s.handleSecurityAPI))
+	s.addAPIRouteWithResponse(r, http.MethodGet, apiBase+"/server/security/policy", "getSecurityPolicy", "Security disclosure policy", "none", true, false, securityPolicyAPIResponse{}, http.HandlerFunc(s.handleSecurityPolicyAPI))
+	s.addAPIRouteWithResponse(r, http.MethodGet, apiBase+"/server/security/thanks", "getSecurityThanks", "Security acknowledgments", "none", true, false, securityThanksAPIResponse{}, http.HandlerFunc(s.handleSecurityThanksAPI))
 
 	// Cookie consent / CCPA opt-out (AI.md PART 16)
 	r.Post("/server/consent", s.requireCSRF(s.handleConsent))
 	r.Post("/server/ccpa", s.requireCSRF(s.handleCCPA))
 
 	// Site banner / announcements dismissal (AI.md PART 16)
-	r.Post("/announcements/dismiss", s.requireCSRF(s.handleAnnouncementDismiss))
+	r.Post("/server/announcements/dismiss", s.requireCSRF(s.handleAnnouncementDismiss))
 
 	// Swagger/OpenAPI endpoints (AI.md PART 14)
 	r.Get("/server/docs/swagger", s.handleSwaggerUI)
-	s.addAPIRoute(r, http.MethodGet, "/api/swagger", "getOpenAPIAlias", "OpenAPI specification", "none", false, true, http.HandlerFunc(s.handleSwaggerJSON))
-	s.addAPIRoute(r, http.MethodGet, apiBase+"/server/swagger", "getOpenAPI", "OpenAPI specification", "none", false, true, http.HandlerFunc(s.handleSwaggerJSON))
+	s.addAPIRouteModel(r, swagger.Route{Method: http.MethodGet, Path: "/api/swagger", OperationID: "getOpenAPIAlias", Summary: "OpenAPI specification", Auth: "none", Listed: false, Response: swagger.OpenAPISpec{}, Handler: http.HandlerFunc(s.handleSwaggerJSON)})
+	s.addAPIRouteModel(r, swagger.Route{Method: http.MethodGet, Path: apiBase + "/server/swagger", OperationID: "getOpenAPI", Summary: "OpenAPI specification", Auth: "none", Listed: false, Response: swagger.OpenAPISpec{}, Handler: http.HandlerFunc(s.handleSwaggerJSON)})
 
 	// GraphQL endpoints (AI.md PART 14)
 	r.Get("/server/docs/graphql", s.handleGraphiQL)
 	r.Post("/server/docs/graphql", s.requireCSRF(s.handleGraphiQL))
-	s.addAPIRoute(r, http.MethodPost, "/api/graphql", "executeGraphQLAlias", "Execute a GraphQL query", "none", false, true, http.HandlerFunc(s.handleGraphQL))
-	s.addAPIRoute(r, http.MethodGet, "/api/graphql", "queryGraphQLAlias", "Execute a GraphQL query over GET", "none", false, true, http.HandlerFunc(s.handleGraphQL))
-	s.addAPIRoute(r, http.MethodPost, apiBase+"/server/graphql", "executeGraphQL", "Execute a GraphQL query", "none", false, true, http.HandlerFunc(s.handleGraphQL))
-	s.addAPIRoute(r, http.MethodGet, apiBase+"/server/graphql", "queryGraphQL", "Execute a GraphQL query over GET", "none", false, true, http.HandlerFunc(s.handleGraphQL))
+	s.addAPIRouteModel(r, swagger.Route{Method: http.MethodPost, Path: "/api/graphql", OperationID: "executeGraphQLAlias", Summary: "Execute a GraphQL query", Auth: "none", Request: graphql.GraphQLRequest{}, Response: graphql.GraphQLResponse{}, Handler: http.HandlerFunc(s.handleGraphQL)})
+	s.addAPIRouteModel(r, swagger.Route{Method: http.MethodGet, Path: "/api/graphql", OperationID: "queryGraphQLAlias", Summary: "Execute a GraphQL query over GET", Auth: "none", Request: struct {
+		Query         string `json:"query"`
+		OperationName string `json:"operationName,omitempty"`
+		Variables     string `json:"variables,omitempty"`
+	}{}, Response: graphql.GraphQLResponse{}, Handler: http.HandlerFunc(s.handleGraphQL)})
+	s.addAPIRouteModel(r, swagger.Route{Method: http.MethodPost, Path: apiBase + "/server/graphql", OperationID: "executeGraphQL", Summary: "Execute a GraphQL query", Auth: "none", Request: graphql.GraphQLRequest{}, Response: graphql.GraphQLResponse{}, Handler: http.HandlerFunc(s.handleGraphQL)})
+	s.addAPIRouteModel(r, swagger.Route{Method: http.MethodGet, Path: apiBase + "/server/graphql", OperationID: "queryGraphQL", Summary: "Execute a GraphQL query over GET", Auth: "none", Request: struct {
+		Query         string `json:"query"`
+		OperationName string `json:"operationName,omitempty"`
+		Variables     string `json:"variables,omitempty"`
+	}{}, Response: graphql.GraphQLResponse{}, Handler: http.HandlerFunc(s.handleGraphQL)})
 
 	// WHOIS lookup form-submission fallback (no-JS browsers, curl, wget)
 	r.Get("/whois", s.handleWHOISPage)
@@ -1319,15 +1570,17 @@ func (s *Server) setupRoutes() http.Handler {
 	}{}, Response: swagger.APIResponseModel{}, Handler: s.requireToken(s.handleWHOISBulkLookup)})
 
 	// Autodiscover endpoint (PART 32) — non-versioned, public
-	s.addAPIRoute(r, http.MethodGet, "/api/autodiscover", "autodiscover", "Server autodiscovery", "none", true, false, http.HandlerFunc(s.handleAutodiscover))
+	s.addAPIRouteWithResponse(r, http.MethodGet, "/api/autodiscover", "autodiscover", "Server autodiscovery", "none", true, false, AutodiscoverResponse{}, http.HandlerFunc(s.handleAutodiscover))
 	s.addAPIRouteStatus(r, http.MethodPost, apiBase+"/server/reports/{name}", "browserReport", "Receive browser reports", "none", false, false, http.StatusNoContent, http.HandlerFunc(s.handleBrowserReport))
 
 	// CLI binary download (PART 32) — public by default; streams prebuilt binaries
+	binaryAuth := "none"
+	var binaryHandler http.Handler = http.HandlerFunc(s.handleCLIBinaryDownload)
 	if s.config.CLI.BinaryDownload.RequireAuth {
-		s.addAPIRoute(r, http.MethodGet, apiBase+"/cli/binaries/{filename}", "downloadCLIBinary", "Download CLI update", "operator", false, false, s.requireToken(s.handleCLIBinaryDownload))
-	} else {
-		s.addAPIRoute(r, http.MethodGet, apiBase+"/cli/binaries/{filename}", "downloadCLIBinary", "Download CLI update", "none", false, false, http.HandlerFunc(s.handleCLIBinaryDownload))
+		binaryAuth = "operator"
+		binaryHandler = s.requireToken(s.handleCLIBinaryDownload)
 	}
+	s.addAPIRouteModel(r, swagger.Route{Method: http.MethodGet, Path: apiBase + "/cli/binaries/{filename}", OperationID: "downloadCLIBinary", Summary: "Download CLI update", Auth: binaryAuth, Listed: false, Binary: "application/octet-stream", Response: swagger.APIResponseModel{}, Handler: binaryHandler})
 	legacyCLIBinaryHandler := http.HandlerFunc(s.handleCLIBinaryDownload)
 	if s.config.CLI.BinaryDownload.RequireAuth {
 		legacyCLIBinaryHandler = s.requireToken(s.handleCLIBinaryDownload)
@@ -1338,8 +1591,8 @@ func (s *Server) setupRoutes() http.Handler {
 	r.Get("/locales/*", s.handleLocaleJSON)
 
 	// API — utility (public)
-	s.addAPIRoute(r, http.MethodGet, apiBase+"/whois-servers", "listWhoisServers", "List WHOIS servers", "none", true, false, http.HandlerFunc(s.handleWhoisServers))
-	s.addAPIRoute(r, http.MethodGet, apiBase+"/server/stats", "getStats", "Server statistics", "none", true, false, http.HandlerFunc(s.handleStats))
+	s.addAPIRouteWithResponse(r, http.MethodGet, apiBase+"/whois-servers", "listWhoisServers", "List WHOIS servers", "none", true, false, whoisServersAPIResponse{}, http.HandlerFunc(s.handleWhoisServers))
+	s.addAPIRouteWithResponse(r, http.MethodGet, apiBase+"/server/stats", "getStats", "Server statistics", "none", true, false, statsAPIResponse{}, http.HandlerFunc(s.handleStats))
 
 	// API — server operations (requires server token)
 	s.addAPIRoute(r, http.MethodGet, apiBase+"/server/schedulers", "listSchedulerTasks", "List scheduler tasks", "operator", false, false, s.requireToken(s.handleSchedulerStatus))
@@ -1364,6 +1617,13 @@ func (s *Server) setupRoutes() http.Handler {
 	}))
 
 	s.apiRouter = r
+	openAPISpec, err := swagger.RuntimeSpec("", Version, s.config.APIBasePath(), s.apiRoutes())
+	if err == nil {
+		s.openAPISpec = &openAPISpec
+	} else {
+		s.openAPISpec = nil
+		log.Printf("[Swagger] Failed to load embedded OpenAPI snapshot: %v", err)
+	}
 	return s.offlineCacheSignal(s.baseURLRouter(apiContentNegotiation(r, s.apiRoutes)))
 }
 
@@ -1373,6 +1633,24 @@ func (s *Server) setupRoutes() http.Handler {
 // Execution order (first → last): recovery → URLNormalize → RequestID → PathSecurity →
 // SecurityHeaders → Language → Allowlist → Blocklist → RateLimit → GeoIP → Auth → Logging → Metrics
 func (s *Server) setupMiddleware(handler http.Handler) http.Handler {
+	if s.database != nil {
+		next := handler
+		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			reason, _, active := s.database.MaintenanceStatus()
+			if !active || r.URL.Path == "/healthz" || ((r.Method == http.MethodGet || r.Method == http.MethodHead) && IsMaintenanceReadOnlyPath(s.config, r.URL.Path)) {
+				if active {
+					w.Header().Set("X-Maintenance-Mode", "true")
+					w.Header().Set("X-Maintenance-Reason", reason)
+				}
+				next.ServeHTTP(w, r)
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("X-Maintenance-Mode", "true")
+			w.Header().Set("X-Maintenance-Reason", reason)
+			SendError(w, ErrMaintenance, "Service is in database maintenance mode")
+		})
+	}
 	if s.metrics != nil {
 		// Innermost (applied first) — outermost layer after Logging; sees every request after auth.
 		handler = s.metrics.HTTPMiddleware(handler)
@@ -1386,14 +1664,14 @@ func (s *Server) setupMiddleware(handler http.Handler) http.Handler {
 	// 7. Rate limiting — configured endpoint class plus global burst ceiling.
 	handler = s.configuredRateLimitMiddleware(handler)
 	// 6. Blocklist — blocks denied IPs before rate-limit accounting.
-	handler = BlocklistMiddleware(handler)
+	handler = BlocklistManagerMiddleware(s.blocklists, s.config.Security.Blocklists.Action, s.config.Security.Blocklists.RejectMessage, s.config.Security.Blocklists.LogBlocked, s.config.TrustedProxies.Additional)(handler)
 	// 5. Allowlist — enforces IP allowlist before blocklist.
 	handler = AllowlistMiddleware(handler)
 	// 4a. Request-language detection (project-specific, between security headers and allowlist).
 	handler = s.languageMiddleware(handler)
 	// 4. Security response headers + Sec-Fetch validation (AI.md PART 11).
 	handler = SecFetchValidationMiddleware(handler)
-	handler = SecurityHeadersMiddleware(s.config.FQDN, s.config.APIVersion, s.config.TLS.Enabled, s.config.Debug, s.config.Web.Headers.NEL)(handler)
+	handler = securityHeadersMiddleware(s.config.FQDN, s.config.APIVersion, s.config.TLS.Enabled, s.config.Debug, s.config.TrustedProxies.Additional, s.config.Tracking.Type, s.config.Web.Headers.NEL)(handler)
 	// 3. CORS headers for API paths — handles OPTIONS preflight before route handlers.
 	handler = CORSMiddleware(s.config.Cors, s.config.TrustedProxies.Additional)(handler)
 	// 2. Path traversal check and normalization.
@@ -1498,11 +1776,18 @@ func (s *Server) handleMetricsService(service string) http.Handler {
 			}
 		}
 		if s.metrics != nil {
+			if s.metrics.RemoteLogDroppedTotal != nil {
+				s.metrics.RemoteLogDroppedTotal.Add(float64(s.logger.TakeRemoteDroppedEvents()))
+			}
 			s.metrics.UpdateSystemMetrics()
 		}
 		switch service {
 		case "prometheus":
-			promhttp.Handler().ServeHTTP(w, r)
+			registry := prometheus.NewRegistry()
+			if s.metrics != nil {
+				registry = s.metrics.Registry
+			}
+			promhttp.HandlerFor(registry, promhttp.HandlerOpts{}).ServeHTTP(w, r)
 		case "grafana":
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
 			_ = json.NewEncoder(w).Encode(grafanaMetricsDashboard())

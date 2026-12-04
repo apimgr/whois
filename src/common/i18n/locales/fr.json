@@ -90,7 +90,14 @@
     "error": "Erreur",
     "starting": "Démarrage",
     "unavailable": "Indisponible",
-    "disabled": "Désactivé"
+    "disabled": "Désactivé",
+    "reason": "Raison",
+    "since": "Depuis",
+    "recovery": "Récupération",
+    "attempts": "Tentatives",
+    "last_attempt": "Dernière tentative",
+    "next_attempt": "Prochaine tentative",
+    "exhausted": "Tentatives de récupération épuisées"
   },
   "whois": {
     "title": "Recherche WHOIS",
@@ -114,11 +121,14 @@
     "error_network": "Erreur réseau :"
   },
   "pwa": {
-    "update_available": "Mise à jour disponible",
-    "update_action": "Mettre à jour",
     "offline_title": "Vous êtes hors ligne",
     "offline_message": "Cette page nécessite une connexion réseau. Vérifiez votre connexion et réessayez.",
     "offline_retry": "Réessayer"
+  },
+  "update": {
+    "available": "Une nouvelle version est disponible",
+    "now": "Mettre à jour maintenant",
+    "later": "Plus tard"
   },
   "errors": {
     "bad_request": "Requête incorrecte",
@@ -439,6 +449,16 @@
     }
   },
   "help": {
+    "install_heading": "Installer l’application",
+    "install_why": "Ouvrez caswhois dans sa propre fenêtre, ajoutez un raccourci ou une icône à l’écran d’accueil et consultez hors ligne les pages déjà mises en cache par le navigateur.",
+    "install_not": "L’installation ne crée aucun compte, ne demande aucune autorisation et ne passe pas par une boutique d’applications. Pour la supprimer, utilisez l’option de désinstallation habituelle du navigateur ou du système.",
+    "install_how": "Comment installer",
+    "install_chrome_edge": "Chrome et Edge : utilisez l’icône d’installation dans la barre d’adresse ou choisissez Installer dans le menu du navigateur.",
+    "install_ios": "Safari sur iPhone ou iPad : ouvrez Partager, puis choisissez Sur l’écran d’accueil.",
+    "install_safari_macos": "Safari sur macOS : choisissez Fichier, puis Ajouter au Dock.",
+    "install_firefox_android": "Firefox sur Android : ouvrez le menu et choisissez Installer.",
+    "install_firefox_desktop": "Firefox sur ordinateur ne permet pas d’installer cette application.",
+    "install_button": "Installer",
     "title": "Aide",
     "i2p_heading": "Site eepsite I2P",
     "i2p_intro": "Ce service est également disponible via le réseau I2P à l’adresse suivante :",

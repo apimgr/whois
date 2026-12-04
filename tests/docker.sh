@@ -88,7 +88,7 @@ mkdir -p "$BIN_DIR" "$RELEASE_DIR"
 
 cd "$PROJECT_DIR"
 echo "Building server and CLI binaries in Docker..."
-make build BINDIR="$BIN_DIR" RELDIR="$RELEASE_DIR"
+make SHELL=/bin/bash build BINDIR="$BIN_DIR" RELDIR="$RELEASE_DIR"
 
 if [ ! -x "$BIN_DIR/$INTERNAL_NAME" ]; then
   echo "ERROR: server binary missing: $BIN_DIR/$INTERNAL_NAME" >&2

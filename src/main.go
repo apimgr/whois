@@ -7,11 +7,12 @@ import (
 )
 
 func main() {
-	os.Exit(app.RunCLI(os.Args[1:], app.BuildInfo{
+	info := app.BuildInfo{
 		Version:      Version,
 		CommitID:     CommitID,
 		BuildEpoch:   BuildEpoch,
 		BuildDate:    BuildDate,
 		OfficialSite: OfficialSite,
-	}))
+	}
+	os.Exit(runApplication(os.Args[1:], info))
 }

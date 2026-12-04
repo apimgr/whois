@@ -1,0 +1,11 @@
+Subject: Update Installed - {app_name}
+---
+UPDATE INSTALLED
+
+From: {app_name} ({fqdn})
+Time: {timestamp}
+
+Updated from version {previous_version} to {latest_version}.
+
+--
+{app_name}

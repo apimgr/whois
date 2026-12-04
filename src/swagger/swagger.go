@@ -3,10 +3,15 @@
 package swagger
 
 import (
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 )
+
+//go:embed openapi.json
+var openAPISnapshot []byte
 
 // OpenAPISpec represents the OpenAPI 3.0 specification structure.
 type OpenAPISpec struct {
@@ -95,12 +100,13 @@ type MediaType struct {
 
 // Schema describes a JSON schema.
 type Schema struct {
-	Type       string            `json:"type,omitempty"`
-	Format     string            `json:"format,omitempty"`
-	Items      *Schema           `json:"items,omitempty"`
-	Properties map[string]Schema `json:"properties,omitempty"`
-	Required   []string          `json:"required,omitempty"`
-	Ref        string            `json:"$ref,omitempty"`
+	Type                 string            `json:"type,omitempty"`
+	Format               string            `json:"format,omitempty"`
+	Items                *Schema           `json:"items,omitempty"`
+	Properties           map[string]Schema `json:"properties,omitempty"`
+	AdditionalProperties *Schema           `json:"additionalProperties,omitempty"`
+	Required             []string          `json:"required,omitempty"`
+	Ref                  string            `json:"$ref,omitempty"`
 }
 
 // SecurityReq defines a security requirement.
@@ -123,13 +129,18 @@ type SecurityScheme struct {
 // WriteJSONFromRoutes serves an OpenAPI document built from the server's
 // registered route contract.
 func WriteJSONFromRoutes(w http.ResponseWriter, baseURL, version, apiBase string, routes []Route) {
-	listed := make([]Route, 0, len(routes))
-	for _, route := range routes {
-		if route.Listed && !route.Internal && route.Auth != "operator" && route.Auth != "service" {
-			listed = append(listed, route)
-		}
+	spec, err := RuntimeSpec(baseURL, version, apiBase, routes)
+	if err != nil {
+		http.Error(w, `{"ok":false,"error":"INTERNAL_ERROR","message":"Failed to generate spec"}`, http.StatusInternalServerError)
+		return
 	}
-	spec := BuildSpecFromRoutes(baseURL, version, apiBase, listed)
+	WriteJSONSpec(w, spec, baseURL, version)
+}
+
+// WriteJSONSpec serves a startup-filtered spec with the current request's public URL.
+func WriteJSONSpec(w http.ResponseWriter, spec OpenAPISpec, baseURL, version string) {
+	spec.Info.Version = version
+	spec.Servers = []OpenAPIServer{{URL: baseURL, Description: "Current server"}}
 	data, err := json.MarshalIndent(spec, "", "  ")
 	if err != nil {
 		http.Error(w, `{"ok":false,"error":"INTERNAL_ERROR","message":"Failed to generate spec"}`, http.StatusInternalServerError)
@@ -139,6 +150,54 @@ func WriteJSONFromRoutes(w http.ResponseWriter, baseURL, version, apiBase string
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
 	_, _ = w.Write([]byte("\n"))
+}
+
+// RuntimeSpec filters the embedded API snapshot to operations mounted by this server.
+func RuntimeSpec(baseURL, version, apiBase string, routes []Route) (OpenAPISpec, error) {
+	var spec OpenAPISpec
+	if err := json.Unmarshal(openAPISnapshot, &spec); err != nil {
+		return OpenAPISpec{}, fmt.Errorf("decode embedded OpenAPI snapshot: %w", err)
+	}
+	allowed := make(map[string]Route, len(routes))
+	for _, route := range routes {
+		if !route.Internal && route.Auth != "service" {
+			allowed[route.OperationID] = route
+		}
+	}
+	filteredPaths := make(map[string]PathItem, len(spec.Paths))
+	for path, item := range spec.Paths {
+		item.Get = mountedOperation(item.Get, allowed)
+		item.Post = mountedOperation(item.Post, allowed)
+		item.Put = mountedOperation(item.Put, allowed)
+		item.Patch = mountedOperation(item.Patch, allowed)
+		item.Delete = mountedOperation(item.Delete, allowed)
+		if item.Get == nil && item.Post == nil && item.Put == nil && item.Patch == nil && item.Delete == nil {
+			continue
+		}
+		if path == "/api/v1" && apiBase != "/api/v1" {
+			path = strings.TrimRight(apiBase, "/")
+		} else if strings.HasPrefix(path, "/api/v1/") && apiBase != "/api/v1" {
+			path = strings.TrimRight(apiBase, "/") + strings.TrimPrefix(path, "/api/v1")
+		}
+		filteredPaths[path] = item
+	}
+	spec.Paths = filteredPaths
+	return spec, nil
+}
+
+func mountedOperation(operation *Operation, allowed map[string]Route) *Operation {
+	if operation == nil {
+		return nil
+	}
+	route, exists := allowed[operation.OperationID]
+	if !exists {
+		return nil
+	}
+	operation.Security = nil
+	if route.Auth == "owner" || route.Auth == "token" || route.Auth == "operator" {
+		operation.Security = []SecurityReq{{"bearerAuth": {}}}
+	}
+	return operation
 }
 
 // WriteUI writes the Swagger UI HTML page.

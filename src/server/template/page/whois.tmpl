@@ -4,7 +4,7 @@
 {{end}}
 
 {{define "page_content"}}
-<main id="main-content">
+<main id="main-content" class="site-main">
   <div class="container container-sm">
     {{if .ConsentRequired}}<p role="status"><a href="{{path "/server/preferences#privacy"}}">{{t .Lang "preferences.consent_required"}}</a></p>{{end}}
     <header class="page-header">

@@ -187,10 +187,10 @@ func TestUpdateSystemMetricsSetsUptime(t *testing.T) {
 	time.Sleep(2 * time.Millisecond)
 	c.UpdateSystemMetrics()
 
-	// Scrape the default registry.
+	// Scrape this collector's registry.
 	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
 	rec := httptest.NewRecorder()
-	promhttp.Handler().ServeHTTP(rec, req)
+	promhttp.HandlerFor(c.Registry, promhttp.HandlerOpts{}).ServeHTTP(rec, req)
 
 	body := rec.Body.String()
 	uptimeKey := ns + "_app_uptime_seconds"
@@ -488,7 +488,7 @@ func TestHTTPMiddlewarePathNormalized(t *testing.T) {
 	// Scrape and verify label uses placeholder, not raw IP.
 	scrapeReq := httptest.NewRequest(http.MethodGet, "/metrics", nil)
 	scrapeRec := httptest.NewRecorder()
-	promhttp.Handler().ServeHTTP(scrapeRec, scrapeReq)
+	promhttp.HandlerFor(c.Registry, promhttp.HandlerOpts{}).ServeHTTP(scrapeRec, scrapeReq)
 
 	body, _ := io.ReadAll(scrapeRec.Body)
 	output := string(body)

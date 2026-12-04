@@ -13,6 +13,8 @@ import (
 
 // Collector holds all Prometheus metrics
 type Collector struct {
+	Registry *prometheus.Registry
+
 	// Application info (REQUIRED)
 	AppInfo      *prometheus.GaugeVec
 	AppUptime    prometheus.Gauge
@@ -46,6 +48,7 @@ type Collector struct {
 	SchedulerTasksRunning     *prometheus.GaugeVec
 	SchedulerLastRunTimestamp *prometheus.GaugeVec
 	SchedulerTaskFailures     *prometheus.CounterVec
+	RemoteLogDroppedTotal     prometheus.Counter
 
 	// Authentication metrics
 	AuthAttemptsTotal   *prometheus.CounterVec
@@ -103,11 +106,13 @@ func New(namespace string, cfg MetricsConfig) *Collector {
 	}
 
 	c := &Collector{
+		Registry:  prometheus.NewRegistry(),
 		startTime: time.Now(),
 	}
+	factory := promauto.With(c.Registry)
 
 	// Application info (REQUIRED) - Always 1, labels carry info
-	c.AppInfo = promauto.NewGaugeVec(
+	c.AppInfo = factory.NewGaugeVec(
 		prometheus.GaugeOpts{
 			Namespace: namespace,
 			Name:      "app_info",
@@ -117,7 +122,7 @@ func New(namespace string, cfg MetricsConfig) *Collector {
 	)
 
 	// Application uptime (REQUIRED)
-	c.AppUptime = promauto.NewGauge(
+	c.AppUptime = factory.NewGauge(
 		prometheus.GaugeOpts{
 			Namespace: namespace,
 			Name:      "app_uptime_seconds",
@@ -126,7 +131,7 @@ func New(namespace string, cfg MetricsConfig) *Collector {
 	)
 
 	// Application start timestamp (REQUIRED)
-	c.AppStartTime = promauto.NewGauge(
+	c.AppStartTime = factory.NewGauge(
 		prometheus.GaugeOpts{
 			Namespace: namespace,
 			Name:      "app_start_timestamp",
@@ -135,7 +140,7 @@ func New(namespace string, cfg MetricsConfig) *Collector {
 	)
 
 	// HTTP requests total (REQUIRED)
-	c.HTTPRequestsTotal = promauto.NewCounterVec(
+	c.HTTPRequestsTotal = factory.NewCounterVec(
 		prometheus.CounterOpts{
 			Namespace: namespace,
 			Name:      "http_requests_total",
@@ -145,7 +150,7 @@ func New(namespace string, cfg MetricsConfig) *Collector {
 	)
 
 	// HTTP request duration (REQUIRED)
-	c.HTTPRequestDuration = promauto.NewHistogramVec(
+	c.HTTPRequestDuration = factory.NewHistogramVec(
 		prometheus.HistogramOpts{
 			Namespace: namespace,
 			Name:      "http_request_duration_seconds",
@@ -156,7 +161,7 @@ func New(namespace string, cfg MetricsConfig) *Collector {
 	)
 
 	// HTTP request size (REQUIRED)
-	c.HTTPRequestSize = promauto.NewHistogramVec(
+	c.HTTPRequestSize = factory.NewHistogramVec(
 		prometheus.HistogramOpts{
 			Namespace: namespace,
 			Name:      "http_request_size_bytes",
@@ -167,7 +172,7 @@ func New(namespace string, cfg MetricsConfig) *Collector {
 	)
 
 	// HTTP response size (REQUIRED)
-	c.HTTPResponseSize = promauto.NewHistogramVec(
+	c.HTTPResponseSize = factory.NewHistogramVec(
 		prometheus.HistogramOpts{
 			Namespace: namespace,
 			Name:      "http_response_size_bytes",
@@ -178,7 +183,7 @@ func New(namespace string, cfg MetricsConfig) *Collector {
 	)
 
 	// HTTP active requests (REQUIRED)
-	c.HTTPActiveRequests = promauto.NewGauge(
+	c.HTTPActiveRequests = factory.NewGauge(
 		prometheus.GaugeOpts{
 			Namespace: namespace,
 			Name:      "http_active_requests",
@@ -187,7 +192,7 @@ func New(namespace string, cfg MetricsConfig) *Collector {
 	)
 
 	// Database queries total (REQUIRED)
-	c.DBQueriesTotal = promauto.NewCounterVec(
+	c.DBQueriesTotal = factory.NewCounterVec(
 		prometheus.CounterOpts{
 			Namespace: namespace,
 			Name:      "db_queries_total",
@@ -197,7 +202,7 @@ func New(namespace string, cfg MetricsConfig) *Collector {
 	)
 
 	// Database query duration (REQUIRED)
-	c.DBQueryDuration = promauto.NewHistogramVec(
+	c.DBQueryDuration = factory.NewHistogramVec(
 		prometheus.HistogramOpts{
 			Namespace: namespace,
 			Name:      "db_query_duration_seconds",
@@ -208,7 +213,7 @@ func New(namespace string, cfg MetricsConfig) *Collector {
 	)
 
 	// Database connections (REQUIRED)
-	c.DBConnectionsOpen = promauto.NewGauge(
+	c.DBConnectionsOpen = factory.NewGauge(
 		prometheus.GaugeOpts{
 			Namespace: namespace,
 			Name:      "db_connections_open",
@@ -216,7 +221,7 @@ func New(namespace string, cfg MetricsConfig) *Collector {
 		},
 	)
 
-	c.DBConnectionsInUse = promauto.NewGauge(
+	c.DBConnectionsInUse = factory.NewGauge(
 		prometheus.GaugeOpts{
 			Namespace: namespace,
 			Name:      "db_connections_in_use",
@@ -225,7 +230,7 @@ func New(namespace string, cfg MetricsConfig) *Collector {
 	)
 
 	// Database errors (REQUIRED)
-	c.DBErrorsTotal = promauto.NewCounterVec(
+	c.DBErrorsTotal = factory.NewCounterVec(
 		prometheus.CounterOpts{
 			Namespace: namespace,
 			Name:      "db_errors_total",
@@ -234,12 +239,12 @@ func New(namespace string, cfg MetricsConfig) *Collector {
 		[]string{"operation", "error_type"},
 	)
 
-	c.DBBusyTotal = promauto.NewCounter(prometheus.CounterOpts{
+	c.DBBusyTotal = factory.NewCounter(prometheus.CounterOpts{
 		Namespace: namespace,
 		Name:      "db_busy_total",
 		Help:      "SQLite writes that encountered a busy or locked error and were retried",
 	})
-	c.DBWriteWait = promauto.NewHistogram(prometheus.HistogramOpts{
+	c.DBWriteWait = factory.NewHistogram(prometheus.HistogramOpts{
 		Namespace: namespace,
 		Name:      "db_write_wait_seconds",
 		Help:      "Time writes waited for the SQLite writer handle and file lock",
@@ -247,7 +252,7 @@ func New(namespace string, cfg MetricsConfig) *Collector {
 	})
 
 	// Cache metrics
-	c.CacheHitsTotal = promauto.NewCounterVec(
+	c.CacheHitsTotal = factory.NewCounterVec(
 		prometheus.CounterOpts{
 			Namespace: namespace,
 			Name:      "cache_hits_total",
@@ -256,7 +261,7 @@ func New(namespace string, cfg MetricsConfig) *Collector {
 		[]string{"cache"},
 	)
 
-	c.CacheMissesTotal = promauto.NewCounterVec(
+	c.CacheMissesTotal = factory.NewCounterVec(
 		prometheus.CounterOpts{
 			Namespace: namespace,
 			Name:      "cache_misses_total",
@@ -265,7 +270,7 @@ func New(namespace string, cfg MetricsConfig) *Collector {
 		[]string{"cache"},
 	)
 
-	c.CacheEvictionsTotal = promauto.NewCounterVec(
+	c.CacheEvictionsTotal = factory.NewCounterVec(
 		prometheus.CounterOpts{
 			Namespace: namespace,
 			Name:      "cache_evictions_total",
@@ -274,7 +279,7 @@ func New(namespace string, cfg MetricsConfig) *Collector {
 		[]string{"cache"},
 	)
 
-	c.CacheSize = promauto.NewGaugeVec(
+	c.CacheSize = factory.NewGaugeVec(
 		prometheus.GaugeOpts{
 			Namespace: namespace,
 			Name:      "cache_size",
@@ -284,7 +289,13 @@ func New(namespace string, cfg MetricsConfig) *Collector {
 	)
 
 	// Scheduler metrics
-	c.SchedulerTasksTotal = promauto.NewCounterVec(
+	c.RemoteLogDroppedTotal = factory.NewCounter(prometheus.CounterOpts{
+		Namespace: namespace,
+		Name:      "remote_log_dropped_events_total",
+		Help:      "Total remote log events dropped because a sink queue was full",
+	})
+
+	c.SchedulerTasksTotal = factory.NewCounterVec(
 		prometheus.CounterOpts{
 			Namespace: namespace,
 			Name:      "scheduler_tasks_total",
@@ -293,7 +304,7 @@ func New(namespace string, cfg MetricsConfig) *Collector {
 		[]string{"task", "status"},
 	)
 
-	c.SchedulerTaskDuration = promauto.NewHistogramVec(
+	c.SchedulerTaskDuration = factory.NewHistogramVec(
 		prometheus.HistogramOpts{
 			Namespace: namespace,
 			Name:      "scheduler_task_duration_seconds",
@@ -303,7 +314,7 @@ func New(namespace string, cfg MetricsConfig) *Collector {
 		[]string{"task"},
 	)
 
-	c.SchedulerTasksRunning = promauto.NewGaugeVec(
+	c.SchedulerTasksRunning = factory.NewGaugeVec(
 		prometheus.GaugeOpts{
 			Namespace: namespace,
 			Name:      "scheduler_tasks_running",
@@ -312,7 +323,7 @@ func New(namespace string, cfg MetricsConfig) *Collector {
 		[]string{"task"},
 	)
 
-	c.SchedulerLastRunTimestamp = promauto.NewGaugeVec(
+	c.SchedulerLastRunTimestamp = factory.NewGaugeVec(
 		prometheus.GaugeOpts{
 			Namespace: namespace,
 			Name:      "scheduler_last_run_timestamp",
@@ -321,7 +332,7 @@ func New(namespace string, cfg MetricsConfig) *Collector {
 		[]string{"task"},
 	)
 
-	c.SchedulerTaskFailures = promauto.NewCounterVec(
+	c.SchedulerTaskFailures = factory.NewCounterVec(
 		prometheus.CounterOpts{
 			Namespace: namespace,
 			Name:      "scheduler_task_failures_total",
@@ -331,7 +342,7 @@ func New(namespace string, cfg MetricsConfig) *Collector {
 	)
 
 	// Authentication metrics
-	c.AuthAttemptsTotal = promauto.NewCounterVec(
+	c.AuthAttemptsTotal = factory.NewCounterVec(
 		prometheus.CounterOpts{
 			Namespace: namespace,
 			Name:      "auth_attempts_total",
@@ -340,7 +351,7 @@ func New(namespace string, cfg MetricsConfig) *Collector {
 		[]string{"method", "status"},
 	)
 
-	c.AuthSessionsActive = promauto.NewGauge(
+	c.AuthSessionsActive = factory.NewGauge(
 		prometheus.GaugeOpts{
 			Namespace: namespace,
 			Name:      "auth_sessions_active",
@@ -348,7 +359,7 @@ func New(namespace string, cfg MetricsConfig) *Collector {
 		},
 	)
 
-	c.RateLimitRequests = promauto.NewCounterVec(
+	c.RateLimitRequests = factory.NewCounterVec(
 		prometheus.CounterOpts{
 			Namespace: namespace,
 			Name:      "ratelimit_requests_total",
@@ -356,7 +367,7 @@ func New(namespace string, cfg MetricsConfig) *Collector {
 		},
 		[]string{"limit", "status"},
 	)
-	c.RateLimitBlocked = promauto.NewCounterVec(
+	c.RateLimitBlocked = factory.NewCounterVec(
 		prometheus.CounterOpts{
 			Namespace: namespace,
 			Name:      "ratelimit_blocked_total",
@@ -364,7 +375,7 @@ func New(namespace string, cfg MetricsConfig) *Collector {
 		},
 		[]string{"limit"},
 	)
-	c.ContactBlockedTotal = promauto.NewCounterVec(prometheus.CounterOpts{
+	c.ContactBlockedTotal = factory.NewCounterVec(prometheus.CounterOpts{
 		Namespace: namespace,
 		Name:      "contact_blocked_total",
 		Help:      "Contact submissions blocked or silently dropped by antispam rules",
@@ -372,7 +383,7 @@ func New(namespace string, cfg MetricsConfig) *Collector {
 
 	// System metrics (optional)
 	if cfg.IncludeSystem {
-		c.SystemCPU = promauto.NewGauge(
+		c.SystemCPU = factory.NewGauge(
 			prometheus.GaugeOpts{
 				Namespace: namespace,
 				Name:      "system_cpu_percent",
@@ -380,7 +391,7 @@ func New(namespace string, cfg MetricsConfig) *Collector {
 			},
 		)
 
-		c.SystemMemory = promauto.NewGauge(
+		c.SystemMemory = factory.NewGauge(
 			prometheus.GaugeOpts{
 				Namespace: namespace,
 				Name:      "system_memory_bytes",
@@ -388,7 +399,7 @@ func New(namespace string, cfg MetricsConfig) *Collector {
 			},
 		)
 
-		c.SystemGoroutines = promauto.NewGauge(
+		c.SystemGoroutines = factory.NewGauge(
 			prometheus.GaugeOpts{
 				Namespace: namespace,
 				Name:      "system_goroutines",

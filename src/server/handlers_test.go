@@ -22,6 +22,13 @@ import (
 func newTestServer(t *testing.T) *Server {
 	t.Helper()
 	cfg := config.Default()
+	// Middleware tests can issue many requests from the same synthetic IP.
+	cfg.RateLimit.Read.Requests = 10000
+	cfg.RateLimit.Write.Requests = 10000
+	cfg.RateLimit.Health.Requests = 10000
+	cfg.RateLimit.GlobalBurst = 10000
+	cfg.RateLimit.Strict.Requests = 10000
+	cfg.RateLimit.AuthFailures.Requests = 10000
 	dataDir := t.TempDir()
 	cfg.Database.Dir = dataDir
 	cfg.LogDir = t.TempDir()
@@ -601,7 +608,7 @@ func TestDetectClientType(t *testing.T) {
 		{name: "browser user-agent", userAgent: "Mozilla/5.0", want: ClientTypeHTML},
 		{name: "curl user-agent", userAgent: "curl/7.88.0", want: ClientTypeText},
 		{name: "wget user-agent", userAgent: "Wget/1.21", want: ClientTypeText},
-		{name: "empty user-agent", userAgent: "", want: ClientTypeText},
+		{name: "empty user-agent", userAgent: "", want: ClientTypeHTML},
 		{name: "accept overrides UA", accept: "application/json", userAgent: "Mozilla/5.0", want: ClientTypeJSON},
 	}
 

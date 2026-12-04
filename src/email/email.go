@@ -77,36 +77,10 @@ func NewEmailManager(configDir string) *EmailManager {
 	}
 }
 
-// Configure sets SMTP configuration from config or environment variables
-// Environment variables override config file settings
+// Configure sets SMTP configuration loaded from the persisted server config.
 func (em *EmailManager) Configure(host string, port int, username, password, tlsMode, fromName, fromEmail string) {
 	em.mu.Lock()
 	defer em.mu.Unlock()
-
-	// Check environment variable overrides
-	if envHost := os.Getenv("SMTP_HOST"); envHost != "" {
-		host = envHost
-	}
-	if envPort := os.Getenv("SMTP_PORT"); envPort != "" {
-		if p, err := parseInt(envPort); err == nil {
-			port = p
-		}
-	}
-	if envUser := os.Getenv("SMTP_USERNAME"); envUser != "" {
-		username = envUser
-	}
-	if envPass := os.Getenv("SMTP_PASSWORD"); envPass != "" {
-		password = envPass
-	}
-	if envTLS := os.Getenv("SMTP_TLS"); envTLS != "" {
-		tlsMode = envTLS
-	}
-	if envFromName := os.Getenv("SMTP_FROM_NAME"); envFromName != "" {
-		fromName = envFromName
-	}
-	if envFromEmail := os.Getenv("SMTP_FROM_EMAIL"); envFromEmail != "" {
-		fromEmail = envFromEmail
-	}
 
 	em.smtpHost = host
 	em.smtpPort = port

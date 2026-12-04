@@ -50,7 +50,7 @@ func TestToastScriptUsesConfiguredDurationsWithoutInlineStyles(t *testing.T) {
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/static/js/app.js", nil))
 	body := response.Body.String()
-	if response.Code != http.StatusOK || !strings.Contains(body, "durationSeconds(body.dataset.toastDuration,3)") || !strings.Contains(body, "durationSeconds(body.dataset.toastWarningDuration,5)") {
+	if response.Code != http.StatusOK || !strings.Contains(body, "durationSeconds(container.dataset.toastDuration,3)") || !strings.Contains(body, "durationSeconds(container.dataset.toastWarningDuration,5)") {
 		t.Fatalf("toast script response = %d; configured duration parsing is missing", response.Code)
 	}
 	if strings.Contains(body, "container.style.setProperty('--toast-duration'") || strings.Contains(body, "container.style.setProperty('--toast-duration-warning'") {

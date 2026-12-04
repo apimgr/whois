@@ -1,2 +1,5 @@
 @layer pages {
+    @media (display-mode: standalone) {
+        .install-card { display: none; }
+    }
 }

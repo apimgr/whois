@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/apimgr/whois/src/common/i18n"
 	"github.com/apimgr/whois/src/config"
 	"github.com/apimgr/whois/src/db"
 	"github.com/apimgr/whois/src/email"
@@ -101,7 +102,7 @@ func authorizeOperatorMaintenance(cfg *config.ServerConfig, action string) bool 
 }
 
 func logSecurityMaintenance(cfg *config.ServerConfig, event, details string) {
-	logger, err := caslogger.Open(cfg.GetLogDir())
+	logger, err := caslogger.OpenConfigured(cfg.GetLogDir(), cfg.Logs.Audit.Filename, false)
 	if err != nil {
 		return
 	}
@@ -409,5 +410,5 @@ func securityReportStatusNotice(cfg *config.ServerConfig, contactEnc, id, status
 	} else {
 		em.Enable()
 	}
-	_ = em.SendEmail(contact.Email, "security_alert", email.EmailData{"app_name": cfg.Branding.Title, "fqdn": cfg.FQDN, "timestamp": time.Now().UTC().Format(time.RFC3339), "event": "Security report status updated", "ip": "redacted", "details": "Tracking ID: " + id + "\nStatus: " + status})
+	_ = em.SendEmail(contact.Email, "security_alert", email.EmailData{"app_name": cfg.Branding.Title, "fqdn": cfg.FQDN, "timestamp": i18n.FormatTimeInZone(time.Now(), "en", i18n.ServerTimeZone()), "event": "Security report status updated", "ip": "redacted", "details": "Tracking ID: " + id + "\nStatus: " + status})
 }

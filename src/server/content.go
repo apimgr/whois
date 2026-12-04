@@ -94,11 +94,6 @@ func isHttpTool(r *http.Request) bool {
 		}
 	}
 
-	// No User-Agent = likely HTTP tool (non-interactive)
-	if ua == "" {
-		return true
-	}
-
 	return false
 }
 
@@ -139,13 +134,13 @@ func DetectClientType(r *http.Request) HTTPClientType {
 	// 1. Check Accept header first (explicit preference)
 	accept := r.Header.Get("Accept")
 
-	if strings.Contains(accept, "text/html") {
-		return ClientTypeHTML
-	}
-	if strings.Contains(accept, "application/json") {
+	if acceptsExplicit(accept, "application/json") {
 		return ClientTypeJSON
 	}
-	if strings.Contains(accept, "text/plain") {
+	if acceptsExplicit(accept, "text/html") {
+		return ClientTypeHTML
+	}
+	if acceptsExplicit(accept, "text/plain") {
 		return ClientTypeText
 	}
 
@@ -165,8 +160,8 @@ func DetectClientType(r *http.Request) HTTPClientType {
 		return ClientTypeHTML
 	}
 
-	// 5. Non-interactive HTTP tools (curl, wget, httpie, ...) and empty
-	// User-Agents get pre-formatted plain text.
+	// 5. Non-interactive HTTP tools (curl, wget, httpie, ...) get pre-formatted
+	// plain text. An empty User-Agent defaults to the browser representation.
 	if isNonInteractiveClient(r) {
 		return ClientTypeText
 	}
@@ -209,9 +204,13 @@ func apiContentNegotiation(next http.Handler, routes func() []swagger.Route) htt
 			request.URL = &urlCopy
 		} else {
 			accept := request.Header.Get("Accept")
-			if acceptsPlainText(accept) {
+			if acceptsExplicit(accept, "application/json") {
+				textResponse = false
+			} else if acceptsExplicit(accept, "text/plain") {
 				textResponse = true
-			} else if strings.TrimSpace(accept) == "" {
+			} else if strings.TrimSpace(accept) != "" {
+				textResponse = false
+			} else {
 				textResponse = isNonInteractiveClient(request)
 			}
 		}
@@ -278,34 +277,36 @@ func apiContentNegotiation(next http.Handler, routes func() []swagger.Route) htt
 }
 
 func acceptsPlainText(header string) bool {
-	textQuality := 0.0
-	jsonQuality := 0.0
+	textQuality, hasText := explicitQuality(header, "text/plain")
+	jsonQuality, hasJSON := explicitQuality(header, "application/json")
+	return hasText && textQuality > 0 && (!hasJSON || textQuality > jsonQuality)
+}
+
+func acceptsExplicit(header, expected string) bool {
+	quality, found := explicitQuality(header, expected)
+	return found && quality > 0
+}
+
+func explicitQuality(header, expected string) (float64, bool) {
 	for _, value := range strings.Split(header, ",") {
 		mediaType, params, err := mime.ParseMediaType(strings.TrimSpace(value))
 		if err != nil {
+			continue
+		}
+		if !strings.EqualFold(mediaType, expected) {
 			continue
 		}
 		quality := 1.0
 		if raw, exists := params["q"]; exists {
 			parsed, parseErr := strconv.ParseFloat(raw, 64)
 			if parseErr != nil || parsed < 0 || parsed > 1 {
-				quality = 0
-			} else {
-				quality = parsed
+				return 0, false
 			}
+			quality = parsed
 		}
-		switch strings.ToLower(mediaType) {
-		case "text/plain", "text/*":
-			if quality > textQuality {
-				textQuality = quality
-			}
-		case "application/json", "application/*":
-			if quality > jsonQuality {
-				jsonQuality = quality
-			}
-		}
+		return quality, true
 	}
-	return textQuality > jsonQuality && textQuality > 0
+	return 0, false
 }
 
 func serverRoutePatternMatches(pattern, path string) bool {

@@ -30,7 +30,7 @@ func TestHandleGraphQLGetWithoutQueryReturnsUsage(t *testing.T) {
 // TestHandleGraphQLGetQuery verifies read-only queries can use GET.
 func TestHandleGraphQLGetQuery(t *testing.T) {
 	s := newTestServer(t)
-	req := httptest.NewRequest(http.MethodGet, "/api/graphql?query=%7Bhealth%7Bok%20status%20version%7D%7D", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/graphql?query=%7Bhealth%7Bstatus%20version%7D%7D", nil)
 	rr := httptest.NewRecorder()
 	s.handleGraphQL(rr, req)
 	if rr.Code != http.StatusOK {
@@ -91,7 +91,7 @@ func TestHandleGraphQLEmptyQuery(t *testing.T) {
 // TestHandleGraphQLHealthQuery verifies health query works.
 func TestHandleGraphQLHealthQuery(t *testing.T) {
 	s := newTestServer(t)
-	body := `{"query": "{ health { ok status version } }"}`
+	body := `{"query": "{ health { status version } }"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rr := httptest.NewRecorder()
@@ -119,7 +119,7 @@ func TestHandleGraphQLHealthQuery(t *testing.T) {
 // TestHandleGraphQLStatsQuery verifies stats query works.
 func TestHandleGraphQLStatsQuery(t *testing.T) {
 	s := newTestServer(t)
-	body := `{"query": "{ stats { totalRequests } }"}`
+	body := `{"query": "{ stats { uptime cache { hits } } }"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/graphql", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	rr := httptest.NewRecorder()

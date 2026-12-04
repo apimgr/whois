@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/apimgr/whois/src/config"
+	runtimeinfo "github.com/apimgr/whois/src/runtime"
 )
 
 type urlVarsTorRuntime struct{ address string }
@@ -262,9 +263,8 @@ func TestGetURLVars_TorPriority(t *testing.T) {
 	}
 }
 
-// TestGetURLVars_ConfigFQDNFallback verifies that config.FQDN is used when
-// r.Host is empty and no proxy headers are set.
-func TestGetURLVars_ConfigFQDNFallback(t *testing.T) {
+// TestGetURLVars_RuntimeFQDNFallback verifies the runtime hostname fallback.
+func TestGetURLVars_RuntimeFQDNFallback(t *testing.T) {
 	cfg := minCfg()
 	cfg.FQDN = "configured.example.com"
 	s := newURLVarsServer(cfg)
@@ -273,9 +273,10 @@ func TestGetURLVars_ConfigFQDNFallback(t *testing.T) {
 	req.Host = ""
 	req.RemoteAddr = "8.8.8.8:9000"
 
+	want := runtimeinfo.GetFQDN()
 	_, fqdn, _ := s.GetURLVars(req)
-	if fqdn != "configured.example.com" {
-		t.Errorf("fqdn = %q, want %q (config fallback)", fqdn, "configured.example.com")
+	if fqdn != want {
+		t.Errorf("fqdn = %q, want runtime fallback %q", fqdn, want)
 	}
 }
 

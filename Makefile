@@ -39,12 +39,13 @@ GO_DOCKER_RUN := timeout -k 30 $(DOCKER_TIMEOUT) docker run --rm --no-healthchec
 	-v "$(GO_BUILD)":/usr/local/share/go/cache -w /app \
 	-e CGO_ENABLED=0 -e "GOFLAGS=-buildvcs=false -mod=mod"
 GO_DOCKER := $(GO_DOCKER_RUN) casjaysdev/go:latest
+GRAPHQL_SCHEMA_RUN ?= $(GO_DOCKER) go run ./src/tools/graphql-schema
 
-.PHONY: build local release release-check beta docker test dev clean
+.PHONY: build local release release-check beta docker test dev clean check-graphql-schema check-openapi-schema update-graphql-schema update-openapi-schema
 
-build: clean
+build: clean check-graphql-schema check-openapi-schema
 	@mkdir -p "$(BINDIR)" "$(GO_CACHE)" "$(GO_BUILD)"
-	@$(GO_DOCKER) sh -c 'set -eu; go mod tidy; go mod download; \
+	@$(GO_DOCKER) bash -c 'set -eu; go mod tidy; go mod download; \
 	  go build -trimpath -ldflags "$(LDFLAGS)" -o /output/$(INTERNAL_NAME) ./src; \
 	  for platform in $(PLATFORMS); do \
 	    GOOS=$${platform%/*}; GOARCH=$${platform#*/}; ext=; \
@@ -53,9 +54,9 @@ build: clean
 	    if [ -d src/client ]; then GOOS=$$GOOS GOARCH=$$GOARCH go build -trimpath -ldflags "$(LDFLAGS)" -o /output/$(INTERNAL_NAME)-cli-$$GOOS-$$GOARCH$$ext ./src/client; fi; \
 	  done'
 
-local: clean
+local: clean check-graphql-schema check-openapi-schema
 	@mkdir -p "$(BINDIR)" "$(GO_CACHE)" "$(GO_BUILD)"
-	@$(GO_DOCKER) sh -c 'set -eu; go mod tidy; go mod download; \
+	@$(GO_DOCKER) bash -c 'set -eu; go mod tidy; go mod download; \
 	  go build -trimpath -ldflags "$(LDFLAGS)" -o /output/$(INTERNAL_NAME) ./src; \
 	  if [ -d src/client ]; then go build -trimpath -ldflags "$(LDFLAGS)" -o /output/$(INTERNAL_NAME)-cli ./src/client; fi'
 
@@ -86,9 +87,9 @@ docker:
 	  --tag "$(REGISTRY):latest" --load .
 	@bash tests/docker.sh --image-check "$(REGISTRY):$(VERSION)"
 
-test:
+test: check-graphql-schema check-openapi-schema
 	@mkdir -p "$(GO_CACHE)" "$(GO_BUILD)"
-	@$(GO_DOCKER) sh -c 'set -eu; \
+	@$(GO_DOCKER) bash -c 'set -eu; \
 	  mkdir -p "$${TMPDIR:-/tmp}/$(PROJECT_ORG)"; COVDIR=$$(mktemp -d "$${TMPDIR:-/tmp}/$(PROJECT_ORG)/$(INTERNAL_NAME)-XXXXXX"); trap "rm -rf $$COVDIR" EXIT; export TMPDIR=$$COVDIR; \
 	  go mod tidy; go mod download; \
 	  go fmt ./...; \
@@ -104,6 +105,69 @@ test:
 	  echo "Coverage: $$COVERAGE% (minimum 60%)"'
 	@bash tests/run_tests.sh
 	@if [ "$(INTEGRATION)" = "1" ]; then bash tests/incus.sh "$(INCUS_MODE)"; fi
+
+check-graphql-schema:
+	@set -eu; \
+	  project_tmp_dir="$${PROJECT_TMP_DIR:-}"; owned_project_tmp=0; \
+	  if [ -z "$$project_tmp_dir" ]; then \
+	    mkdir -p "$${TMPDIR:-/tmp}/$(PROJECT_ORG)"; \
+	    project_tmp_dir=$$(mktemp -d "$${TMPDIR:-/tmp}/$(PROJECT_ORG)/$(INTERNAL_NAME)-XXXXXX"); \
+	    owned_project_tmp=1; \
+	  fi; \
+	  run_id=$$(date -u +%Y%m%dT%H%M%S.%N); \
+	  run_dir="$$project_tmp_dir/runs/$$run_id"; candidate_dir="$$run_dir/generated-api"; \
+	  mkdir -p "$$candidate_dir"; \
+	  cleanup() { rm -r -- "$$run_dir"; if [ "$$owned_project_tmp" -eq 1 ]; then rm -r -- "$$project_tmp_dir"; fi; }; \
+	  trap cleanup EXIT; \
+	  $(GRAPHQL_SCHEMA_RUN) > "$$candidate_dir/schema.graphql"; \
+	  cmp src/graphql/schema.graphql "$$candidate_dir/schema.graphql"
+
+check-openapi-schema:
+	@$(GO_DOCKER) go run ./src/tools/openapi-schema -check
+
+update-graphql-schema:
+	@set -eu; \
+	  project_tmp_dir="$${PROJECT_TMP_DIR:-}"; owned_project_tmp=0; \
+	  if [ -z "$$project_tmp_dir" ]; then \
+	    mkdir -p "$${TMPDIR:-/tmp}/$(PROJECT_ORG)"; \
+	    project_tmp_dir=$$(mktemp -d "$${TMPDIR:-/tmp}/$(PROJECT_ORG)/$(INTERNAL_NAME)-XXXXXX"); \
+	    owned_project_tmp=1; \
+	  fi; \
+	  run_id=$$(date -u +%Y%m%dT%H%M%S.%N); \
+	  run_dir="$$project_tmp_dir/runs/$$run_id"; candidate_dir="$$run_dir/generated-api"; \
+	  mkdir -p "$$candidate_dir"; \
+	  snapshot_candidate=$$(mktemp src/graphql/.schema.graphql.XXXXXX); \
+	  cleanup() { \
+	    if [ -e "$$snapshot_candidate" ]; then rm -- "$$snapshot_candidate"; fi; \
+	    if [ -e "$$run_dir" ]; then rm -r -- "$$run_dir"; fi; \
+	    if [ "$$owned_project_tmp" -eq 1 ] && [ -e "$$project_tmp_dir" ]; then rm -r -- "$$project_tmp_dir"; fi; \
+	  }; \
+	  trap cleanup EXIT; \
+	  $(GRAPHQL_SCHEMA_RUN) > "$$candidate_dir/schema.graphql"; \
+	  cp "$$candidate_dir/schema.graphql" "$$snapshot_candidate"; \
+	  mv -- "$$snapshot_candidate" src/graphql/schema.graphql
+
+update-openapi-schema:
+	@set -eu; \
+	  project_tmp_dir="$${PROJECT_TMP_DIR:-}"; owned_project_tmp=0; \
+	  if [ -z "$$project_tmp_dir" ]; then \
+	    mkdir -p "$${TMPDIR:-/tmp}/$(PROJECT_ORG)"; \
+	    project_tmp_dir=$$(mktemp -d "$${TMPDIR:-/tmp}/$(PROJECT_ORG)/$(INTERNAL_NAME)-XXXXXX"); \
+	    owned_project_tmp=1; \
+	  fi; \
+	  run_id=$$(date -u +%Y%m%dT%H%M%S.%N); \
+	  run_dir="$$project_tmp_dir/runs/$$run_id"; candidate_dir="$$run_dir/generated-api"; \
+	  mkdir -p "$$candidate_dir"; \
+	  snapshot_candidate=$$(mktemp src/swagger/.openapi.json.XXXXXX); \
+	  cleanup() { \
+	    if [ -e "$$snapshot_candidate" ]; then rm -- "$$snapshot_candidate"; fi; \
+	    if [ -e "$$run_dir" ]; then rm -r -- "$$run_dir"; fi; \
+	    if [ "$$owned_project_tmp" -eq 1 ] && [ -e "$$project_tmp_dir" ]; then rm -r -- "$$project_tmp_dir"; fi; \
+	  }; \
+	  trap cleanup EXIT; \
+	  $(GO_DOCKER) go run ./src/tools/openapi-schema > "$$candidate_dir/openapi.json"; \
+	  cp "$$candidate_dir/openapi.json" "$$snapshot_candidate"; \
+	  mv -- "$$snapshot_candidate" src/swagger/openapi.json
 
 dev:
 	@mkdir -p "$${TMPDIR:-/tmp}/$(PROJECT_ORG)" "$(GO_CACHE)" "$(GO_BUILD)"

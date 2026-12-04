@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/apimgr/whois/src/config"
+	runtimeinfo "github.com/apimgr/whois/src/runtime"
 )
 
 // --- content negotiation (content.go) ---
@@ -58,6 +59,9 @@ func TestRespondWithFormatHTML(t *testing.T) {
 	ct := rr.Header().Get("Content-Type")
 	if !strings.Contains(ct, "text/html") {
 		t.Errorf("Content-Type = %q, want text/html", ct)
+	}
+	if !strings.Contains(rr.Body.String(), `<meta name="offline-variant" content="`) {
+		t.Error("rendered page is missing its offline variant metadata")
 	}
 }
 
@@ -831,6 +835,11 @@ func TestHandleServiceWorker(t *testing.T) {
 	if !strings.Contains(body, "CACHE_NAME") {
 		t.Error("service worker missing CACHE_NAME constant")
 	}
+	for _, contract := range []string{"OFFLINE_VARIANT", "X-Offline-Variant", "X-Offline-Cache", "/__offline/", "current-variant", "validVariant"} {
+		if !strings.Contains(body, contract) {
+			t.Errorf("service worker missing offline variant contract %q", contract)
+		}
+	}
 	if rr.Header().Get("Service-Worker-Allowed") != "/" {
 		t.Error("Service-Worker-Allowed header missing or wrong value")
 	}
@@ -887,7 +896,7 @@ func TestHandleAutodiscoverGet(t *testing.T) {
 		t.Errorf("api.current_version = %v, want v9", api)
 	}
 	urls, ok := data["urls"].([]any)
-	if !ok || len(urls) == 0 || urls[0] != "http://localhost:8080" {
+	if !ok || len(urls) == 0 || urls[0] != "http://"+runtimeinfo.GetFQDN() {
 		t.Errorf("urls = %v, want request origin first", data["urls"])
 	}
 }

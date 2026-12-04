@@ -1,0 +1,13 @@
+Subject: Update Staged - {app_name}
+---
+UPDATE STAGED
+
+From: {app_name} ({fqdn})
+Time: {timestamp}
+
+Version {latest_version} is staged.
+{instruction}
+{command}
+
+--
+{app_name}

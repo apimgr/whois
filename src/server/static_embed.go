@@ -29,6 +29,10 @@ var templateFuncMap = template.FuncMap{
 	"markdownToHTMLSection": markdownToHTMLSection,
 	"humanize":              humanize,
 	"operatorHTML":          func(string) template.HTML { return "" },
+	"trackingAllowed":       func() bool { return false },
+	"trackingScript":        func() template.HTML { return "" },
+	"trackingNoscript":      func() template.HTML { return "" },
+	"preferencesAllowed":    func() bool { return false },
 	"path":                  func(value string) string { return value },
 	"asset":                 assetURL,
 }

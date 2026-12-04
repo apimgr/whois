@@ -20,14 +20,13 @@
 (function(){
   var container=document.getElementById('toast-container');
   if(!container)return;
-  var body=document.body;
   function durationSeconds(value,fallback){
     if(value===undefined||value===null||String(value).trim()==='')return fallback;
     var parsed=Number(value);
     return Number.isFinite(parsed)?Math.max(0,parsed):fallback;
   }
-  var duration=durationSeconds(body.dataset.toastDuration,3)*1000;
-  var warningDuration=durationSeconds(body.dataset.toastWarningDuration,5)*1000;
+  var duration=durationSeconds(container.dataset.toastDuration,3)*1000;
+  var warningDuration=durationSeconds(container.dataset.toastWarningDuration,5)*1000;
   var sequence=0;
   function dismissToast(id){
     var toast=container.querySelector('[data-toast-id="'+id+'"]');
@@ -226,15 +225,16 @@ document.addEventListener('click',function(event){
     });
   });
 
-  function showCookiePreferences() {
+  function showCookiePreferences(event) {
     var modal = document.getElementById('cookie-preferences-modal');
-    if (!modal) return;
+    if (!modal || typeof modal.showModal !== 'function') return;
+    if (event) event.preventDefault();
     var consent = readConsentCookie();
     var prefInput = document.getElementById('pref-preferences');
     var analyticsInput = document.getElementById('pref-analytics');
     if (consent && prefInput) { prefInput.checked = !!consent.preferences; }
     if (consent && analyticsInput) { analyticsInput.checked = !!consent.analytics; }
-    if (typeof modal.showModal === 'function') { modal.showModal(); }
+    modal.showModal();
   }
 
   document.querySelectorAll('[data-action="cookie-preferences"]').forEach(function(el) {
@@ -301,7 +301,7 @@ document.addEventListener('click',function(event){
 })();
 
 // Site banner dismissal (AI.md PART 16 — Site Banner).
-// Enhancement only - the dismiss form POSTs to /announcements/dismiss and
+// Enhancement only - the dismiss form POSTs to /server/announcements/dismiss and
 // works without JS. This script intercepts the submit to skip the reload.
 (function() {
   document.querySelectorAll('.site-banner .site-banner-dismiss').forEach(function(form) {
@@ -320,31 +320,44 @@ document.addEventListener('click',function(event){
   });
 })();
 
-// showUpdateBanner builds the PWA "update available" banner from classed
-// elements (AI.md PART 16 — no inline CSS or inline event handlers in JS).
-function showUpdateBanner(onUpdate) {
-  var form = document.getElementById('whois-form');
-  var labelText = (form && form.getAttribute('data-msg-update')) || 'Update available';
-  var actionText = (form && form.getAttribute('data-msg-update-action')) || 'Update';
+// isInstalledApp detects standalone PWA windows, which alone show update prompts.
+function isInstalledApp() {
+  return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+}
 
+// showUpdateBanner creates the localized PWA notice in the shared banner dock.
+function showUpdateBanner(registration, onUpdate) {
+  if (!isInstalledApp()) {
+    if (registration.waiting) registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+    return;
+  }
+  var dock = document.getElementById('banner-dock');
+  if (!dock || dock.querySelector('[data-update-banner]')) return;
+  var labels = dock.dataset;
   var banner = document.createElement('div');
-  banner.className = 'sw-update-banner';
+  banner.className = 'site-banner site-banner-info';
+  banner.setAttribute('data-update-banner', '');
 
   var label = document.createElement('span');
-  label.textContent = labelText;
+  label.className = 'site-banner-text';
+  label.textContent = labels.updateAvailable;
 
-  var btn = document.createElement('button');
-  btn.type = 'button';
-  btn.className = 'sw-update-btn';
-  btn.textContent = actionText;
-  btn.addEventListener('click', function() {
+  var updateBtn = document.createElement('button');
+  updateBtn.type = 'button';
+  updateBtn.className = 'btn btn-primary btn-sm';
+  updateBtn.textContent = labels.updateNow;
+  updateBtn.addEventListener('click', function() {
     if (onUpdate) onUpdate();
     banner.remove();
   });
 
-  banner.appendChild(label);
-  banner.appendChild(btn);
-  document.body.appendChild(banner);
+  var laterBtn = document.createElement('button');
+  laterBtn.type = 'button';
+  laterBtn.className = 'btn btn-secondary btn-sm';
+  laterBtn.textContent = labels.updateLater;
+  laterBtn.addEventListener('click', function() { banner.remove(); });
+  banner.append(label, updateBtn, laterBtn);
+  dock.appendChild(banner);
 }
 
 // GraphQL console enhancement; the HTML form remains usable without JavaScript.
@@ -386,6 +399,15 @@ if ('serviceWorker' in navigator) {
   var updateAccepted = false;
   var updateReloaded = false;
 
+  function postOfflineVariant(target) {
+    if (!navigator.onLine || !target) return;
+    var meta = document.querySelector('meta[name="offline-variant"]');
+    var variant = meta && meta.getAttribute('content');
+    if (variant && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(variant)) {
+      target.postMessage({ type: 'OFFLINE_VARIANT', variant: variant });
+    }
+  }
+
   function reloadAfterUpdate() {
     if (updateReloaded) return;
     updateReloaded = true;
@@ -393,12 +415,14 @@ if ('serviceWorker' in navigator) {
   }
 
   navigator.serviceWorker.addEventListener('controllerchange', function() {
+    postOfflineVariant(navigator.serviceWorker.controller);
     if (updateAccepted) reloadAfterUpdate();
   });
 
   window.addEventListener('load', function() {
     navigator.serviceWorker.register(appBase + '/sw.js', { scope: appBase + '/' })
       .then(function(reg) {
+        postOfflineVariant(navigator.serviceWorker.controller || reg.active);
         window.setInterval(function() { reg.update().catch(function() {}); }, 60 * 60 * 1000);
         fetch(appBase + '/offline-strings.json', { cache: 'no-store' })
           .then(function(response) { if (!response.ok) throw new Error('offline strings unavailable'); return response.json(); })
@@ -416,7 +440,7 @@ if ('serviceWorker' in navigator) {
           if (!newWorker) return;
           newWorker.addEventListener('statechange', function() {
             if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
-              showUpdateBanner(function() {
+              showUpdateBanner(reg, function() {
                 updateAccepted = true;
                 if (reg.waiting) {
                   reg.waiting.postMessage({ type: 'SKIP_WAITING' });
@@ -445,3 +469,27 @@ window.addEventListener('load', function() {
     layout: 'StandaloneLayout'
   });
 });
+
+(function() {
+  var button = document.querySelector('[data-install-action]');
+  if (!button) return;
+
+  var installPrompt = null;
+  window.addEventListener('beforeinstallprompt', function(event) {
+    event.preventDefault();
+    installPrompt = event;
+    button.hidden = false;
+  });
+
+  button.addEventListener('click', function() {
+    if (!installPrompt) return;
+    installPrompt.prompt();
+    installPrompt = null;
+    button.hidden = true;
+  });
+
+  window.addEventListener('appinstalled', function() {
+    installPrompt = null;
+    button.hidden = true;
+  });
+})();

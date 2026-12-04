@@ -18,6 +18,23 @@ type ServerInfo struct {
 	Type        string `json:"type"`
 }
 
+type whoisServersAPIResponse struct {
+	Servers []ServerInfo `json:"servers"`
+	Count   int          `json:"count"`
+}
+
+type statsAPIResponse struct {
+	Cache struct {
+		Hits      int64   `json:"hits"`
+		Misses    int64   `json:"misses"`
+		Size      int64   `json:"size"`
+		Keys      int64   `json:"keys"`
+		Evictions int64   `json:"evictions"`
+		HitRate   float64 `json:"hit_rate"`
+	} `json:"cache"`
+	Uptime string `json:"uptime"`
+}
+
 // whoisServerList is parsed once at init from the embedded JSON (src/data/whois-servers.json).
 var whoisServerList []ServerInfo
 

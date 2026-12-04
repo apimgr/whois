@@ -15,9 +15,39 @@ import (
 )
 
 var dropinLastGood sync.Map
+var legacyDropinWarnings sync.Map
 
-// mergedConfigYAML returns a single YAML document with defaults, server.yml,
-// area files, and credentials applied in the precedence specified by AI.md.
+// ConfigDropinDirectory resolves and, when writable, migrates the legacy directory.
+func ConfigDropinDirectory(configDir string) string {
+	return configDropinDirectory(configDir)
+}
+
+func configDropinDirectory(configDir string) string {
+	current := filepath.Join(configDir, "server.d")
+	legacy := filepath.Join(configDir, "yaml.d")
+	_, currentErr := os.Stat(current)
+	_, legacyErr := os.Stat(legacy)
+	if currentErr == nil {
+		if legacyErr == nil {
+			if _, loaded := legacyDropinWarnings.LoadOrStore(configDir, struct{}{}); !loaded {
+				log.Printf("WARN: both server.d and legacy yaml.d exist; using server.d")
+			}
+		}
+		return current
+	}
+	if !os.IsNotExist(currentErr) || legacyErr != nil {
+		return current
+	}
+	if err := os.Rename(legacy, current); err == nil {
+		return current
+	}
+	if _, loaded := legacyDropinWarnings.LoadOrStore(configDir, struct{}{}); !loaded {
+		log.Printf("WARN: cannot migrate yaml.d to server.d; reading legacy directory without changing it")
+	}
+	return legacy
+}
+
+// mergedConfigYAML returns defaults merged with server.yml, drop-ins, and secrets.
 func mergedConfigYAML(configDir string, defaults *ServerConfig, includeSecrets bool) ([]byte, error) {
 	base, err := yaml.Marshal(ConfigFile{Server: *defaults})
 	if err != nil {
@@ -55,19 +85,32 @@ func mergedConfigYAML(configDir string, defaults *ServerConfig, includeSecrets b
 	serverPath := filepath.Join(configDir, "server.yml")
 	data, err := os.ReadFile(serverPath)
 	if err != nil && !os.IsNotExist(err) {
-		return nil, fmt.Errorf("failed to read config: %w", err)
+		log.Printf("config file read error in %s: %v; using defaults", serverPath, err)
 	}
 	if err == nil {
 		apply(data, serverPath)
 	}
 
-	dropDir := filepath.Join(configDir, "yaml.d")
-	if err := os.MkdirAll(dropDir, 0700); err == nil {
-		_ = os.Chmod(dropDir, 0700)
+	dropDir := configDropinDirectory(configDir)
+	skipDropins := false
+	if info, statErr := os.Lstat(dropDir); statErr == nil {
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			log.Printf("WARN: ignoring unsafe config drop-in directory %s", dropDir)
+			skipDropins = true
+		}
+		if !skipDropins && info.Mode().Perm() != 0700 {
+			if chmodErr := os.Chmod(dropDir, 0700); chmodErr != nil && info.Mode().Perm()&0022 != 0 {
+				log.Printf("WARN: ignoring writable config drop-in directory %s", dropDir)
+				skipDropins = true
+			}
+		}
 	}
-	entries, err := os.ReadDir(dropDir)
-	if err != nil && !os.IsNotExist(err) {
-		log.Printf("read config drop-in directory %s: %v", dropDir, err)
+	var entries []os.DirEntry
+	if !skipDropins {
+		entries, err = os.ReadDir(dropDir)
+		if err != nil && !os.IsNotExist(err) {
+			log.Printf("read config drop-in directory %s: %v", dropDir, err)
+		}
 	}
 	paths := make([]string, 0)
 	for _, entry := range entries {
@@ -94,10 +137,13 @@ func mergedConfigYAML(configDir string, defaults *ServerConfig, includeSecrets b
 		if statErr != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		if info.Mode().Perm()&0022 != 0 {
-			if os.Chmod(p, 0600) != nil {
-				log.Printf("ignoring writable config drop-in %s", p)
-				continue
+		if info.Mode().Perm() != 0600 {
+			if chmodErr := os.Chmod(p, 0600); chmodErr != nil {
+				if info.Mode().Perm()&0022 != 0 {
+					log.Printf("ignoring writable config drop-in %s", p)
+					continue
+				}
+				log.Printf("WARN: using read-only config drop-in with existing permissions %s", p)
 			}
 		}
 		paths = append(paths, p)
@@ -156,7 +202,10 @@ func LoadEarlyConfig(configDir string) (*EarlyConfig, error) {
 	var httpPort, httpsPort int
 	data, httpPort, httpsPort = normalizeServerPort(data)
 	if err := yaml.Unmarshal(data, &cf); err != nil {
-		return nil, fmt.Errorf("parse early config: %w", err)
+		fmt.Printf("WARNING: invalid early configuration structure or value; using defaults\n")
+		defaults := Default()
+		cf = ConfigFile{Server: *defaults, Web: defaults.Web}
+		httpPort, httpsPort = 0, 0
 	}
 	if httpPort == 0 && cf.Server.Port > 0 {
 		httpPort, httpsPort = classifySinglePort(cf.Server.Port)
@@ -366,7 +415,7 @@ func markSources(value any, sources map[string]string, source, path string) {
 	sources[path] = source
 }
 func mergeSecretSources(dst, secrets map[string]any, sources map[string]string, source, prefix, unused string) {
-	allowed := map[string]bool{"token": true, "encryption_key": true, "encryption_key_version": true, "password": true, "url": true, "database_token": true, "captcha_secret_key": true, "dns_credentials": true, "api_key": true, "encryption_password": true, "auth": true, "webhooks": true}
+	allowed := map[string]bool{"token": true, "encryption_key": true, "encryption_key_version": true, "password": true, "url": true, "database_token": true, "captcha_secret_key": true, "dns_credentials": true, "api_key": true, "encryption_password": true, "auth": true, "webhooks": true, "bearer_token": true, "username": true}
 	for k, v := range secrets {
 		p := k
 		if prefix != "" {

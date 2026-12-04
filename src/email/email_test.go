@@ -97,8 +97,8 @@ func TestConfigureDirectValues(t *testing.T) {
 	}
 }
 
-// TestConfigureEnvOverrides verifies environment variables override supplied values.
-func TestConfigureEnvOverrides(t *testing.T) {
+// TestConfigureEnvOverrides verifies init-only environment variables are ignored here.
+func TestConfigureIgnoresInitOnlyEnvOverrides(t *testing.T) {
 	em := NewEmailManager("/tmp/test-config")
 
 	t.Setenv("SMTP_HOST", "env-smtp.example.com")
@@ -109,40 +109,40 @@ func TestConfigureEnvOverrides(t *testing.T) {
 	t.Setenv("SMTP_FROM_NAME", "Env App")
 	t.Setenv("SMTP_FROM_EMAIL", "env@example.com")
 
-	// Supply different values — env vars must win.
+	// Runtime configuration comes from persisted values, not environment overrides.
 	em.Configure("original.host", 587, "orig-user", "orig-pass", "none", "Orig App", "orig@example.com")
 
 	info := em.GetSMTPInfo()
-	if got := info["host"]; got != "env-smtp.example.com" {
-		t.Errorf("host = %v, want env-smtp.example.com", got)
+	if got := info["host"]; got != "original.host" {
+		t.Errorf("host = %v, want original.host", got)
 	}
-	if got := info["port"]; got != 2525 {
-		t.Errorf("port = %v, want 2525", got)
+	if got := info["port"]; got != 587 {
+		t.Errorf("port = %v, want 587", got)
 	}
-	if got := info["username"]; got != "env-user" {
-		t.Errorf("username = %v, want env-user", got)
+	if got := info["username"]; got != "orig-user" {
+		t.Errorf("username = %v, want orig-user", got)
 	}
-	if got := info["tls_mode"]; got != "starttls" {
-		t.Errorf("tls_mode = %v, want starttls", got)
+	if got := info["tls_mode"]; got != "none" {
+		t.Errorf("tls_mode = %v, want none", got)
 	}
-	if got := info["from_name"]; got != "Env App" {
-		t.Errorf("from_name = %v, want Env App", got)
+	if got := info["from_name"]; got != "Orig App" {
+		t.Errorf("from_name = %v, want Orig App", got)
 	}
-	if got := info["from_email"]; got != "env@example.com" {
-		t.Errorf("from_email = %v, want env@example.com", got)
+	if got := info["from_email"]; got != "orig@example.com" {
+		t.Errorf("from_email = %v, want orig@example.com", got)
 	}
 }
 
 // TestConfigurePartialEnvOverride verifies only set env vars override; absent ones keep argument values.
-func TestConfigurePartialEnvOverride(t *testing.T) {
+func TestConfigureIgnoresPartialInitOnlyEnvOverride(t *testing.T) {
 	em := NewEmailManager("/tmp/test-config")
 	t.Setenv("SMTP_HOST", "partial-env.example.com")
 
 	em.Configure("original.host", 2222, "", "", "none", "", "")
 
 	info := em.GetSMTPInfo()
-	if got := info["host"]; got != "partial-env.example.com" {
-		t.Errorf("host = %v, want partial-env.example.com", got)
+	if got := info["host"]; got != "original.host" {
+		t.Errorf("host = %v, want original.host", got)
 	}
 	if got := info["port"]; got != 2222 {
 		t.Errorf("port = %v, want 2222 (unaffected)", got)
@@ -740,57 +740,57 @@ func TestGetSMTPInfo_AutoDetectedFalseByDefault(t *testing.T) {
 }
 
 // TestConfigureEnvFromEmailOverride verifies SMTP_FROM_EMAIL env var overrides the argument.
-func TestConfigureEnvFromEmailOverride(t *testing.T) {
+func TestConfigureIgnoresInitOnlyFromEmail(t *testing.T) {
 	em := NewEmailManager("/tmp/test-config")
 	t.Setenv("SMTP_FROM_EMAIL", "env-from@example.com")
 	em.Configure("", 0, "", "", "", "", "arg-from@example.com")
 	info := em.GetSMTPInfo()
-	if got := info["from_email"]; got != "env-from@example.com" {
-		t.Errorf("from_email = %v, want %q", got, "env-from@example.com")
+	if got := info["from_email"]; got != "arg-from@example.com" {
+		t.Errorf("from_email = %v, want %q", got, "arg-from@example.com")
 	}
 }
 
 // TestConfigureEnvFromNameOverride verifies SMTP_FROM_NAME env var overrides the argument.
-func TestConfigureEnvFromNameOverride(t *testing.T) {
+func TestConfigureIgnoresInitOnlyFromName(t *testing.T) {
 	em := NewEmailManager("/tmp/test-config")
 	t.Setenv("SMTP_FROM_NAME", "Env Sender")
 	em.Configure("", 0, "", "", "", "Arg Sender", "")
 	info := em.GetSMTPInfo()
-	if got := info["from_name"]; got != "Env Sender" {
-		t.Errorf("from_name = %v, want %q", got, "Env Sender")
+	if got := info["from_name"]; got != "Arg Sender" {
+		t.Errorf("from_name = %v, want %q", got, "Arg Sender")
 	}
 }
 
 // TestConfigureEnvPasswordOverride verifies SMTP_PASSWORD env var overrides the argument.
 // The password is stored but never surfaced in GetSMTPInfo — we verify Configure
 // runs without error.
-func TestConfigureEnvPasswordOverride(t *testing.T) {
+func TestConfigureIgnoresInitOnlyPassword(t *testing.T) {
 	em := NewEmailManager("/tmp/test-config")
 	t.Setenv("SMTP_PASSWORD", "env-secret")
 	em.Configure("smtp.example.com", 587, "user", "arg-secret", "auto", "", "")
 	// No exposed getter for password; verify Configure completed without panic.
-	if em.smtpPassword != "env-secret" {
-		t.Errorf("smtpPassword = %q, want %q", em.smtpPassword, "env-secret")
+	if em.smtpPassword != "arg-secret" {
+		t.Errorf("smtpPassword = %q, want %q", em.smtpPassword, "arg-secret")
 	}
 }
 
-// TestConfigureEnvUsernameOverride verifies SMTP_USERNAME env var overrides the argument.
-func TestConfigureEnvUsernameOverride(t *testing.T) {
+// TestConfigureIgnoresInitOnlyUsername verifies runtime environment does not override persisted setup.
+func TestConfigureIgnoresInitOnlyUsername(t *testing.T) {
 	em := NewEmailManager("/tmp/test-config")
 	t.Setenv("SMTP_USERNAME", "env-user@example.com")
 	em.Configure("smtp.example.com", 587, "arg-user@example.com", "", "auto", "", "")
-	if em.smtpUsername != "env-user@example.com" {
-		t.Errorf("smtpUsername = %q, want %q", em.smtpUsername, "env-user@example.com")
+	if em.smtpUsername != "arg-user@example.com" {
+		t.Errorf("smtpUsername = %q, want %q", em.smtpUsername, "arg-user@example.com")
 	}
 }
 
-// TestConfigureEnvTLSOverride verifies SMTP_TLS env var overrides the argument.
-func TestConfigureEnvTLSOverride(t *testing.T) {
+// TestConfigureIgnoresInitOnlyTLS verifies runtime environment does not override persisted setup.
+func TestConfigureIgnoresInitOnlyTLS(t *testing.T) {
 	em := NewEmailManager("/tmp/test-config")
 	t.Setenv("SMTP_TLS", "none")
 	em.Configure("smtp.example.com", 587, "", "", "auto", "", "")
-	if em.smtpTLS != "none" {
-		t.Errorf("smtpTLS = %q, want %q", em.smtpTLS, "none")
+	if em.smtpTLS != "auto" {
+		t.Errorf("smtpTLS = %q, want %q", em.smtpTLS, "auto")
 	}
 }
 

@@ -5,7 +5,7 @@
 {{define "page_content"}}
 {{if .ConsentRequired}}<p role="status"><a href="{{path "/server/preferences#privacy"}}">{{t .Lang "preferences.consent_required"}}</a></p>{{end}}
   
-  <main id="main-content" class="container container-lg">
+  <main id="main-content" class="site-main container container-lg">
     <header class="page-header">
       <nav class="breadcrumb" aria-label="Breadcrumb"><a href="{{path "/server/preferences"}}">{{t .Lang "owner_tokens.back_preferences"}}</a></nav>
       <h1 class="page-title">{{t .Lang "owner_tokens.title"}}</h1>
@@ -108,12 +108,15 @@
       </section>
       <section class="section-card" aria-labelledby="restore-token-heading">
         <h2 id="restore-token-heading">{{t .Lang "owner_tokens.restore_existing"}}</h2>
+        <details>
+          <summary>{{t .Lang "owner_tokens.restore"}}</summary>
         <form method="post" action="{{path "/server/preferences/token/restore"}}">
           <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
           <label for="owner-token">{{t .Lang "owner_tokens.primary"}}</label>
-          <input id="owner-token" name="token" type="password" autocomplete="off" required>
+          <input id="owner-token" name="owner_token" type="password" autocomplete="off" required>
           <button class="btn btn-primary" type="submit">{{t .Lang "owner_tokens.restore"}}</button>
         </form>
+        </details>
       </section>
     {{end}}
   </main>

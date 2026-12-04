@@ -90,7 +90,14 @@
     "error": "エラー",
     "starting": "開始",
     "unavailable": "利用不可",
-    "disabled": "障害者"
+    "disabled": "無効",
+    "reason": "理由",
+    "since": "開始時刻",
+    "recovery": "復旧",
+    "attempts": "試行回数",
+    "last_attempt": "前回の試行",
+    "next_attempt": "次回の試行",
+    "exhausted": "復旧試行の上限に達しました"
   },
   "whois": {
     "title": "WHOIS 検索",
@@ -114,11 +121,14 @@
     "error_network": "ネットワークエラー:"
   },
   "pwa": {
-    "update_available": "更新があります",
-    "update_action": "更新",
     "offline_title": "オフラインです",
     "offline_message": "このページにはネットワーク接続が必要です。接続を確認して再試行してください。",
     "offline_retry": "再試行"
+  },
+  "update": {
+    "available": "新しいバージョンが利用できます",
+    "now": "今すぐ更新",
+    "later": "後で"
   },
   "errors": {
     "bad_request": "不正なリクエスト",
@@ -439,6 +449,16 @@
     }
   },
   "help": {
+    "install_heading": "アプリをインストール",
+    "install_why": "caswhois を独立したウィンドウで開き、ランチャーやホーム画面にアイコンを追加できます。ブラウザーにキャッシュ済みのページはオフラインでも表示できます。",
+    "install_not": "インストールによってアカウントが作成されたり、追加の権限が求められたりすることはありません。アプリストアも使いません。削除するときはブラウザーまたはシステムの通常のアンインストール機能を使ってください。",
+    "install_how": "インストール方法",
+    "install_chrome_edge": "Chrome と Edge：アドレスバーのインストールアイコンを使うか、ブラウザーメニューから「インストール」を選択します。",
+    "install_ios": "iPhone または iPad の Safari：「共有」を開き、「ホーム画面に追加」を選択します。",
+    "install_safari_macos": "macOS の Safari：「ファイル」から「Dock に追加」を選択します。",
+    "install_firefox_android": "Android の Firefox：メニューを開き、「インストール」を選択します。",
+    "install_firefox_desktop": "デスクトップ版 Firefox はこのアプリのインストールに対応していません。",
+    "install_button": "インストール",
     "title": "ヘルプ",
     "i2p_heading": "I2P eepsite",
     "i2p_intro": "このサービスは次の I2P ネットワークアドレスでも利用できます：",
