@@ -11,6 +11,8 @@
 - Keep page metadata, navigation, and behavior aligned with shipped routes.
 - Use the four permitted viewport breakpoints: 640, 768, 1024, and 1280 px; build core forms and navigation to work without JavaScript.
 - Translate legal page bodies as well as their headings and controls.
+- Keep the shared header on one non-wrapping row at every width; the mobile menu control stays in the navigation zone, while its checkbox, drawer and scrim stay outside the header.
+- Use only classes listed in the AI.md component catalog, and use the cataloged primary/secondary button variants in the cookie banner.
 
 ## KEY DECISIONS (pre-answered)
 | Question | Answer | Spec Reference |
