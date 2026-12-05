@@ -342,9 +342,10 @@ type AnnouncementMessage struct {
 // ConfigFile is the top-level structure of server.yml (AI.md PART 5).
 // server: holds all server settings; web: is a sibling section.
 type ConfigFile struct {
-	Server ServerConfig `yaml:"server"`
-	Web    WebConfig    `yaml:"web"`
-	CLI    CLIConfig    `yaml:"cli"`
+	Server ServerConfig  `yaml:"server"`
+	Web    WebConfig     `yaml:"web"`
+	CLI    CLIConfig     `yaml:"cli"`
+	Output *OutputConfig `yaml:"output,omitempty"`
 }
 
 type CLIConfig struct {
@@ -815,6 +816,11 @@ type BrandingConfig struct {
 	Content     BrandingContent `yaml:"content"`
 }
 
+// OutputConfig controls decorative terminal output.
+type OutputConfig struct {
+	Emoji *bool `yaml:"emoji,omitempty"`
+}
+
 // BrandingContent contains safe operator-authored fragments for shared pages.
 type BrandingContent struct {
 	Header  string          `yaml:"header"`
@@ -1099,6 +1105,7 @@ type ServerConfig struct {
 
 	// Branding settings (AI.md PART 16 — server.branding.*)
 	Branding BrandingConfig `yaml:"branding"`
+	Output   OutputConfig   `yaml:"-"`
 	SEO      SEOConfig      `yaml:"seo"`
 
 	// TLS / Let's Encrypt settings (AI.md PART 15 — server.ssl.*)
@@ -1589,9 +1596,15 @@ func LoadServerConfig(configDir string) (*ServerConfig, error) {
 			databaseConfigFirstRun = false
 		}
 	}
+	generatedServerToken := false
 
 	// Persist generated and init-only values before loading the merged config.
 	if _, err := os.Stat(configPath); os.IsNotExist(err) {
+		existingToken, tokenErr := readOperatorToken(secretsPath)
+		if tokenErr != nil {
+			return nil, tokenErr
+		}
+		generatedServerToken = existingToken == ""
 		if genErr := GenerateDefaultConfig(configDir); genErr != nil {
 			return nil, fmt.Errorf("failed to write default config: %w", genErr)
 		}
@@ -1610,15 +1623,21 @@ func LoadServerConfig(configDir string) (*ServerConfig, error) {
 	// Parse YAML — server.yml uses a top-level server: wrapper (AI.md PART 5).
 	// The web: sibling section is merged into cfg.Web after unmarshaling.
 	cfgDefault := Default()
-	cf := ConfigFile{Server: *cfgDefault, Web: cfgDefault.Web}
+	cf := ConfigFile{Server: *cfgDefault, Web: cfgDefault.Web, Output: &cfgDefault.Output}
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	if err := decoder.Decode(&cf); err != nil {
 		fmt.Printf("WARNING: invalid configuration structure or value; using defaults\n")
 		cfgDefault = Default()
-		cf = ConfigFile{Server: *cfgDefault, Web: cfgDefault.Web}
+		cf = ConfigFile{Server: *cfgDefault, Web: cfgDefault.Web, Output: &cfgDefault.Output}
 		httpPort, httpsPort = 0, 0
 	}
 	cfg := &cf.Server
+	if cf.Output != nil {
+		cfg.Output = *cf.Output
+	}
+	if generatedServerToken {
+		cfg.GeneratedSecrets = append(cfg.GeneratedSecrets, "server.token")
+	}
 	cfg.secretsFileMalformed = secretsMalformed
 	cfg.SecretsUnreadable = secretsMalformed && !hasLastGoodSecrets
 	if cfg.SecretsUnreadable {
@@ -1747,11 +1766,10 @@ func LoadServerConfig(configDir string) (*ServerConfig, error) {
 		}
 		cfg.ServerToken = tok
 		cfg.GeneratedSecrets = append(cfg.GeneratedSecrets, "server.token")
-		fmt.Printf("Generated operator token: %s\n", tok)
 		// Persist the token to secrets.yml; Save also removes a legacy server.yml copy.
 		if saveErr := cfg.SaveSecrets(configDir); saveErr != nil {
 			// Non-fatal: token still works this session but won't persist
-			fmt.Printf("WARNING: could not persist server token: %v\n", saveErr)
+			log.Printf("WARN: could not persist server token: %v", saveErr)
 		}
 	}
 	cfg.ServerTokenInvalid = cfg.ServerToken != "" && !validOperatorToken(cfg.ServerToken)
@@ -2100,7 +2118,7 @@ func (c *ServerConfig) Validate() error {
 
 	// Mode validation — warn and default to production; never fail startup (AI.md PART 12).
 	if c.Mode != "" && c.Mode != "production" && c.Mode != "development" {
-		fmt.Printf("WARN: invalid mode %q — defaulting to production\n", c.Mode)
+		log.Printf("WARN: invalid mode %q — defaulting to production", c.Mode)
 		c.Mode = "production"
 	}
 

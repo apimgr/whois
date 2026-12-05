@@ -2,12 +2,14 @@ package tui
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/apimgr/whois/src/client/lookup"
 	"github.com/apimgr/whois/src/common/constants"
 	"github.com/apimgr/whois/src/common/i18n"
+	"github.com/apimgr/whois/src/common/output"
 	"github.com/apimgr/whois/src/common/theme"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
@@ -52,14 +54,17 @@ type lookupDoneMsg struct {
 
 // TUIModel is the bubbletea model for the TUI
 type TUIModel struct {
-	client   *lookup.Client
-	language string
-	input    textinput.Model
-	result   string
-	loading  bool
-	err      error
-	width    int
-	height   int
+	client     *lookup.Client
+	language   string
+	input      textinput.Model
+	result     string
+	loading    bool
+	err        error
+	width      int
+	height     int
+	binaryName string
+	version    string
+	serverURL  string
 }
 
 // New creates a new TUI model bound to the given lookup client
@@ -79,6 +84,15 @@ func New(client *lookup.Client, language ...string) TUIModel {
 		language: lang,
 		input:    ti,
 	}
+}
+
+// NewWithBanner creates a TUI model with the startup details in its header.
+func NewWithBanner(client *lookup.Client, binaryName, version, serverURL string, language ...string) TUIModel {
+	model := New(client, language...)
+	model.binaryName = filepath.Base(binaryName)
+	model.version = version
+	model.serverURL = serverURL
+	return model
 }
 
 // Init focuses the input on startup
@@ -139,7 +153,21 @@ func (m TUIModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 // View renders the full-screen TUI
 func (m TUIModel) View() string {
-	title := styleTitle.Render(constants.InternalName)
+	titleText := constants.InternalName
+	if m.binaryName != "" {
+		titleText = m.binaryName + " · " + m.version
+		if output.EmojiEnabled() {
+			titleText = "🚀 " + m.binaryName + " · 📦 " + m.version
+		}
+	}
+	title := styleTitle.Render(titleText)
+	if m.serverURL != "" {
+		serverLine := "Server: " + m.serverURL
+		if output.EmojiEnabled() {
+			serverLine = "📡 " + serverLine
+		}
+		title += "\n" + styleLabel.Render(serverLine)
+	}
 
 	queryLabel := styleLabel.Render("Query: ")
 	inputField := m.input.View()
@@ -209,6 +237,13 @@ func formatResult(r *lookup.Result, language ...string) string {
 // Run starts the TUI program
 func Run(client *lookup.Client, language ...string) error {
 	p := tea.NewProgram(New(client, language...), tea.WithAltScreen())
+	_, err := p.Run()
+	return err
+}
+
+// RunWithBanner starts the TUI with the same startup lines as the shared banner.
+func RunWithBanner(client *lookup.Client, binaryName, version, serverURL string, language ...string) error {
+	p := tea.NewProgram(NewWithBanner(client, binaryName, version, serverURL, language...), tea.WithAltScreen())
 	_, err := p.Run()
 	return err
 }

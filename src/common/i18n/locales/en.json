@@ -5,6 +5,15 @@
     "native_name": "English",
     "direction": "ltr"
   },
+  "cli": {
+    "running_in_mode_label": "Running in mode",
+    "banner_onion_label": "Tor",
+    "banner_i2p_label": "I2P",
+    "banner_smtp_label": "SMTP",
+    "banner_listening_label": "Listening on",
+    "banner_started_label": "Server started on",
+    "banner_admin_token_label": "Admin token (shown once)"
+  },
   "common": {
     "select_language": "Select language",
     "save": "Save",

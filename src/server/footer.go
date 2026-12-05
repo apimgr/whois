@@ -60,7 +60,7 @@ func SanitizeFooterHTML(html string) string {
 // templateFuncMap as "footer" so every page template can call {{footer .Footer}}.
 func renderFooter(fd FooterData) template.HTML {
 	var b strings.Builder
-	b.WriteString(`<footer class="footer">`)
+	b.WriteString(`<footer class="site-footer">`)
 
 	if fd.CustomHTML != "" && fd.CustomHTML != " " {
 		b.WriteString(`<div class="footer-brand">`)

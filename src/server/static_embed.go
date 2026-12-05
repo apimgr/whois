@@ -33,6 +33,7 @@ var templateFuncMap = template.FuncMap{
 	"trackingScript":        func() template.HTML { return "" },
 	"trackingNoscript":      func() template.HTML { return "" },
 	"preferencesAllowed":    func() bool { return false },
+	"nextTheme":             nextTheme,
 	"path":                  func(value string) string { return value },
 	"asset":                 assetURL,
 }

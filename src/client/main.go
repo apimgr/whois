@@ -2,9 +2,12 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -15,9 +18,12 @@ import (
 	"github.com/apimgr/whois/src/client/config"
 	"github.com/apimgr/whois/src/client/display"
 	"github.com/apimgr/whois/src/client/lookup"
+	"github.com/apimgr/whois/src/client/serveraddr"
 	"github.com/apimgr/whois/src/client/setup"
 	"github.com/apimgr/whois/src/client/tui"
+	commonbanner "github.com/apimgr/whois/src/common/banner"
 	"github.com/apimgr/whois/src/common/i18n"
+	"github.com/apimgr/whois/src/common/output"
 	"github.com/apimgr/whois/src/update"
 )
 
@@ -107,10 +113,9 @@ func run(args []string) int {
 		fmt.Fprintf(os.Stderr, "Warning: could not load config: %v\n", err)
 		cfg = &config.CLIConfig{Format: "table"}
 	}
+	configuredToken := cfg.Token
+	applyEnvOverrides(cfg)
 
-	if flagServer != "" {
-		cfg.Server = flagServer
-	}
 	if flagToken != "" {
 		cfg.Token = flagToken
 	}
@@ -136,7 +141,7 @@ func run(args []string) int {
 		cfg.Debug = true
 	}
 
-	applyEnvOverrides(cfg)
+	output.SetEmojiEnabled(cfg.Output.Emoji)
 	// Resolve language: flag > config > env > default.
 	lang := flagLang
 	if lang == "" {
@@ -155,9 +160,19 @@ func run(args []string) int {
 	tr, _ := i18n.Load(lang)
 	_ = tr
 	if flagVersion {
-		showVersion(cfg.Server)
+		versionServer := cfg.Server
+		if strings.TrimSpace(flagServer) != "" {
+			versionServer = flagServer
+		}
+		showVersion(versionServer)
 		return 0
 	}
+	resolvedServer, triedServers, resolveErr := resolveServerURL(cfg, flagServer, configPath, configuredToken)
+	if resolveErr != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", resolveErr)
+		return 1
+	}
+	cfg.Server = resolvedServer
 
 	// Resolve color: flag > NO_COLOR env > auto-detect
 	colorEnabled := resolveColor(flagColor)
@@ -180,16 +195,22 @@ func run(args []string) int {
 	remaining := fs.Args()
 
 	if cfg.Server == "" {
-		if display.Detect(false) == display.ModePlain {
-			fmt.Fprintln(os.Stderr, "Error: no server configured. Set --server or run the client interactively to complete setup.")
+		if flagUpdate != "" || flagStatus || display.Detect(false) == display.ModePlain {
+			fmt.Fprintf(os.Stderr, "Error: no valid server resolved; tried %s. Set --server or configure CASWHOIS_SERVER_PRIMARY, DOMAIN, or server.primary.\n", formatTriedServers(triedServers))
 			return 1
 		}
-		newCfg, wizErr := setup.RunTo(cfg, configPath)
+		environmentToken := cfg.Token
+		persistedConfig := *cfg
+		persistedConfig.Token = configuredToken
+		newCfg, wizErr := setup.RunTo(&persistedConfig, configPath)
 		if wizErr != nil {
 			fmt.Fprintf(os.Stderr, "Setup failed: %v\n", wizErr)
 			return 1
 		}
 		cfg = newCfg
+		if environmentToken != "" {
+			cfg.Token = environmentToken
+		}
 	}
 
 	mode := display.Detect(len(remaining) > 0)
@@ -197,7 +218,15 @@ func run(args []string) int {
 	switch mode {
 	case display.ModeTUI:
 		client := lookup.New(cfg.Server, cfg.Token, Version)
-		if err := tui.Run(client, lang); err != nil {
+		binaryName := filepath.Base(os.Args[0])
+		commonbanner.Print(commonbanner.Banner{
+			Groups: [][]commonbanner.Line{
+				{{Plain: binaryName + " · " + Version, Fancy: "🚀 " + binaryName + " · 📦 " + Version}},
+				{{Icon: "📡", Plain: "Server: " + cfg.Server}},
+			},
+			Micro: binaryName + " " + cfg.Server,
+		})
+		if err := tui.RunWithBanner(client, binaryName, Version, cfg.Server, lang); err != nil {
 			fmt.Fprintf(os.Stderr, "TUI error: %v\n", err)
 			return 1
 		}
@@ -337,23 +366,77 @@ func checkCLIUpdateOnStart(cfg *config.CLIConfig) int {
 	return 0
 }
 
-// applyEnvOverrides applies CASWHOIS_* environment variables as lowest-priority defaults
+// applyEnvOverrides applies documented project environment variables over file settings.
 func applyEnvOverrides(cfg *config.CLIConfig) {
-	if cfg.Server == "" {
-		if v := os.Getenv("CASWHOIS_SERVER"); v != "" {
-			cfg.Server = v
+	if v := os.Getenv("CASWHOIS_TOKEN"); v != "" {
+		cfg.Token = v
+	} else if v := os.Getenv("TOKEN"); v != "" {
+		cfg.Token = v
+	}
+	if v := os.Getenv("CASWHOIS_OUTPUT_FORMAT"); v != "" {
+		cfg.Format = v
+	}
+}
+
+func resolveServerURL(cfg *config.CLIConfig, flagServer, configPath, configuredToken string) (string, []string, error) {
+	configured := cfg.Server
+	var candidates []serveraddr.Candidate
+	if strings.TrimSpace(flagServer) != "" {
+		candidates = append(candidates, serveraddr.Candidate{URL: flagServer, Source: "--server", Required: true})
+	} else if value := strings.TrimSpace(os.Getenv("CASWHOIS_SERVER_PRIMARY")); value != "" {
+		candidates = append(candidates, serveraddr.Candidate{URL: value, Source: "CASWHOIS_SERVER_PRIMARY", Required: true})
+	} else if value := domainServerURL(os.Getenv("DOMAIN"), os.Getenv("PORT")); value != "" {
+		candidates = append(candidates, serveraddr.Candidate{URL: value, Source: "DOMAIN", Required: true})
+	}
+	if strings.TrimSpace(configured) != "" {
+		candidates = append(candidates, serveraddr.Candidate{URL: configured, Source: "server.primary"})
+	}
+	if strings.TrimSpace(OfficialSite) != "" {
+		candidates = append(candidates, serveraddr.Candidate{URL: OfficialSite, Source: "OfficialSite"})
+	}
+	resolved, tried, err := serveraddr.Resolve(context.Background(), candidates)
+	if err != nil {
+		return "", tried, err
+	}
+	if resolved == "" {
+		return "", tried, nil
+	}
+	if strings.TrimSpace(flagServer) != "" && (configured == "" || configured != resolved && !serveraddr.IsValid(context.Background(), configured)) {
+		cfg.Server = resolved
+		persisted := *cfg
+		persisted.Token = configuredToken
+		if err := config.SaveTo(configPath, &persisted); err != nil {
+			cfg.Server = configured
+			return "", tried, fmt.Errorf("save validated server.primary: %w", err)
 		}
 	}
-	if cfg.Token == "" {
-		if v := os.Getenv("CASWHOIS_TOKEN"); v != "" {
-			cfg.Token = v
-		}
+	return resolved, tried, nil
+}
+
+func domainServerURL(domain, port string) string {
+	domain = strings.TrimSpace(domain)
+	if domain == "" {
+		return ""
 	}
-	if cfg.Format == "" {
-		if v := os.Getenv("CASWHOIS_FORMAT"); v != "" {
-			cfg.Format = v
-		}
+	if parsed, err := url.Parse(domain); err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Host != "" {
+		return parsed.String()
 	}
+	scheme := "https"
+	if strings.TrimSpace(port) == "80" {
+		scheme = "http"
+	}
+	host := strings.Trim(domain, "[]")
+	if port = strings.TrimSpace(port); port != "" {
+		host = net.JoinHostPort(host, port)
+	}
+	return scheme + "://" + host
+}
+
+func formatTriedServers(tried []string) string {
+	if len(tried) == 0 {
+		return "no URLs"
+	}
+	return strings.Join(tried, ", ")
 }
 
 // runStatusCheck calls /server/healthz and returns 0 on success, 1 on failure.
@@ -545,7 +628,11 @@ func showHelp() {
 	fmt.Println("  -h, --help                   Show this help")
 	fmt.Println("  -v, --version                Show version information")
 	fmt.Println("  --status                     Health check (exit 0=healthy, 1=unhealthy)")
-	fmt.Println("  --server URL                 Server base URL")
+	if strings.TrimSpace(OfficialSite) == "" {
+		fmt.Println("  --server URL                 Server base URL")
+	} else {
+		fmt.Printf("  --server URL                 Server base URL (default: %s)\n", OfficialSite)
+	}
 	fmt.Println("  --token TOKEN                API token")
 	fmt.Println("  --token-file FILE            Read API token from file")
 	fmt.Println("  --output FORMAT              Output format: json/table/plain (default: table)")
@@ -561,9 +648,12 @@ func showHelp() {
 	fmt.Println("  --shell help                 Show shell integration help")
 	fmt.Println()
 	fmt.Println("Environment Variables:")
-	fmt.Println("  CASWHOIS_SERVER    Default server URL")
+	fmt.Println("  CASWHOIS_SERVER_PRIMARY  Validated default server URL")
+	fmt.Println("  DOMAIN, PORT       Server address fallback")
 	fmt.Println("  CASWHOIS_TOKEN     API token")
-	fmt.Println("  CASWHOIS_FORMAT    Default output format")
+	fmt.Println("  TOKEN              API token fallback")
+	fmt.Println("  CASWHOIS_OUTPUT_FORMAT  Default output format")
+	fmt.Println("  CASWHOIS_OUTPUT_EMOJI   Enable or disable terminal emoji")
 	fmt.Println("  NO_COLOR           Disable color output")
 	fmt.Println()
 	fmt.Println("Configuration:")

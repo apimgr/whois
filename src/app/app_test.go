@@ -854,6 +854,7 @@ func TestPrintShellInit_Fish(t *testing.T) {
 // TestPrintStartupBanner_LocalhostAddr verifies the banner renders with a localhost
 // address substitution for the "all interfaces" listen spec.
 func TestPrintStartupBanner_LocalhostAddr(t *testing.T) {
+	t.Setenv("DOMAIN", "whois.example.test")
 	cfg := config.Default()
 	cfg.Port = 64042
 	cfg.Address = "[::]"
@@ -861,8 +862,8 @@ func TestPrintStartupBanner_LocalhostAddr(t *testing.T) {
 	out := captureStdout(t, func() {
 		printStartupBanner(cfg)
 	})
-	if !strings.Contains(out, "Listening on port 64042") {
-		t.Errorf("banner should show the listening port without an all-interface address; got: %q", out)
+	if !strings.Contains(out, "Listening on http://") || !strings.Contains(out, ":64042") {
+		t.Errorf("banner should show the resolved listening URL and port; got: %q", out)
 	}
 	if !strings.Contains(out, "64042") {
 		t.Errorf("banner should contain port 64042; got: %q", out)
@@ -871,6 +872,7 @@ func TestPrintStartupBanner_LocalhostAddr(t *testing.T) {
 
 // TestPrintStartupBanner_ExplicitAddr verifies the banner uses an explicit address as-is.
 func TestPrintStartupBanner_ExplicitAddr(t *testing.T) {
+	t.Setenv("DOMAIN", "whois.example.test")
 	cfg := config.Default()
 	cfg.Port = 64001
 	cfg.Address = "192.168.1.1"
@@ -878,13 +880,14 @@ func TestPrintStartupBanner_ExplicitAddr(t *testing.T) {
 	out := captureStdout(t, func() {
 		printStartupBanner(cfg)
 	})
-	if !strings.Contains(out, "192.168.1.1") {
-		t.Errorf("banner should contain explicit address; got: %q", out)
+	if strings.Contains(out, "192.168.1.1") {
+		t.Errorf("banner should not expose the raw bind address; got: %q", out)
 	}
 }
 
 // TestPrintStartupBanner_EmptyAddr verifies that an empty address falls back to localhost.
 func TestPrintStartupBanner_EmptyAddr(t *testing.T) {
+	t.Setenv("DOMAIN", "whois.example.test")
 	cfg := config.Default()
 	cfg.Port = 64002
 	cfg.Address = ""
@@ -892,14 +895,15 @@ func TestPrintStartupBanner_EmptyAddr(t *testing.T) {
 	out := captureStdout(t, func() {
 		printStartupBanner(cfg)
 	})
-	if !strings.Contains(out, "Listening on port 64002") {
-		t.Errorf("banner should show the listening port for an empty address; got: %q", out)
+	if !strings.Contains(out, "Listening on http://") || !strings.Contains(out, ":64002") {
+		t.Errorf("banner should show the resolved listening URL and port; got: %q", out)
 	}
 }
 
 // TestPrintStartupBanner_NoColorEmoji verifies that NO_COLOR suppresses emoji icons.
 func TestPrintStartupBanner_NoColorEmoji(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
+	t.Setenv("DOMAIN", "whois.example.test")
 	cfg := config.Default()
 	cfg.Port = 64003
 	cfg.Address = "127.0.0.1"
@@ -910,14 +914,15 @@ func TestPrintStartupBanner_NoColorEmoji(t *testing.T) {
 	if strings.Contains(out, "🌐") {
 		t.Errorf("banner should not contain emoji when NO_COLOR is set; got: %q", out)
 	}
-	if !strings.Contains(out, "Web Interface:") {
-		t.Errorf("banner should contain 'Web Interface:' text; got: %q", out)
+	if !strings.Contains(out, "Running in mode:") {
+		t.Errorf("banner should contain its plain mode line; got: %q", out)
 	}
 }
 
-// TestPrintStartupBanner_WithEmoji verifies that emoji icons appear when NO_COLOR is unset.
-func TestPrintStartupBanner_WithEmoji(t *testing.T) {
+// TestPrintStartupBanner_PipedOutputIsPlain verifies redirected output has no decoration.
+func TestPrintStartupBanner_PipedOutputIsPlain(t *testing.T) {
 	_ = os.Unsetenv("NO_COLOR")
+	t.Setenv("DOMAIN", "whois.example.test")
 	cfg := config.Default()
 	cfg.Port = 64004
 	cfg.Address = "127.0.0.1"
@@ -925,8 +930,8 @@ func TestPrintStartupBanner_WithEmoji(t *testing.T) {
 	out := captureStdout(t, func() {
 		printStartupBanner(cfg)
 	})
-	if !strings.Contains(out, "🌐") {
-		t.Errorf("banner should contain web emoji when NO_COLOR is unset; got: %q", out)
+	if strings.Contains(out, "🚀") || strings.Contains(out, "╭") {
+		t.Errorf("piped banner should be plain; got: %q", out)
 	}
 }
 

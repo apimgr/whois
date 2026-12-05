@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 	"time"
 
@@ -365,6 +366,24 @@ func TestBuildURL_ReverseProxyPrefix(t *testing.T) {
 	req.Header.Set("X-Forwarded-Prefix", "/myproject")
 	if got, want := s.BuildURL(req, "/api/v1/health"), "http://example.com/myproject/api/v1/health"; got != want {
 		t.Fatalf("BuildURL = %q, want %q", got, want)
+	}
+}
+
+func TestBuildStartupURLsUseResolvedDomainAndConfiguredPrefix(t *testing.T) {
+	t.Setenv("DOMAIN", "public.example.test,alias.example.test")
+	cfg := minCfg()
+	cfg.FQDN = "saved-host.example.test"
+	cfg.BaseURL = "/whois"
+	cfg.HTTPPort = 80
+	cfg.HTTPSPort = 443
+	got := BuildStartupURLs(cfg, "/")
+	want := []string{"http://public.example.test/whois", "https://public.example.test/whois"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("BuildStartupURLs() = %#v, want %#v", got, want)
+	}
+	cfg.TLS.Enabled = true
+	if got, ok := BuildStartupURL(cfg, "/server/healthz"); !ok || got != "https://public.example.test/whois/server/healthz" {
+		t.Fatalf("BuildStartupURL() = %q, %v", got, ok)
 	}
 }
 

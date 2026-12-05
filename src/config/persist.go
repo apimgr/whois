@@ -163,7 +163,11 @@ func (c *ServerConfig) Save(configDir string) error {
 }
 
 func marshalServerConfig(c *ServerConfig) ([]byte, map[string]any, error) {
-	b, err := yaml.Marshal(ConfigFile{Server: *c, Web: c.Web, CLI: c.CLI})
+	var output *OutputConfig
+	if c.Output.Emoji != nil {
+		output = &c.Output
+	}
+	b, err := yaml.Marshal(ConfigFile{Server: *c, Web: c.Web, CLI: c.CLI, Output: output})
 	if err != nil {
 		return nil, nil, err
 	}

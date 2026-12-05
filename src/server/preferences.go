@@ -94,6 +94,17 @@ func (s *Server) currentPreferences(r *http.Request) (string, string, map[string
 	return theme, lang, map[string]string{}
 }
 
+func nextTheme(current string) string {
+	switch current {
+	case "dark":
+		return "light"
+	case "light":
+		return "auto"
+	default:
+		return "dark"
+	}
+}
+
 func (s *Server) canonicalPreferenceLanguage(value string) string {
 	for _, supported := range s.config.I18n.Supported {
 		if i18n.IsSupported(supported) && strings.EqualFold(value, supported) {
@@ -150,8 +161,11 @@ func (s *Server) handlePreferencesSavePage(w http.ResponseWriter, r *http.Reques
 	if r.FormValue("action") == "theme_toggle" {
 		redirect := preferenceRedirectTarget(s, r, r.FormValue("redirect"), "/")
 		if preferenceConsentGranted(r) {
-			theme, _, _ := s.currentPreferences(r)
-			next := map[string]string{"dark": "light", "light": "auto", "auto": "dark"}[theme]
+			next := r.FormValue("theme")
+			if next != "dark" && next != "light" && next != "auto" {
+				theme, _, _ := s.currentPreferences(r)
+				next = nextTheme(theme)
+			}
 			s.setPreferenceCookie(w, r, "theme", next)
 		} else {
 			redirect = appendQueryValue(redirect, "consent_required", "1")

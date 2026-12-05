@@ -5,6 +5,15 @@
     "native_name": "日本語",
     "direction": "ltr"
   },
+  "cli": {
+    "running_in_mode_label": "実行モード",
+    "banner_onion_label": "Tor",
+    "banner_i2p_label": "I2P",
+    "banner_smtp_label": "SMTP",
+    "banner_listening_label": "待ち受け",
+    "banner_started_label": "サーバー起動日時",
+    "banner_admin_token_label": "管理者トークン（1回のみ表示）"
+  },
   "common": {
     "select_language": "言語を選択",
     "save": "保存",

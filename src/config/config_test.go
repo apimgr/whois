@@ -318,7 +318,7 @@ func TestLoadServerConfigMergesOrderedDropIns(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(dir, "server.d"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "server.yml"), []byte("server:\n  mode: development\n  branding:\n    title: base\n"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "server.yml"), []byte("server:\n  mode: development\n  branding:\n    title: base\noutput:\n  emoji: false\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "server.d", "10-brand.yml"), []byte("server:\n  branding:\n    description: first\n"), 0600); err != nil {
@@ -333,6 +333,9 @@ func TestLoadServerConfigMergesOrderedDropIns(t *testing.T) {
 	}
 	if cfg.Mode != "development" || cfg.Branding.Title != "later" || cfg.Branding.Description != "first" {
 		t.Fatalf("unexpected merged config: mode=%q branding=%+v", cfg.Mode, cfg.Branding)
+	}
+	if cfg.Output.Emoji == nil || *cfg.Output.Emoji {
+		t.Fatalf("top-level output.emoji = %v, want false", cfg.Output.Emoji)
 	}
 }
 

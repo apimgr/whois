@@ -140,10 +140,6 @@ func GenerateDefaultConfig(configDir string) error {
 	if err := writeServerSecrets(filepath.Join(configDir, "secrets.yml"), token, encryptionKey); err != nil {
 		return fmt.Errorf("failed to write secrets file: %w", err)
 	}
-	if newToken {
-		fmt.Printf("Generated operator token: %s\n", token)
-	}
-
 	return nil
 }
 

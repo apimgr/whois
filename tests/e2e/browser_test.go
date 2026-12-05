@@ -563,6 +563,7 @@ func TestTier3FullBrowserAssetsThemeAndResponsiveLayout(t *testing.T) {
 	})
 	var initialTheme string
 	var nextTheme string
+	var javascriptMarker string
 	var pageWidth float64
 	var overflowingElements []string
 	var fixtureResult string
@@ -574,10 +575,22 @@ func TestTier3FullBrowserAssetsThemeAndResponsiveLayout(t *testing.T) {
 		}),
 		chromedp.Navigate(browserBaseURL(t)),
 		chromedp.WaitVisible(`#whois-form`, chromedp.ByID),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := chromedp.Run(ctx,
 		chromedp.Evaluate(`document.documentElement.className`, &initialTheme),
-		chromedp.Click(`#theme-toggle`, chromedp.ByID),
-		chromedp.WaitVisible(`#whois-form`, chromedp.ByID),
+		chromedp.Evaluate(`window.__themeToggleMarker='alive'`, nil),
+	); err != nil {
+		t.Fatalf("read initial theme: %v", err)
+	}
+	if err := chromedp.Run(ctx, chromedp.Click(`#theme-toggle`, chromedp.ByID), chromedp.Sleep(300*time.Millisecond)); err != nil {
+		t.Fatalf("submit theme toggle: %v", err)
+	}
+	if err := chromedp.Run(ctx,
 		chromedp.Evaluate(`document.documentElement.className`, &nextTheme),
+		chromedp.Evaluate(`window.__themeToggleMarker||''`, &javascriptMarker),
 		chromedp.EmulateViewport(375, 812),
 		chromedp.Evaluate(`document.documentElement.scrollWidth`, &pageWidth),
 		chromedp.Evaluate(`Array.from(document.querySelectorAll('body *')).filter(el => el.getBoundingClientRect().right > innerWidth + 1).map(el => el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + (el.className && typeof el.className === 'string' ? '.' + el.className.trim().replace(/\\s+/g, '.') : '') + ':' + Math.round(el.getBoundingClientRect().right))`, &overflowingElements),
@@ -585,12 +598,14 @@ func TestTier3FullBrowserAssetsThemeAndResponsiveLayout(t *testing.T) {
 		chromedp.Click(`#whois-form button[type=submit]`, chromedp.ByQuery),
 		chromedp.WaitVisible(`#js-result`, chromedp.ByID),
 		chromedp.Text(`#r-raw`, &fixtureResult, chromedp.ByID),
-	)
-	if err != nil {
-		t.Fatal(err)
+	); err != nil {
+		t.Fatalf("complete full-browser WHOIS flow: %v", err)
 	}
 	if initialTheme == nextTheme {
 		t.Errorf("theme control did not change the rendered theme: %q", initialTheme)
+	}
+	if javascriptMarker != "alive" {
+		t.Errorf("theme toggle reloaded the page instead of switching in place")
 	}
 	if pageWidth > 375 {
 		t.Errorf("375px viewport has horizontal overflow: width %v; elements: %s", pageWidth, strings.Join(overflowingElements, ", "))

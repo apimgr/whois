@@ -17,6 +17,38 @@ import (
 	"github.com/apimgr/whois/src/common/i18n"
 )
 
+func TestMain(m *testing.M) {
+	parent := filepath.Join(os.TempDir(), "apimgr", "whois")
+	if err := os.MkdirAll(parent, 0700); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	configHome, err := os.MkdirTemp(parent, "client-tests-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	if err := os.Setenv("XDG_CONFIG_HOME", configHome); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		_ = os.RemoveAll(configHome)
+		os.Exit(1)
+	}
+	code := m.Run()
+	_ = os.RemoveAll(configHome)
+	os.Exit(code)
+}
+
+func clientTestServer(handler http.Handler) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/autodiscover" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true,"data":{"name":"caswhois"}}`))
+			return
+		}
+		handler.ServeHTTP(w, r)
+	}))
+}
+
 func TestResolveColor_Always(t *testing.T) {
 	for _, v := range []string{"always", "on", "yes", "1"} {
 		if !resolveColor(v) {
@@ -47,21 +79,12 @@ func TestResolveColor_Auto_NoPanic(t *testing.T) {
 	_ = resolveColor("auto")
 }
 
-func TestApplyEnvOverrides_Server(t *testing.T) {
-	t.Setenv("CASWHOIS_SERVER", "http://test.example.com:64000")
+func TestApplyEnvOverridesLeavesServerResolutionToResolver(t *testing.T) {
+	t.Setenv("CASWHOIS_SERVER_PRIMARY", "http://test.example.com:64000")
 	cfg := &config.CLIConfig{}
 	applyEnvOverrides(cfg)
-	if cfg.Server != "http://test.example.com:64000" {
-		t.Errorf("Server = %q, want %q", cfg.Server, "http://test.example.com:64000")
-	}
-}
-
-func TestApplyEnvOverrides_DoesNotOverwriteExisting(t *testing.T) {
-	t.Setenv("CASWHOIS_SERVER", "http://env.example.com")
-	cfg := &config.CLIConfig{Server: "http://existing.example.com"}
-	applyEnvOverrides(cfg)
-	if cfg.Server != "http://existing.example.com" {
-		t.Error("applyEnvOverrides should not overwrite existing server value")
+	if cfg.Server != "" {
+		t.Errorf("Server = %q, want empty before discovery", cfg.Server)
 	}
 }
 
@@ -75,7 +98,7 @@ func TestApplyEnvOverrides_Token(t *testing.T) {
 }
 
 func TestApplyEnvOverrides_Format(t *testing.T) {
-	t.Setenv("CASWHOIS_FORMAT", "json")
+	t.Setenv("CASWHOIS_OUTPUT_FORMAT", "json")
 	cfg := &config.CLIConfig{}
 	applyEnvOverrides(cfg)
 	if cfg.Format != "json" {
@@ -84,13 +107,55 @@ func TestApplyEnvOverrides_Format(t *testing.T) {
 }
 
 func TestApplyEnvOverrides_AllEmpty(t *testing.T) {
-	_ = os.Unsetenv("CASWHOIS_SERVER")
+	_ = os.Unsetenv("CASWHOIS_SERVER_PRIMARY")
 	_ = os.Unsetenv("CASWHOIS_TOKEN")
-	_ = os.Unsetenv("CASWHOIS_FORMAT")
+	_ = os.Unsetenv("TOKEN")
+	_ = os.Unsetenv("CASWHOIS_OUTPUT_FORMAT")
 	cfg := &config.CLIConfig{}
 	applyEnvOverrides(cfg)
 	if cfg.Server != "" || cfg.Token != "" || cfg.Format != "" {
 		t.Error("applyEnvOverrides with no env vars should not change cfg")
+	}
+}
+
+func TestDomainServerURL(t *testing.T) {
+	tests := []struct {
+		domain string
+		port   string
+		want   string
+	}{
+		{domain: "whois.example.test", want: "https://whois.example.test"},
+		{domain: "whois.example.test", port: "8080", want: "https://whois.example.test:8080"},
+		{domain: "whois.example.test", port: "80", want: "http://whois.example.test:80"},
+		{domain: "http://localhost:64000/base", port: "90", want: "http://localhost:64000/base"},
+	}
+	for _, test := range tests {
+		if got := domainServerURL(test.domain, test.port); got != test.want {
+			t.Errorf("domainServerURL(%q, %q) = %q, want %q", test.domain, test.port, got, test.want)
+		}
+	}
+}
+
+func TestResolveServerURLChecksAndPersistsExplicitURL(t *testing.T) {
+	t.Setenv("CASWHOIS_SERVER_PRIMARY", "")
+	t.Setenv("DOMAIN", "")
+	server := clientTestServer(http.NotFoundHandler())
+	defer server.Close()
+	path := filepath.Join(t.TempDir(), "cli.yml")
+	cfg := &config.CLIConfig{Format: "table"}
+	got, _, err := resolveServerURL(cfg, server.URL, path, "")
+	if err != nil {
+		t.Fatalf("resolveServerURL() error = %v", err)
+	}
+	if got != server.URL {
+		t.Fatalf("resolved URL = %q, want %q", got, server.URL)
+	}
+	loaded, err := config.LoadFrom(path)
+	if err != nil {
+		t.Fatalf("LoadFrom() error = %v", err)
+	}
+	if loaded.Server != server.URL {
+		t.Fatalf("saved server.primary = %q, want %q", loaded.Server, server.URL)
 	}
 }
 
@@ -293,7 +358,7 @@ func TestPrintResult_UnknownFormat(t *testing.T) {
 // TestRunStatusCheck_Healthy verifies that runStatusCheck exits 0 when the
 // server health endpoint returns HTTP 200.
 func TestRunStatusCheck_Healthy(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := clientTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer srv.Close()
@@ -357,7 +422,7 @@ func TestRunUpdateCommand_BranchSet(t *testing.T) {
 // TestRunCLICommand_Validate verifies the validate sub-command prints a
 // message without error when the server returns a valid response.
 func TestRunCLICommand_Validate(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := clientTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = fmt.Fprintf(w, `{"ok":true,"message":"domain"}`)
 	}))
@@ -397,7 +462,7 @@ func TestRunCLICommand_Lookup(t *testing.T) {
 		"data": json.RawMessage(inner),
 	})
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := clientTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(body)
 	}))
@@ -437,7 +502,7 @@ func TestRunCLICommand_Domain(t *testing.T) {
 		"data": json.RawMessage(inner),
 	})
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := clientTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(body)
 	}))
@@ -477,7 +542,7 @@ func TestRunCLICommand_IP(t *testing.T) {
 		"data": json.RawMessage(inner),
 	})
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := clientTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(body)
 	}))
@@ -518,7 +583,7 @@ func TestRunCLICommand_ASN(t *testing.T) {
 		"data": json.RawMessage(inner),
 	})
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := clientTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(body)
 	}))
@@ -559,7 +624,7 @@ func TestRunCLICommand_DefaultLookup(t *testing.T) {
 		"data": json.RawMessage(inner),
 	})
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := clientTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(body)
 	}))
@@ -636,6 +701,28 @@ func TestRun_Version(t *testing.T) {
 	}
 }
 
+func TestRun_VersionSkipsServerDiscovery(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("CASWHOIS_SERVER_PRIMARY", "https://unreachable.invalid")
+	r, w, _ := os.Pipe()
+	old := os.Stdout
+	oldErr := os.Stderr
+	os.Stdout = w
+	os.Stderr = w
+	code := run([]string{"--version"})
+	_ = w.Close()
+	os.Stdout = old
+	os.Stderr = oldErr
+	var buf bytes.Buffer
+	_, _ = buf.ReadFrom(r)
+	if code != 0 {
+		t.Fatalf("run(--version) = %d, want 0", code)
+	}
+	if !strings.Contains(buf.String(), "version") {
+		t.Errorf("version output missing 'version': %q", buf.String())
+	}
+}
+
 // TestRun_ShortVersion verifies that -v returns exit code 0.
 func TestRun_ShortVersion(t *testing.T) {
 	r, w, _ := os.Pipe()
@@ -663,8 +750,10 @@ func TestRun_InvalidFlag(t *testing.T) {
 // TestRun_NoServer_Plain verifies that when no server is configured and the
 // display mode is plain, run returns exit code 1.
 func TestRun_NoServer_Plain(t *testing.T) {
-	t.Setenv("CASWHOIS_SERVER", "")
+	t.Setenv("CASWHOIS_SERVER_PRIMARY", "")
 	t.Setenv("CASWHOIS_TOKEN", "")
+	t.Setenv("DOMAIN", "")
+	t.Setenv("PORT", "")
 	// Use a temp dir as config home so no config file is found.
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	// TERM=dumb forces plain (non-TTY, non-TUI) display mode.
@@ -680,7 +769,7 @@ func TestRun_NoServer_Plain(t *testing.T) {
 // the domain command reaches the server (which returns an error since it is a
 // fake server returning garbage, hence exit code 1 is acceptable).
 func TestRun_ServerFlag_WithCommand(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := clientTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		inner, _ := json.Marshal(struct {
 			Query     string `json:"query"`
@@ -712,7 +801,7 @@ func TestRun_ServerFlag_WithCommand(t *testing.T) {
 
 // TestRun_OutputFlag verifies that --output flag changes the format.
 func TestRun_OutputFlag(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := clientTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		inner, _ := json.Marshal(struct {
 			Query     string `json:"query"`
@@ -745,7 +834,7 @@ func TestRun_OutputFlag(t *testing.T) {
 
 // TestRun_FormatFlag verifies that --format flag (legacy alias) changes the output format.
 func TestRun_FormatFlag(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := clientTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		inner, _ := json.Marshal(struct {
 			Query     string `json:"query"`
@@ -777,7 +866,7 @@ func TestRun_FormatFlag(t *testing.T) {
 
 // TestRun_OutputFlag_Plain verifies that --output plain prints the bare raw content.
 func TestRun_OutputFlag_Plain(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := clientTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		inner, _ := json.Marshal(struct {
 			Query     string `json:"query"`
@@ -810,7 +899,7 @@ func TestRun_OutputFlag_Plain(t *testing.T) {
 
 // TestRun_OutputFlag_Table verifies that --output table prints the labeled field view.
 func TestRun_OutputFlag_Table(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := clientTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		inner, _ := json.Marshal(struct {
 			Query     string `json:"query"`
@@ -844,7 +933,7 @@ func TestRun_OutputFlag_Table(t *testing.T) {
 // TestRun_TokenFileFlag verifies --token-file reads and trims the token from a file.
 func TestRun_TokenFileFlag(t *testing.T) {
 	var gotAuth string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := clientTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotAuth = r.Header.Get("Authorization")
 		w.Header().Set("Content-Type", "application/json")
 		inner, _ := json.Marshal(struct {
@@ -997,7 +1086,7 @@ func TestRun_ShellFlag(t *testing.T) {
 
 // TestRun_NoColorFlag verifies --no-color does not break execution.
 func TestRun_NoColorFlag(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := clientTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		inner, _ := json.Marshal(struct {
 			Query     string `json:"query"`
@@ -1027,7 +1116,7 @@ func TestRun_NoColorFlag(t *testing.T) {
 
 // TestRun_DebugFlag verifies --debug does not break execution.
 func TestRun_DebugFlag(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := clientTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		inner, _ := json.Marshal(struct {
 			Query     string `json:"query"`
@@ -1057,7 +1146,7 @@ func TestRun_DebugFlag(t *testing.T) {
 
 // TestRun_TokenFlag verifies --token flag is picked up without error.
 func TestRun_TokenFlag(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := clientTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		inner, _ := json.Marshal(struct {
 			Query     string `json:"query"`
@@ -1087,7 +1176,7 @@ func TestRun_TokenFlag(t *testing.T) {
 
 // TestRun_LangFlag verifies --lang flag is accepted without error.
 func TestRun_LangFlag(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := clientTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		inner, _ := json.Marshal(struct {
 			Query     string `json:"query"`
@@ -1117,7 +1206,7 @@ func TestRun_LangFlag(t *testing.T) {
 
 // TestRun_LangFlag_Unsupported verifies an unsupported lang falls back gracefully.
 func TestRun_LangFlag_Unsupported(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := clientTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		inner, _ := json.Marshal(struct {
 			Query     string `json:"query"`
@@ -1148,7 +1237,7 @@ func TestRun_LangFlag_Unsupported(t *testing.T) {
 
 // TestRun_ColorFlag_Always verifies --color always does not break execution.
 func TestRun_ColorFlag_Always(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := clientTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		inner, _ := json.Marshal(struct {
 			Query     string `json:"query"`
@@ -1202,7 +1291,7 @@ func TestRun_Update_Branch(t *testing.T) {
 
 // TestRun_Status_Healthy verifies --status with healthy server returns 0.
 func TestRun_Status_Healthy(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := clientTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer srv.Close()
@@ -1234,7 +1323,7 @@ func TestRun_Lookup(t *testing.T) {
 	}{"example.com", "domain", "whois.iana.org", "2024-01-01T00:00:00Z", "lookup raw"})
 	body, _ := json.Marshal(map[string]interface{}{"ok": true, "data": json.RawMessage(inner)})
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := clientTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(body)
 	}))
@@ -1258,7 +1347,7 @@ func TestRun_Lookup(t *testing.T) {
 
 // TestRun_Validate verifies the validate subcommand via run().
 func TestRun_Validate(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := clientTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = fmt.Fprintf(w, `{"ok":true,"message":"domain"}`)
 	}))
@@ -1280,7 +1369,7 @@ func TestRun_Validate(t *testing.T) {
 	}
 }
 
-// TestRun_EnvServerOverride verifies CASWHOIS_SERVER env var is picked up.
+// TestRun_EnvServerOverride verifies CASWHOIS_SERVER_PRIMARY is discovered.
 func TestRun_EnvServerOverride(t *testing.T) {
 	inner, _ := json.Marshal(struct {
 		Query     string `json:"query"`
@@ -1291,13 +1380,13 @@ func TestRun_EnvServerOverride(t *testing.T) {
 	}{"test.com", "domain", "whois.test", "2024-01-01T00:00:00Z", "env raw"})
 	body, _ := json.Marshal(map[string]interface{}{"ok": true, "data": json.RawMessage(inner)})
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := clientTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write(body)
 	}))
 	defer srv.Close()
 
-	t.Setenv("CASWHOIS_SERVER", srv.URL)
+	t.Setenv("CASWHOIS_SERVER_PRIMARY", srv.URL)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 
 	r, w, _ := os.Pipe()
@@ -1309,7 +1398,7 @@ func TestRun_EnvServerOverride(t *testing.T) {
 	var buf bytes.Buffer
 	_, _ = buf.ReadFrom(r)
 	if code != 0 {
-		t.Errorf("run via CASWHOIS_SERVER env = %d, want 0", code)
+		t.Errorf("run via CASWHOIS_SERVER_PRIMARY env = %d, want 0", code)
 	}
 	_ = buf
 }
@@ -1468,7 +1557,7 @@ func TestRunCLICommand_LookupEmpty(t *testing.T) {
 // TestRunUpdateCommand_CheckWithServer verifies --update check with server configured
 // uses autodiscover endpoint.
 func TestRunUpdateCommand_CheckWithServer(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := clientTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/autodiscover" {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = fmt.Fprintf(w, `{"ok":true,"data":{"name":"caswhois","version":"v1.0.0","api":{"current_version":"v1"},"urls":["http://%s"],"cli_versions":{},"cli_min_version":"v0.0.0"}}`, r.Host)
@@ -1503,7 +1592,7 @@ func TestRunUpdateCommand_CheckWithServer(t *testing.T) {
 
 // TestRunUpdateCommand_EmptyDefaultsToYes verifies --update "" defaults to "yes" command.
 func TestRunUpdateCommand_EmptyDefaultsToYes(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := clientTestServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/autodiscover" {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = fmt.Fprintf(w, `{"ok":true,"data":{"name":"caswhois","version":"v1.0.0","api":{"current_version":"v1"},"urls":["http://%s"],"cli_versions":{},"cli_min_version":"v0.0.0"}}`, r.Host)

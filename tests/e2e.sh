@@ -62,14 +62,14 @@ CHROME_IP="$NETWORK_PREFIX.2"
 RUNNER_IP="$NETWORK_PREFIX.3"
 timeout -k 30 "$DOCKER_TIMEOUT" docker run -d --rm --no-healthcheck --name "$CHROME_NAME" \
   --memory="$DOCKER_MEM" --cpus="$DOCKER_CPUS" --cpu-shares="$DOCKER_CPU_SHARES" \
-  --network "$NETWORK_NAME" --ip "$CHROME_IP" --shm-size=1g \
+  --network "$NETWORK_NAME" --ip "$CHROME_IP" --add-host "$RUNNER_NAME:$RUNNER_IP" --shm-size=1g \
   chromedp/headless-shell:latest --ignore-certificate-errors >/dev/null
 
 echo "Running SSR, no-JavaScript, and full-browser scenarios..."
 # The single-quoted script is intentionally evaluated inside the Go container.
 # shellcheck disable=SC2016
-if timeout -k 30 "$DOCKER_TIMEOUT" docker run --no-healthcheck --network "$NETWORK_NAME" --name "$RUNNER_NAME" \
-  --ip "$RUNNER_IP" \
+if timeout -k 30 "$DOCKER_TIMEOUT" docker run --no-healthcheck --network "$NETWORK_NAME" --name "$RUNNER_NAME" --hostname "$RUNNER_NAME" \
+  --ip "$RUNNER_IP" --add-host "$RUNNER_NAME:$RUNNER_IP" \
   --memory="$DOCKER_MEM" --cpus="$DOCKER_CPUS" --cpu-shares="$DOCKER_CPU_SHARES" \
   -v "$PROJECT_DIR:/app" \
   -v "$ARTIFACT_DIR:/e2e" \
@@ -78,10 +78,11 @@ if timeout -k 30 "$DOCKER_TIMEOUT" docker run --no-healthcheck --network "$NETWO
   -v "$HOME/.cache/go-build/${PROJECT_NAME}:/usr/local/share/go/cache" \
   -w /app -e CGO_ENABLED=0 -e GOFLAGS='-buildvcs=false -mod=mod' \
   -e INTERNAL_NAME="$INTERNAL_NAME" \
-  -e E2E_FQDN="$RUNNER_IP" \
+  -e DOMAIN="$RUNNER_NAME" \
+  -e E2E_FQDN="$RUNNER_NAME" \
   -e DATABASE_DIR=/e2e/data/db/sqlite \
   -e E2E_CONFIG_DIR=/e2e/config \
-  -e E2E_TLS_CA="/e2e/config/ssl/local/$RUNNER_IP/cert.pem" \
+  -e E2E_TLS_CA="/e2e/config/ssl/local/$RUNNER_NAME/cert.pem" \
   -e E2E_PORT="$PORT" -e E2E_CDP_URL="http://$CHROME_IP:9222" \
   -e E2E_ARTIFACT_DIR=/e2e/artifacts \
   -e E2E_RUN="${E2E_RUN:-}" -e E2E_PAGE="${E2E_PAGE:-}" \
@@ -91,7 +92,7 @@ if timeout -k 30 "$DOCKER_TIMEOUT" docker run --no-healthcheck --network "$NETWO
         printf "%s\n" "server:" "  config_dir: /e2e/config" "  data_dir: /e2e/data" "  log_dir: /e2e/log" "  fqdn: $E2E_FQDN" "  port: $E2E_PORT" "  database:" "    dir: /e2e/data/db/sqlite" "  geoip:" "    enabled: false" "  ssl:" "    enabled: true" "  rate_limit:" "    read:" "      requests: 10000" "      window: 60" "    write:" "      requests: 1000" "      window: 60" "    health:" "      requests: 1000" "      window: 60" "    strict:" "      requests: 100" "      window: 900" "    auth_failures:" "      requests: 100" "      window: 900" "    global_burst: 12000" > /e2e/config/server.yml
         printf "%s\n" "config-written" >> /e2e/runner-stage.log
         mkdir -p "/e2e/config/ssl/local/$E2E_FQDN"
-        openssl req -x509 -newkey rsa:2048 -nodes -keyout "/e2e/config/ssl/local/$E2E_FQDN/key.pem" -out "/e2e/config/ssl/local/$E2E_FQDN/cert.pem" -days 2 -subj "/CN=$E2E_FQDN" -addext "basicConstraints=critical,CA:TRUE" -addext "subjectAltName=IP:$E2E_FQDN" >/dev/null 2>&1
+        openssl req -x509 -newkey rsa:2048 -nodes -keyout "/e2e/config/ssl/local/$E2E_FQDN/key.pem" -out "/e2e/config/ssl/local/$E2E_FQDN/cert.pem" -days 2 -subj "/CN=$E2E_FQDN" -addext "basicConstraints=critical,CA:TRUE" -addext "subjectAltName=DNS:$E2E_FQDN" >/dev/null 2>&1
         chmod 0600 "/e2e/config/ssl/local/$E2E_FQDN/key.pem"
         chmod 0644 "/e2e/config/ssl/local/$E2E_FQDN/cert.pem"
         if ! id "$INTERNAL_NAME" >/dev/null 2>&1; then

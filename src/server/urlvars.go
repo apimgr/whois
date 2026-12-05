@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/apimgr/whois/src/config"
 	runtimeinfo "github.com/apimgr/whois/src/runtime"
 	"golang.org/x/net/publicsuffix"
 )
@@ -292,6 +293,69 @@ func (s *Server) BuildURL(r *http.Request, urlPath string) string {
 		return fmt.Sprintf("%s://%s%s", proto, fqdn, urlPath)
 	}
 	return fmt.Sprintf("%s://%s:%s%s", proto, fqdn, port, urlPath)
+}
+
+// BuildStartupURL resolves an absolute URL without request-only headers or Host data.
+func BuildStartupURL(cfg *config.ServerConfig, urlPath string) (string, bool) {
+	urls := BuildStartupURLs(cfg, urlPath)
+	if len(urls) == 0 {
+		return "", false
+	}
+	if cfg.TLS.Enabled {
+		for _, candidate := range urls {
+			if strings.HasPrefix(candidate, "https://") {
+				return candidate, true
+			}
+		}
+	}
+	return urls[0], true
+}
+
+// BuildStartupURLs returns every configured clearnet listener URL without a request.
+func BuildStartupURLs(cfg *config.ServerConfig, urlPath string) []string {
+	if cfg == nil {
+		return nil
+	}
+	fqdn := strings.TrimSpace(runtimeinfo.GetFQDN())
+	if fqdn == "" {
+		return nil
+	}
+	if net.ParseIP(strings.Trim(fqdn, "[]")) != nil && strings.Contains(fqdn, ":") && !strings.HasPrefix(fqdn, "[") {
+		fqdn = "[" + fqdn + "]"
+	}
+	pathPrefix := normalizeBaseURL(cfg.BaseURL)
+	urlPath = "/" + strings.TrimLeft(strings.TrimSpace(urlPath), "/")
+	if urlPath == "/" {
+		urlPath = ""
+	}
+	urlPath = pathPrefix + urlPath
+	endpoints := []struct {
+		port   int
+		scheme string
+	}{{cfg.HTTPPort, "http"}, {cfg.HTTPSPort, "https"}}
+	urls := make([]string, 0, len(endpoints))
+	for _, endpoint := range endpoints {
+		if endpoint.port == 0 {
+			continue
+		}
+		origin := endpoint.scheme + "://" + fqdn
+		if endpoint.scheme == "http" && endpoint.port != 80 || endpoint.scheme == "https" && endpoint.port != 443 {
+			origin += ":" + strconv.Itoa(endpoint.port)
+		}
+		urls = append(urls, origin+urlPath)
+	}
+	if len(urls) == 0 && cfg.Port > 0 {
+		scheme := "http"
+		if cfg.TLS.Enabled {
+			scheme = "https"
+		}
+		origin := scheme + "://" + fqdn
+		if scheme == "http" && cfg.Port != 80 || scheme == "https" && cfg.Port != 443 {
+			origin += ":" + strconv.Itoa(cfg.Port)
+		}
+		urls = append(urls, origin+urlPath)
+	}
+	return urls
 }
 
 // GetBaseURL resolves the request's trusted reverse-proxy prefix before the

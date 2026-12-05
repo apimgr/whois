@@ -64,6 +64,7 @@ type torRuntime interface {
 
 type Server struct {
 	config             *config.ServerConfig
+	startupBanner      func() (string, string)
 	pidFileOverride    string
 	server             *http.Server
 	httpsServer        *http.Server
@@ -676,6 +677,62 @@ func (s *Server) SetCandidateReadyCallback(callback func() error) {
 	s.candidateReadyCallback = callback
 }
 
+// SetStartupBannerCallback registers output emitted after the HTTP listeners start.
+func (s *Server) SetStartupBannerCallback(callback func() (string, string)) {
+	s.startupBanner = callback
+}
+
+// StartupOverlayAddresses returns overlay addresses already available at startup.
+func (s *Server) StartupOverlayAddresses(wait time.Duration) (string, string) {
+	deadline := time.Now().Add(wait)
+	for {
+		onion := ""
+		if tor := s.currentTor(); tor != nil {
+			onion = tor.OnionAddress()
+		}
+		i2pAddress := ""
+		if service := s.currentI2P(); service != nil {
+			i2pAddress = service.Address()
+		}
+		if (castor.FindBinary(s.config.Tor.Binary) == "" || onion != "") && (!s.config.I2P.Enabled || i2pAddress != "") || time.Now().After(deadline) {
+			return onion, i2pAddress
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func (s *Server) logStartupOverlayAddresses(ctx context.Context, onion, i2pAddress string) {
+	needTor := castor.FindBinary(s.config.Tor.Binary) != "" && onion == ""
+	needI2P := s.config.I2P.Enabled && i2pAddress == ""
+	if !needTor && !needI2P {
+		return
+	}
+	go func() {
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		torLogged, i2pLogged := !needTor, !needI2P
+		for !torLogged || !i2pLogged {
+			if !torLogged {
+				if service := s.currentTor(); service != nil && service.OnionAddress() != "" {
+					log.Printf("INFO: Tor address available: %s", service.OnionAddress())
+					torLogged = true
+				}
+			}
+			if !i2pLogged {
+				if service := s.currentI2P(); service != nil && service.Address() != "" {
+					log.Printf("INFO: I2P address available: %s", service.Address())
+					i2pLogged = true
+				}
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+}
+
 // Start starts the HTTP server and waits for an operating-system shutdown signal.
 func (s *Server) Start() error {
 	return s.Run(context.Background(), nil)
@@ -959,6 +1016,11 @@ func (s *Server) Run(ctx context.Context, listener net.Listener) error {
 		}
 		s.runTorManager(torCtx, torConfigFromServer(s.config.Tor), handler, readTimeout, writeTimeout, idleTimeout, torActions, torUpdates)
 	}()
+	onion, i2pAddress := "", ""
+	if s.startupBanner != nil {
+		onion, i2pAddress = s.startupBanner()
+	}
+	s.logStartupOverlayAddresses(runCtx, onion, i2pAddress)
 
 	// Start polling server.yml for external edits and hot-reload what we
 	// can in place (AI.md PART 8 — Smart Config Reload; polling, not fsnotify).

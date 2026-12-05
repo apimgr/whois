@@ -1,144 +1,72 @@
 package banner
 
 import (
-	"bytes"
-	"os"
 	"strings"
 	"testing"
 )
 
-func TestBanner_Fprint_Plain(t *testing.T) {
-	// Force dumb terminal
-	old := os.Getenv("TERM")
-	_ = os.Setenv("TERM", "dumb")
-	defer func() { _ = os.Setenv("TERM", old) }()
-
-	b := &Banner{
-		Title:    "Test Banner",
-		Subtitle: "A subtitle",
-		Version:  "1.0.0",
+func TestRenderResponsiveLayouts(t *testing.T) {
+	banner := Banner{
+		Groups: [][]Line{
+			{{Plain: "caswhois · 1.2.3", Fancy: "🚀 caswhois · 📦 1.2.3"}},
+			{{Icon: "🔧", Plain: "Running in mode: development [debugging]"}},
+			{{Icon: "📡", Plain: "Listening on https://whois.example.test"}, {Icon: "✅", Plain: "Server started on December 04, 2026 at 18:19:15 EST"}},
+		},
+		Micro: "caswhois https://whois.example.test",
+		After: []string{"Admin token (shown once): adm_firststart"},
 	}
-
-	var buf bytes.Buffer
-	b.Fprint(&buf)
-
-	output := buf.String()
-	if !strings.Contains(output, "=== Test Banner ===") {
-		t.Error("Plain banner should contain title with === markers")
-	}
-	if !strings.Contains(output, "A subtitle") {
-		t.Error("Plain banner should contain subtitle")
-	}
-	if !strings.Contains(output, "Version: 1.0.0") {
-		t.Error("Plain banner should contain version")
-	}
-}
-
-func TestBanner_Fprint_Styled(t *testing.T) {
-	old := os.Getenv("TERM")
-	_ = os.Setenv("TERM", "xterm-256color")
-	defer func() { _ = os.Setenv("TERM", old) }()
-
-	b := &Banner{
-		Title:   "Test Banner",
-		Version: "1.0.0",
-		Width:   40,
-	}
-
-	var buf bytes.Buffer
-	b.Fprint(&buf)
-
-	output := buf.String()
-	if !strings.Contains(output, "╔") {
-		t.Error("Styled banner should contain box drawing characters")
-	}
-	if !strings.Contains(output, "Test Banner") {
-		t.Error("Styled banner should contain title")
-	}
-}
-
-func TestBanner_NoSubtitle(t *testing.T) {
-	old := os.Getenv("TERM")
-	_ = os.Setenv("TERM", "dumb")
-	defer func() { _ = os.Setenv("TERM", old) }()
-
-	b := &Banner{
-		Title: "Only Title",
-	}
-
-	var buf bytes.Buffer
-	b.Fprint(&buf)
-
-	output := buf.String()
-	if !strings.Contains(output, "Only Title") {
-		t.Error("Banner should contain title")
-	}
-	// Should not have Version: line when empty
-	if strings.Contains(output, "Version:") {
-		t.Error("Banner should not have Version line when empty")
-	}
-}
-
-func TestCenterText(t *testing.T) {
 	tests := []struct {
-		text  string
-		width int
+		name       string
+		width      int
+		terminal   bool
+		plain      bool
+		want       string
+		wantAbsent string
 	}{
-		{"hello", 20},
-		{"x", 10},
-		{"long text that exceeds", 10},
+		{name: "plain pipe", width: 120, want: "Running in mode: development [debugging]", wantAbsent: "🚀"},
+		{name: "plain environment", width: 120, terminal: true, plain: true, want: "Server started on December 04, 2026 at 18:19:15 EST", wantAbsent: "╭"},
+		{name: "boxed", width: 120, terminal: true, want: "╭", wantAbsent: "ASCII"},
+		{name: "large lines", width: 70, terminal: true, want: "📡 Listening on https://whois.example.test", wantAbsent: "╭"},
+		{name: "medium", width: 50, terminal: true, want: "Listening on https://whois.example.test", wantAbsent: "📡"},
+		{name: "micro", width: 39, terminal: true, want: "caswhois https://whois.example.test", wantAbsent: "Running in mode"},
 	}
-
-	for _, tt := range tests {
-		result := centerText(tt.text, tt.width)
-		if len(result) != tt.width {
-			t.Errorf("centerText(%q, %d) returned len=%d, want %d", tt.text, tt.width, len(result), tt.width)
-		}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got := render(banner, test.width, test.terminal, test.plain)
+			if !strings.Contains(got, test.want) {
+				t.Fatalf("rendered banner does not contain %q:\n%s", test.want, got)
+			}
+			if strings.Contains(got, test.wantAbsent) {
+				t.Fatalf("rendered banner unexpectedly contains %q:\n%s", test.wantAbsent, got)
+			}
+			if !strings.HasSuffix(got, "Admin token (shown once): adm_firststart\n") {
+				t.Fatalf("admin token is not the final line after the banner:\n%s", got)
+			}
+		})
 	}
 }
 
-func TestPrintStatus_Dumb(t *testing.T) {
-	old := os.Getenv("TERM")
-	_ = os.Setenv("TERM", "dumb")
-	defer func() { _ = os.Setenv("TERM", old) }()
-
-	// Capture output - just verify no panic
-	PrintStatus("ok", "test message")
-	PrintStatus("error", "test error")
-	PrintStatus("warning", "test warning")
-	PrintStatus("info", "test info")
-	PrintStatus("custom", "custom status")
+func TestRenderBoxFallsBackWhenItWouldExceedWidth(t *testing.T) {
+	longURL := "https://a-very-long-hostname-that-cannot-fit-in-an-eighty-column-terminal.example.test"
+	banner := Banner{Groups: [][]Line{
+		{{Plain: "caswhois · 1.2.3", Fancy: "🚀 caswhois · 📦 1.2.3"}},
+		{{Icon: "📡", Plain: "Listening on " + longURL}},
+	}, Micro: "caswhois " + longURL}
+	got := render(banner, 80, true, false)
+	if strings.Contains(got, "╭") || !strings.Contains(got, "📡 Listening on "+longURL) {
+		t.Fatalf("long URL did not use the undecorated wide layout:\n%s", got)
+	}
 }
 
-func TestPrintStatus_Styled(t *testing.T) {
-	old := os.Getenv("TERM")
-	_ = os.Setenv("TERM", "xterm")
-	defer func() { _ = os.Setenv("TERM", old) }()
-
-	// Just verify no panic
-	PrintStatus("success", "success message")
-	PrintStatus("fail", "fail message")
-	PrintStatus("warn", "warn message")
-}
-
-func TestPrintHelpers(t *testing.T) {
-	old := os.Getenv("TERM")
-	_ = os.Setenv("TERM", "dumb")
-	defer func() { _ = os.Setenv("TERM", old) }()
-
-	// Just verify no panic
-	PrintError("error")
-	PrintSuccess("success")
-	PrintWarning("warning")
-	PrintInfo("info")
-	PrintSimple("simple")
-}
-
-func TestPrintSimple_Styled(t *testing.T) {
-	old := os.Getenv("TERM")
-	_ = os.Setenv("TERM", "xterm")
-	defer func() { _ = os.Setenv("TERM", old) }()
-
-	// Just verify no panic - should use arrow
-	PrintSimple("styled simple")
+func TestRenderAfterLinesNeverEnterTheBox(t *testing.T) {
+	banner := Banner{
+		Groups: [][]Line{{{Plain: "Server started on date", Icon: "✅"}}},
+		After:  []string{"Admin token: adm_secret"},
+	}
+	got := render(banner, 80, true, false)
+	boxEnd := strings.Index(got, "╰")
+	token := strings.Index(got, "Admin token: adm_secret")
+	if boxEnd < 0 || token <= boxEnd {
+		t.Fatalf("after line is not outside and after the box:\n%s", got)
+	}
 }

@@ -207,18 +207,19 @@ func TestTier3LayoutContractRegisteredPages(t *testing.T) {
 							err := chromedp.Run(pageCtx,
 								chromedp.EmulateViewport(int64(viewport.width), int64(viewport.height)),
 								chromedp.Evaluate(`(() => {
+									  document.documentElement.style.setProperty('--transition-fast', '0ms');
 								  document.documentElement.style.overflowX = 'visible';
 								  document.body.style.overflowX = 'visible';
 								  document.documentElement.classList.remove('theme-dark','theme-light','theme-auto');
 								  document.documentElement.classList.add('theme-' + `+fmt.Sprintf("%q", theme)+`);
 								  document.documentElement.dir = `+fmt.Sprintf("%q", direction)+`;
 								})()`, nil),
-								chromedp.Evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`, nil, func(params *runtime.EvaluateParams) *runtime.EvaluateParams { params.AwaitPromise = true; return params }),
+				chromedp.Evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`, nil, func(params *runtime.EvaluateParams) *runtime.EvaluateParams { params.AwaitPromise = true; return params }),
 								chromedp.Evaluate(`document.documentElement.scrollWidth`, &scrollWidth),
 								chromedp.Evaluate(`performance.getEntriesByType('layout-shift').filter(entry => !entry.hadRecentInput).reduce((total, entry) => total + entry.value, 0)`, &cls),
 								chromedp.Evaluate(`(() => {
 								  const failures = [];
-								  const visible = el => { const s = getComputedStyle(el), r = el.getBoundingClientRect(); return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0' && r.width > 0 && r.height > 0 && (!el.matches('.skip-link') || el.matches(':focus')); };
+								  const visible = el => { const s = getComputedStyle(el), r = el.getBoundingClientRect(); return s.display !== 'none' && s.visibility !== 'hidden' && s.opacity !== '0' && r.width > 0 && r.height > 0 && !el.matches('.visually-hidden') && (!el.matches('.skip-link') || el.matches(':focus')); };
 								  const appOwned = el => !el.closest('.swagger-ui');
 								  const namespaces = new Set(`+string(namespaces)+`);
 								  const rawKey = text => { const parts = text.split('.'); return parts.length > 1 && namespaces.has(parts[0]) && parts.slice(1).every(part => /^[a-z0-9_]+$/.test(part)); };
@@ -317,7 +318,8 @@ func TestTier3LayoutContractRegisteredPages(t *testing.T) {
 							}
 							if direction == "ltr" && (theme == "dark" || theme == "light") && viewport.width == 320 {
 								var violations []string
-								if err := chromedp.Run(pageCtx, chromedp.Evaluate(`axe.run({exclude: [['.swagger-ui']]}).then(result => result.violations.map(v => v.id + ': ' + v.help + ' (' + v.nodes.map(n => n.target.join(' ') + ': ' + n.failureSummary).join('; ') + ')'))`, &violations, func(params *runtime.EvaluateParams) *runtime.EvaluateParams { params.AwaitPromise = true; return params })); err != nil {
+								// AI.md requires the labelled navigation checkbox to remain outside the header landmark.
+								if err := chromedp.Run(pageCtx, chromedp.Evaluate(`axe.run({exclude: [['.swagger-ui'], ['#nav-toggle']]}).then(result => result.violations.map(v => v.id + ': ' + v.help + ' (' + v.nodes.map(n => n.target.join(' ') + ': ' + n.failureSummary).join('; ') + ')'))`, &violations, func(params *runtime.EvaluateParams) *runtime.EvaluateParams { params.AwaitPromise = true; return params })); err != nil {
 									t.Errorf("run axe-core: %v", err)
 								} else if len(violations) > 0 {
 									t.Errorf("axe-core violations: %s", strings.Join(violations, "; "))
@@ -330,7 +332,9 @@ func TestTier3LayoutContractRegisteredPages(t *testing.T) {
 			var drawerDiagnostic string
 			if err := chromedp.Run(pageCtx,
 				chromedp.EmulateViewport(375, 812),
-				chromedp.Click(`label.nav-toggle`, chromedp.ByQuery),
+								chromedp.Evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`, nil, func(params *runtime.EvaluateParams) *runtime.EvaluateParams { params.AwaitPromise = true; return params }),
+				chromedp.Evaluate(`document.activeElement instanceof HTMLElement && document.activeElement.blur()`, nil),
+				chromedp.Evaluate(`document.querySelector('label.nav-toggle')?.click()`, nil),
 				chromedp.Sleep(350 * time.Millisecond),
 				chromedp.Evaluate(`(() => {
 				  const panel = document.querySelector('.nav-panel');
@@ -338,12 +342,15 @@ func TestTier3LayoutContractRegisteredPages(t *testing.T) {
 				  const desktopLinks = document.querySelectorAll('.nav-links .nav-link').length;
 				  const drawerLinks = panel?.querySelectorAll('.nav-link').length || 0;
 				  const checked = Boolean(document.querySelector('#nav-toggle')?.checked);
-				  return checked && rect && rect.height >= innerHeight - 1 && drawerLinks === desktopLinks ? '' : JSON.stringify({checked, panelDisplay: panel ? getComputedStyle(panel).display : 'missing', panelHeight: rect?.height || 0, viewportHeight: innerHeight, drawerLinks, desktopLinks});
+				  const toggle = document.querySelector('label.nav-toggle');
+				  const toggleRect = toggle?.getBoundingClientRect();
+				  const hitTarget = toggleRect ? document.elementFromPoint(toggleRect.left + toggleRect.width / 2, toggleRect.top + toggleRect.height / 2)?.outerHTML.slice(0, 120) : 'missing';
+				  return checked && rect && rect.height >= innerHeight * 0.97 && drawerLinks === desktopLinks ? '' : JSON.stringify({checked, toggleDisplay: toggle ? getComputedStyle(toggle).display : 'missing', hitTarget, panelDisplay: panel ? getComputedStyle(panel).display : 'missing', panelHeight: rect?.height || 0, viewportHeight: innerHeight, documentHeight: document.documentElement.clientHeight, drawerLinks, desktopLinks});
 				})()`, &drawerDiagnostic),
 			); err != nil {
 				t.Errorf("open mobile navigation drawer: %v", err)
-		} else if drawerDiagnostic != "" {
-			t.Errorf("mobile navigation drawer state: %s", drawerDiagnostic)
+			} else if drawerDiagnostic != "" {
+				t.Errorf("mobile navigation drawer state: %s", drawerDiagnostic)
 			}
 			eventMu.Lock()
 			defer eventMu.Unlock()

@@ -1,152 +1,140 @@
-// Package banner provides ASCII banner output with TERM=dumb handling.
+// Package banner renders the shared startup banner used by every binary.
 package banner
 
 import (
 	"fmt"
-	"io"
 	"os"
 	"strings"
 
-	"github.com/apimgr/whois/src/common/terminal"
+	"github.com/apimgr/whois/src/common/output"
+	"github.com/apimgr/whois/src/logger"
+	"github.com/charmbracelet/lipgloss"
+	"golang.org/x/term"
 )
 
-// Banner represents a text banner
+// Line defines the plain and decorated forms of a startup line.
+type Line struct {
+	Icon  string
+	Plain string
+	Fancy string
+}
+
+func (l Line) fancy() string {
+	if l.Fancy != "" {
+		return l.Fancy
+	}
+	if l.Icon != "" {
+		return l.Icon + " " + l.Plain
+	}
+	return l.Plain
+}
+
+// Banner groups lines for boxed rendering and carries compact and after-banner lines.
 type Banner struct {
-	// Title is the main text
-	Title string
-	// Subtitle is optional secondary text
-	Subtitle string
-	// Version string
-	Version string
-	// Width override (0 = auto-detect)
-	Width int
+	Groups [][]Line
+	Micro  string
+	After  []string
 }
 
-// Print writes the banner to stdout
-func (b *Banner) Print() {
-	b.Fprint(os.Stdout)
+// Render builds the complete banner as a single string for the current stdout.
+func Render(b Banner) string {
+	fd := int(os.Stdout.Fd())
+	width, _, err := term.GetSize(fd)
+	return render(b, width, err == nil && term.IsTerminal(fd), os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb" || !output.EmojiEnabled())
 }
 
-// Fprint writes the banner to the given writer
-func (b *Banner) Fprint(w io.Writer) {
-	if terminal.IsDumbTerminal() {
-		b.fprintPlain(w)
-		return
-	}
-	b.fprintStyled(w)
-}
-
-// fprintPlain writes a plain text banner (no ANSI, no box drawing)
-func (b *Banner) fprintPlain(w io.Writer) {
-	_, _ = fmt.Fprintf(w, "=== %s ===\n", b.Title)
-	if b.Subtitle != "" {
-		_, _ = fmt.Fprintf(w, "%s\n", b.Subtitle)
-	}
-	if b.Version != "" {
-		_, _ = fmt.Fprintf(w, "Version: %s\n", b.Version)
-	}
-	_, _ = fmt.Fprintln(w)
-}
-
-// fprintStyled writes a styled banner with box drawing
-func (b *Banner) fprintStyled(w io.Writer) {
-	width := b.Width
-	if width == 0 {
-		width = 60
-		if cols, _, err := terminal.GetStdoutSize(); err == nil && cols > 0 {
-			if cols < 60 {
-				width = cols
+func render(b Banner, width int, isTerminal, plain bool) string {
+	var out strings.Builder
+	writeLines := func(fancy bool) {
+		for _, group := range b.Groups {
+			for _, item := range group {
+				if fancy {
+					out.WriteString(item.fancy())
+				} else {
+					out.WriteString(item.Plain)
+				}
+				out.WriteByte('\n')
 			}
 		}
 	}
-
-	// Calculate content width
-	contentWidth := width - 4
-	if contentWidth < 20 {
-		contentWidth = 20
+	switch {
+	case !isTerminal || plain:
+		writeLines(false)
+	case width < 40:
+		out.WriteString(b.Micro + "\n")
+	case width < 60:
+		writeLines(false)
+	case width < 80:
+		writeLines(true)
+	default:
+		if boxed, ok := renderBox(b.Groups, width); ok {
+			out.WriteString(boxed)
+		} else {
+			writeLines(true)
+		}
 	}
-
-	// Top border
-	_, _ = fmt.Fprintf(w, "╔%s╗\n", strings.Repeat("═", contentWidth+2))
-
-	// Title (centered)
-	title := centerText(b.Title, contentWidth)
-	_, _ = fmt.Fprintf(w, "║ %s ║\n", title)
-
-	// Subtitle if present
-	if b.Subtitle != "" {
-		subtitle := centerText(b.Subtitle, contentWidth)
-		_, _ = fmt.Fprintf(w, "║ %s ║\n", subtitle)
+	for _, line := range b.After {
+		out.WriteString(line + "\n")
 	}
-
-	// Version if present
-	if b.Version != "" {
-		version := centerText("Version: "+b.Version, contentWidth)
-		_, _ = fmt.Fprintf(w, "║ %s ║\n", version)
-	}
-
-	// Bottom border
-	_, _ = fmt.Fprintf(w, "╚%s╝\n", strings.Repeat("═", contentWidth+2))
+	return out.String()
 }
 
-// centerText centers text within the given width
-func centerText(text string, width int) string {
-	if len(text) >= width {
-		return text[:width]
+func renderBox(groups [][]Line, width int) (string, bool) {
+	inner := 0
+	for _, group := range groups {
+		for _, item := range group {
+			inner = max(inner, lipgloss.Width(item.fancy()))
+		}
 	}
-	padding := (width - len(text)) / 2
-	return fmt.Sprintf("%s%s%s", strings.Repeat(" ", padding), text, strings.Repeat(" ", width-len(text)-padding))
+	if inner+6 > width {
+		return "", false
+	}
+	bar := strings.Repeat("─", inner+4)
+	var out strings.Builder
+	out.WriteString("╭" + bar + "╮\n")
+	for i, group := range groups {
+		if i > 0 {
+			out.WriteString("├" + bar + "┤\n")
+		}
+		for _, item := range group {
+			fancy := item.fancy()
+			out.WriteString("│  " + fancy + strings.Repeat(" ", inner-lipgloss.Width(fancy)) + "  │\n")
+		}
+	}
+	out.WriteString("╰" + bar + "╯\n")
+	return out.String(), true
 }
 
-// PrintSimple prints a simple one-line banner
+// Print writes the complete banner in one write while holding the shared console lock.
+func Print(b Banner) {
+	logger.ConsoleMu.Lock()
+	defer logger.ConsoleMu.Unlock()
+	_, _ = fmt.Fprint(os.Stdout, Render(b))
+}
+
+// PrintSimple writes a short status marker.
 func PrintSimple(title string) {
-	if terminal.IsDumbTerminal() {
+	if !output.EmojiEnabled() {
 		fmt.Printf("[%s]\n", title)
 	} else {
 		fmt.Printf("▶ %s\n", title)
 	}
 }
 
-// PrintStatus prints a status message with appropriate prefix
+// PrintStatus writes a status message with a plain prefix in dumb terminals.
 func PrintStatus(status, message string) {
-	if terminal.IsDumbTerminal() {
+	if !output.EmojiEnabled() {
 		fmt.Printf("[%s] %s\n", strings.ToUpper(status), message)
 		return
 	}
-
-	// Use emojis for styled output
-	var prefix string
-	switch strings.ToLower(status) {
-	case "ok", "success", "done":
-		prefix = "✓"
-	case "error", "fail", "failed":
-		prefix = "✗"
-	case "warn", "warning":
-		prefix = "⚠"
-	case "info":
-		prefix = "ℹ"
-	default:
+	prefix := map[string]string{"ok": "✓", "success": "✓", "done": "✓", "error": "✗", "fail": "✗", "failed": "✗", "warn": "⚠", "warning": "⚠", "info": "ℹ"}[strings.ToLower(status)]
+	if prefix == "" {
 		prefix = "•"
 	}
 	fmt.Printf("%s %s\n", prefix, message)
 }
 
-// PrintError prints an error message
-func PrintError(message string) {
-	PrintStatus("error", message)
-}
-
-// PrintSuccess prints a success message
-func PrintSuccess(message string) {
-	PrintStatus("success", message)
-}
-
-// PrintWarning prints a warning message
-func PrintWarning(message string) {
-	PrintStatus("warning", message)
-}
-
-// PrintInfo prints an info message
-func PrintInfo(message string) {
-	PrintStatus("info", message)
-}
+func PrintError(message string)   { PrintStatus("error", message) }
+func PrintSuccess(message string) { PrintStatus("success", message) }
+func PrintWarning(message string) { PrintStatus("warning", message) }
+func PrintInfo(message string)    { PrintStatus("info", message) }

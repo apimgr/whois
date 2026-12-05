@@ -32,6 +32,18 @@ import (
 	"time"
 )
 
+// ConsoleMu serializes startup decorations with standard log output.
+var ConsoleMu sync.Mutex
+
+// ConsoleWriter serializes log records with one-write console banners.
+type ConsoleWriter struct{ Writer io.Writer }
+
+func (w ConsoleWriter) Write(data []byte) (int, error) {
+	ConsoleMu.Lock()
+	defer ConsoleMu.Unlock()
+	return w.Writer.Write(data)
+}
+
 // Logger owns file handles for all required log files.
 type Logger struct {
 	mu sync.Mutex

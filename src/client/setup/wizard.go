@@ -1,11 +1,12 @@
 package setup
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
 	"github.com/apimgr/whois/src/client/config"
-	"github.com/apimgr/whois/src/client/lookup"
+	"github.com/apimgr/whois/src/client/serveraddr"
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -23,7 +24,8 @@ const (
 
 // testDoneMsg carries the result of the connection test
 type testDoneMsg struct {
-	err error
+	serverURL string
+	err       error
 }
 
 var (
@@ -91,6 +93,9 @@ func (m WizardModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.urlIn.Focus()
 			return m, nil
 		}
+		if msg.serverURL != "" {
+			m.cfg.Server = msg.serverURL
+		}
 		m.step = stepToken
 		m.tokenIn.Focus()
 		return m, nil
@@ -121,19 +126,20 @@ func (m WizardModel) handleEnter() (tea.Model, tea.Cmd) {
 
 	case stepToken:
 		token := strings.TrimSpace(m.tokenIn.Value())
-		m.cfg.Token = token
+		if token != "" {
+			m.cfg.Token = token
+		}
 		m.step = stepDone
 		return m, tea.Quit
 	}
 	return m, nil
 }
 
-// testConnection pings /server/healthz in a goroutine
+// testConnection checks the public project identity through autodiscovery.
 func (m WizardModel) testConnection(serverURL string) tea.Cmd {
 	return func() tea.Msg {
-		client := lookup.New(serverURL, "", "")
-		err := client.HealthCheck()
-		return testDoneMsg{err: err}
+		checkedURL, err := serveraddr.Check(context.Background(), serverURL)
+		return testDoneMsg{serverURL: checkedURL, err: err}
 	}
 }
 

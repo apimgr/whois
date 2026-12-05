@@ -1,4 +1,13 @@
 {
+  "cli": {
+    "running_in_mode_label": "Modalità di esecuzione",
+    "banner_onion_label": "Tor",
+    "banner_i2p_label": "I2P",
+    "banner_smtp_label": "SMTP",
+    "banner_listening_label": "In ascolto su",
+    "banner_started_label": "Server avviato il",
+    "banner_admin_token_label": "Token amministratore (mostrato una sola volta)"
+  },
   "common": {
     "select_language": "Seleziona la lingua",
     "save": "Salva",
@@ -768,12 +777,6 @@
       }
     }
   },
-  "meta": {
-    "language": "it",
-    "name": "Italian",
-    "native_name": "Italiano",
-    "direction": "ltr"
-  },
   "format": {
     "date": "02/01/2006",
     "time": "15:04",
@@ -781,5 +784,11 @@
     "am": "AM",
     "pm": "PM",
     "digits": "0123456789"
+  },
+  "meta": {
+    "language": "it",
+    "name": "Italian",
+    "native_name": "Italiano",
+    "direction": "ltr"
   }
 }

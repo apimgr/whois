@@ -109,3 +109,30 @@ func TestPreferencesHubRendersRegisteredPagesInOrder(t *testing.T) {
 		last = position
 	}
 }
+
+func TestThemeToggleUsesRenderedTargetAndSubmittedMode(t *testing.T) {
+	s := newTestServer(t)
+	r := httptest.NewRequest(http.MethodGet, "https://example.test/server/about", nil)
+	r.AddCookie(&http.Cookie{Name: "theme", Value: "light"})
+	page := httptest.NewRecorder()
+	s.handleAboutPage(page, r)
+	if !strings.Contains(page.Body.String(), `name="theme" value="auto"`) || !strings.Contains(page.Body.String(), `name="action" value="theme_toggle"`) {
+		t.Fatalf("theme toggle form does not submit its computed next mode: %s", page.Body.String())
+	}
+
+	consent := url.QueryEscape(`{"essential":true,"preferences":true,"analytics":false,"timestamp":1}`)
+	post := httptest.NewRequest(http.MethodPost, "https://example.test/server/preferences", strings.NewReader("action=theme_toggle&theme=auto"))
+	post.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	post.AddCookie(&http.Cookie{Name: consentCookieName, Value: consent})
+	response := httptest.NewRecorder()
+	s.handlePreferencesSavePage(response, post)
+	if response.Code != http.StatusSeeOther {
+		t.Fatalf("theme toggle status = %d, want 303", response.Code)
+	}
+	for _, cookie := range response.Result().Cookies() {
+		if cookie.Name == "theme" && cookie.Value == "auto" {
+			return
+		}
+	}
+	t.Fatal("theme toggle did not persist the submitted auto mode")
+}

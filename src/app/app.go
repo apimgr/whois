@@ -25,6 +25,7 @@ import (
 
 	"github.com/apimgr/whois/src/common/constants"
 	"github.com/apimgr/whois/src/common/i18n"
+	"github.com/apimgr/whois/src/common/output"
 	"github.com/apimgr/whois/src/config"
 	"github.com/apimgr/whois/src/db"
 	"github.com/apimgr/whois/src/email"
@@ -33,6 +34,7 @@ import (
 	runtimeinfo "github.com/apimgr/whois/src/runtime"
 	"github.com/apimgr/whois/src/scheduler"
 	"github.com/apimgr/whois/src/server"
+	serverbanner "github.com/apimgr/whois/src/server/banner"
 	appsignal "github.com/apimgr/whois/src/signal"
 	"github.com/apimgr/whois/src/svcmgr"
 	castor "github.com/apimgr/whois/src/tor"
@@ -71,6 +73,7 @@ func RunCLI(args []string, info BuildInfo) int {
 
 // RunCLIContext configures build metadata and runs the CLI until ctx is canceled.
 func RunCLIContext(ctx context.Context, args []string, info BuildInfo) int {
+	log.SetOutput(logger.ConsoleWriter{Writer: os.Stderr})
 	cliOutputLanguage = os.Getenv("LANG")
 	if len(cliOutputLanguage) > 2 {
 		cliOutputLanguage = cliOutputLanguage[:2]
@@ -344,6 +347,7 @@ func runCLIContext(ctx context.Context, args []string) int {
 }
 
 func Run(ctx context.Context, cfg *config.ServerConfig, listeners ...net.Listener) error {
+	log.SetOutput(logger.ConsoleWriter{Writer: os.Stderr})
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -554,11 +558,22 @@ func Run(ctx context.Context, cfg *config.ServerConfig, listeners ...net.Listene
 	}
 	defer func() { _ = database.Close() }()
 
-	// Print startup banner
-	printStartupBanner(cfg)
+	output.SetEmojiEnabled(cfg.Output.Emoji)
 
 	// Create and start server
 	srv := server.New(cfg, database, lgr)
+	srv.SetStartupBannerCallback(func() (string, string) {
+		onion, i2pAddress := srv.StartupOverlayAddresses(5 * time.Second)
+		onionURL, i2pURL := "", ""
+		if onion != "" {
+			onionURL = "http://" + onion
+		}
+		if i2pAddress != "" {
+			i2pURL = "http://" + i2pAddress
+		}
+		printStartupBannerWithEndpoints(cfg, started, onionURL, i2pURL)
+		return onion, i2pAddress
+	})
 	srv.SetPIDFilePath(cfg.PIDFilePath)
 	if candidateUpdate {
 		srv.SetCandidateReadyCallback(func() error {
@@ -2335,48 +2350,39 @@ func windowsLocalAppData() string {
 	return filepath.Join(home, "AppData", "Local")
 }
 
-func printStartupBanner(cfg *config.ServerConfig) {
-	addr := cfg.Address
-	bindHost := strings.Trim(strings.TrimSpace(addr), "[]")
-	parsedBindIP := net.ParseIP(bindHost)
-	if addr == "0.0.0.0" || addr == "[::]" || addr == "" || strings.EqualFold(bindHost, "localhost") || strings.HasSuffix(strings.ToLower(bindHost), ".localhost") || parsedBindIP != nil && parsedBindIP.IsLoopback() {
-		addr = ""
+func printStartupBanner(cfg *config.ServerConfig, startupTimes ...time.Time) {
+	started := time.Now()
+	if len(startupTimes) > 0 {
+		started = startupTimes[0]
 	}
+	printStartupBannerWithEndpoints(cfg, started, "", "")
+}
 
-	useEmoji := os.Getenv("NO_COLOR") == ""
-
-	webIcon, healthIcon, configIcon := "Web Interface:", "Health Check:", "Configuration:"
-	if useEmoji {
-		webIcon = "🌐 Web Interface:"
-		healthIcon = "📋 Health Check:"
-		configIcon = "🔧 Configuration:"
+func printStartupBannerWithEndpoints(cfg *config.ServerConfig, started time.Time, onionURL, i2pURL string) {
+	appName := strings.TrimSpace(cfg.Branding.Title)
+	if appName == "" {
+		appName = filepath.Base(os.Args[0])
 	}
-
-	fmt.Println()
-	fmt.Println("╔══════════════════════════════════════════════════════════════════════╗")
-	fmt.Println("║                                                                      ║")
-	fmt.Printf("║   CASWHOIS %-60s║\n", Version)
-	fmt.Println("║                                                                      ║")
-	fmt.Println("║   Status: Running                                                    ║")
-	fmt.Println("║                                                                      ║")
-	fmt.Println("╠══════════════════════════════════════════════════════════════════════╣")
-	fmt.Println("║                                                                      ║")
-	fmt.Printf("║   %s\n", webIcon)
-	if addr != "" {
-		fmt.Printf("║      Listening on %s:%d\n", addr, cfg.Port)
-	} else {
-		fmt.Printf("║      Listening on port %d\n", cfg.Port)
+	urls := server.BuildStartupURLs(cfg, "/")
+	if preferred, ok := server.BuildStartupURL(cfg, "/"); ok {
+		for index, value := range urls {
+			if value == preferred && index > 0 {
+				urls[0], urls[index] = urls[index], urls[0]
+				break
+			}
+		}
 	}
-	fmt.Println("║                                                                      ║")
-	fmt.Printf("║   %s\n", healthIcon)
-	if addr != "" {
-		fmt.Printf("║      http://%s:%d/server/healthz\n", addr, cfg.Port)
-	} else {
-		fmt.Printf("║      Health check: /server/healthz (port %d)\n", cfg.Port)
+	token := ""
+	for _, generated := range cfg.GeneratedSecrets {
+		if generated == "server.token" {
+			token = cfg.ServerToken
+			break
+		}
 	}
-	fmt.Println("║                                                                      ║")
-	fmt.Printf("║   %s edit server.yml to change settings\n", configIcon)
-	fmt.Println("║                                                                      ║")
-	fmt.Println("╚══════════════════════════════════════════════════════════════════════╝")
-	fmt.Println()
+	serverbanner.Print(serverbanner.Info{
+		AppName: appName, Version: Version, AppMode: appmode.GetAppModeString(), URLs: urls,
+		OnionURL: onionURL, I2PURL: i2pURL,
+		StartupDatetime: i18n.FormatTimeInZone(started, cliOutputLanguage, i18n.ServerTimeZone()),
+		AdminToken:      token, Lang: cliOutputLanguage,
+	})
 }

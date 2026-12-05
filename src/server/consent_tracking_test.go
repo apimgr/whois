@@ -76,15 +76,38 @@ func TestSimpleAnalyticsAddsOnlyItsScriptOriginToCSP(t *testing.T) {
 	for _, test := range []struct {
 		name        string
 		tracking    string
+		consent     bool
+		overlay     bool
+		path        string
 		wantAllowed bool
 	}{
-		{name: "configured", tracking: "simple", wantAllowed: true},
+		{name: "configured without consent", tracking: "simple"},
+		{name: "consented HTML", tracking: "simple", consent: true, wantAllowed: true},
+		{name: "consented WHOIS base path", tracking: "simple", consent: true, path: "/prefix/whois", wantAllowed: true},
+		{name: "consented WHOIS page", tracking: "simple", consent: true, path: "/prefix/whois/example.com", wantAllowed: true},
+		{name: "consented API response", tracking: "simple", consent: true},
+		{name: "consented overlay", tracking: "simple", consent: true, overlay: true},
 		{name: "disabled", tracking: "", wantAllowed: false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			handler := securityHeadersMiddleware("", "v1", false, false, nil, test.tracking)(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 			response := httptest.NewRecorder()
-			handler.ServeHTTP(response, httptest.NewRequest("GET", "http://example.test/", nil))
+			request := httptest.NewRequest("GET", "http://example.test/", nil)
+			if test.path != "" {
+				request = httptest.NewRequest("GET", "http://example.test"+test.path, nil)
+			}
+			request.Header.Set("Accept", "text/html")
+			if test.consent {
+				request.AddCookie(&http.Cookie{Name: consentCookieName, Value: url.QueryEscape(`{"essential":true,"analytics":true}`)})
+			}
+			if test.name == "consented API response" {
+				request = httptest.NewRequest("GET", "http://example.test/api/v1/server/about", nil)
+				request.AddCookie(&http.Cookie{Name: consentCookieName, Value: url.QueryEscape(`{"essential":true,"analytics":true}`)})
+			}
+			if test.overlay {
+				request = request.WithContext(context.WithValue(request.Context(), i2pRequestContextKey{}, true))
+			}
+			handler.ServeHTTP(response, request)
 			allowed := strings.Contains(response.Header().Get("Content-Security-Policy"), "https://scripts.simpleanalyticscdn.com")
 			if allowed != test.wantAllowed {
 				t.Fatalf("Simple Analytics script CSP permission = %t, want %t", allowed, test.wantAllowed)

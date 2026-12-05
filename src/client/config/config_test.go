@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -465,6 +466,22 @@ func TestLoadFromExisting(t *testing.T) {
 	}
 }
 
+func TestLoadFromNestedServerPrimary(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "nested.yml")
+	data := "server:\n  primary: https://example.com\nauth:\n  token: own_test\noutput:\n  format: json\n"
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	cfg, err := LoadFrom(path)
+	if err != nil {
+		t.Fatalf("LoadFrom() error = %v", err)
+	}
+	if cfg.Server != "https://example.com" || cfg.Token != "own_test" || cfg.Format != "json" {
+		t.Fatalf("loaded config = %#v", cfg)
+	}
+}
+
 // TestSaveToWritesFile verifies SaveTo creates parent directories and writes the config.
 func TestSaveToWritesFile(t *testing.T) {
 	dir := t.TempDir()
@@ -472,6 +489,13 @@ func TestSaveToWritesFile(t *testing.T) {
 
 	if err := SaveTo(path, &CLIConfig{Server: "http://example.com", Format: "text"}); err != nil {
 		t.Fatalf("SaveTo() unexpected error: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile() error = %v", err)
+	}
+	if !strings.Contains(string(data), "primary: http://example.com") || strings.Contains(string(data), "server: http://example.com") {
+		t.Fatalf("saved config does not use server.primary: %s", data)
 	}
 
 	cfg, err := LoadFrom(path)

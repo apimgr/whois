@@ -5,6 +5,15 @@
     "native_name": "中文",
     "direction": "ltr"
   },
+  "cli": {
+    "running_in_mode_label": "运行模式",
+    "banner_onion_label": "Tor",
+    "banner_i2p_label": "I2P",
+    "banner_smtp_label": "SMTP",
+    "banner_listening_label": "监听地址",
+    "banner_started_label": "服务器启动时间",
+    "banner_admin_token_label": "管理员令牌（仅显示一次）"
+  },
   "common": {
     "select_language": "选择语言",
     "save": "保存",

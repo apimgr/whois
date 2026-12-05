@@ -1,7 +1,9 @@
 {{define "theme_toggle"}}
 <form method="post" action="{{path "/server/preferences"}}" class="theme-toggle-form">
   <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
-  <button id="theme-toggle" class="btn btn-ghost" type="submit" name="action" value="theme_toggle" title="{{t .Lang "theme.toggle"}}">
+  <input type="hidden" name="action" value="theme_toggle">
+  <input type="hidden" name="theme" value="{{nextTheme .Theme}}">
+  <button id="theme-toggle" class="btn btn-ghost" type="submit" aria-label="{{t .Lang "theme.toggle"}}" title="{{t .Lang "theme.toggle"}}">
     {{t .Lang "theme.toggle"}}
   </button>
 </form>

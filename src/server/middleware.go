@@ -397,9 +397,6 @@ func securityHeadersMiddleware(fqdn, apiVersion string, sslEnabled, debugMode bo
 
 	// CSP directive — style-src allows 'unsafe-inline' for inline styles in Go templates.
 	scriptSources := "'self'"
-	if trackingType == "simple" {
-		scriptSources += " https://scripts.simpleanalyticscdn.com"
-	}
 	cspDirective := "default-src 'self'; " +
 		"script-src " + scriptSources + "; " +
 		"style-src 'self' 'unsafe-inline'; " +
@@ -440,6 +437,11 @@ func securityHeadersMiddleware(fqdn, apiVersion string, sslEnabled, debugMode bo
 				torOverlay = true
 			}
 			i2pOverlay := isI2PRequest(r)
+			analyticsAllowed := false
+			path := strings.TrimRight(r.URL.Path, "/")
+			if consent := getConsentFromRequest(r); trackingType == "simple" && consent != nil && consent.Analytics && !torOverlay && !i2pOverlay && r.Method == http.MethodGet && DetectClientType(r) == ClientTypeHTML && (path == "" || path == "/" || strings.HasPrefix(path, "/server/") || path == "/whois" || strings.HasSuffix(path, "/whois") || strings.Contains(path, "/whois/")) {
+				analyticsAllowed = true
+			}
 			// Honor inbound Sec-GPC: 1 opt-out signal (CCPA/GDPR — AI.md PART 11).
 			ctx := r.Context()
 			if r.Header.Get("Sec-GPC") == "1" {
@@ -464,6 +466,9 @@ func securityHeadersMiddleware(fqdn, apiVersion string, sslEnabled, debugMode bo
 			w.Header().Set("Cross-Origin-Resource-Policy", "cross-origin")
 			// Content Security Policy.
 			csp := cspDirective
+			if analyticsAllowed {
+				csp = strings.Replace(csp, "script-src "+scriptSources+";", "script-src "+scriptSources+" https://scripts.simpleanalyticscdn.com;", 1)
+			}
 			if !effectiveHTTPS || torOverlay || i2pOverlay {
 				csp = strings.Replace(csp, "; upgrade-insecure-requests", "", 1)
 			}

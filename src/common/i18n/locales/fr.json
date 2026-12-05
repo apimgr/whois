@@ -5,6 +5,15 @@
     "native_name": "Français",
     "direction": "ltr"
   },
+  "cli": {
+    "running_in_mode_label": "Mode d’exécution",
+    "banner_onion_label": "Tor",
+    "banner_i2p_label": "I2P",
+    "banner_smtp_label": "SMTP",
+    "banner_listening_label": "À l’écoute sur",
+    "banner_started_label": "Serveur démarré le",
+    "banner_admin_token_label": "Jeton administrateur (affiché une seule fois)"
+  },
   "common": {
     "select_language": "Sélectionner la langue",
     "save": "Enregistrer",

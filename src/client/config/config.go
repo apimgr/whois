@@ -12,13 +12,92 @@ import (
 
 // CLIConfig holds the CLI configuration
 type CLIConfig struct {
-	Server        string          `yaml:"server"`
-	Token         string          `yaml:"token"`
-	Format        string          `yaml:"format"`
+	Server        string          `yaml:"-"`
+	Token         string          `yaml:"-"`
+	Format        string          `yaml:"-"`
 	Lang          string          `yaml:"lang"`
 	UpdateChannel string          `yaml:"-"`
 	Update        CLIUpdateConfig `yaml:"update"`
 	Debug         bool            `yaml:"debug"`
+	Output        CLIOutputConfig `yaml:"-"`
+}
+
+type CLIOutputConfig struct {
+	Format string `yaml:"format,omitempty"`
+	Emoji  *bool  `yaml:"emoji,omitempty"`
+}
+
+// UnmarshalYAML accepts both the current nested config and the legacy scalar keys.
+func (c *CLIConfig) UnmarshalYAML(node *yaml.Node) error {
+	type plain CLIConfig
+	var raw struct {
+		Config *plain    `yaml:",inline"`
+		Server yaml.Node `yaml:"server"`
+		Auth   struct {
+			Token string `yaml:"token"`
+		} `yaml:"auth"`
+		Output yaml.Node `yaml:"output"`
+		Token  string    `yaml:"token"`
+		Format string    `yaml:"format"`
+	}
+	raw.Config = (*plain)(c)
+	if err := node.Decode(&raw); err != nil {
+		return err
+	}
+	switch raw.Server.Kind {
+	case yaml.ScalarNode:
+		c.Server = raw.Server.Value
+	case yaml.MappingNode:
+		var server struct {
+			Primary string `yaml:"primary"`
+		}
+		if err := raw.Server.Decode(&server); err != nil {
+			return err
+		}
+		c.Server = server.Primary
+	}
+	if raw.Output.Kind == yaml.MappingNode {
+		if err := raw.Output.Decode(&c.Output); err != nil {
+			return err
+		}
+	}
+	if c.Output.Format != "" {
+		c.Format = c.Output.Format
+	} else if raw.Format != "" {
+		c.Format = raw.Format
+	}
+	if c.Token == "" {
+		c.Token = raw.Auth.Token
+	}
+	if c.Token == "" {
+		c.Token = raw.Token
+	}
+	return nil
+}
+
+// MarshalYAML writes the documented nested cli.yml structure.
+func (c CLIConfig) MarshalYAML() (any, error) {
+	return struct {
+		Server struct {
+			Primary string `yaml:"primary"`
+		} `yaml:"server"`
+		Auth struct {
+			Token string `yaml:"token,omitempty"`
+		} `yaml:"auth"`
+		Output CLIOutputConfig `yaml:"output"`
+		Lang   string          `yaml:"lang,omitempty"`
+		Update CLIUpdateConfig `yaml:"update"`
+		Debug  bool            `yaml:"debug,omitempty"`
+	}{
+		Server: struct {
+			Primary string `yaml:"primary"`
+		}{Primary: c.Server},
+		Auth: struct {
+			Token string `yaml:"token,omitempty"`
+		}{Token: c.Token},
+		Output: CLIOutputConfig{Format: c.Format, Emoji: c.Output.Emoji},
+		Lang:   c.Lang, Update: c.Update, Debug: c.Debug,
+	}, nil
 }
 
 type CLIUpdateConfig struct {

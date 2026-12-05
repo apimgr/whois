@@ -1,19 +1,23 @@
 (function(){
   var root=document.documentElement;
-  // Theme is set server-side from the theme cookie; this is an instant preview only.
-  var toggle=document.getElementById('theme-toggle');
-  var order=['dark','light','auto'];
-  if(toggle){
-    var form=toggle.closest('form');
-    if(form)form.addEventListener('submit',function(){
-      var current='dark';
-      for(var i=0;i<order.length;i++){
-        if(root.classList.contains('theme-'+order[i])){current=order[i];break;}
+  var themes=['dark','light','auto'];
+  document.querySelectorAll('.theme-toggle-form').forEach(function(form){
+    form.addEventListener('submit',async function(event){
+      event.preventDefault();
+      var current=(root.className.match(/\btheme-(dark|light|auto)\b/)||[])[1]||'dark';
+      var next=themes[(themes.indexOf(current)+1)%themes.length];
+      form.elements.theme.value=next;
+      try{
+        var response=await fetch(form.getAttribute('action'),{method:'POST',body:new FormData(form),credentials:'same-origin'});
+        if(!response.ok)throw new Error(String(response.status));
+        root.classList.remove.apply(root.classList,themes.map(function(theme){return 'theme-'+theme;}));
+        root.classList.add('theme-'+next);
+        form.elements.theme.value=themes[(themes.indexOf(next)+1)%themes.length];
+      }catch(error){
+        form.submit();
       }
-      var next=order[(order.indexOf(current)+1)%order.length];
-      root.className=root.className.replace(/\btheme-(dark|light|auto)\b/,'theme-'+next);
     });
-  }
+  });
 })();
 
 // Toasts provide non-blocking feedback for enhanced form and API actions.
