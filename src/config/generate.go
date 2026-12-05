@@ -87,13 +87,9 @@ func GenerateDefaultConfig(configDir string) error {
 
 	// Containers use the image's fixed internal HTTP port; bare-host installs
 	// receive a free port from the documented high-port range.
-	port := 80
-	var err error
-	if !isApplicationContainer() {
-		port, err = randomPort()
-		if err != nil {
-			port = 64580
-		}
+	port, err := initialPort(isApplicationContainer(), randomPort)
+	if err != nil {
+		return err
 	}
 
 	// Reuse the operator credential if server.yml was removed independently.
@@ -141,6 +137,17 @@ func GenerateDefaultConfig(configDir string) error {
 		return fmt.Errorf("failed to write secrets file: %w", err)
 	}
 	return nil
+}
+
+func initialPort(isContainer bool, chooseRandom func() (int, error)) (int, error) {
+	if isContainer {
+		return 80, nil
+	}
+	port, err := chooseRandom()
+	if err != nil {
+		return 0, fmt.Errorf("generate random initial port: %w", err)
+	}
+	return port, nil
 }
 
 func seedInitEnvironment(cfg *ServerConfig) {

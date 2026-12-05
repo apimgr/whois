@@ -3,6 +3,7 @@ package config
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1693,6 +1694,25 @@ func TestGenerateDefaultConfigPortInRange(t *testing.T) {
 		}
 	} else if cfg.Port < 64000 || cfg.Port > 64999 {
 		t.Errorf("generated host port %d is outside required range 64000-64999", cfg.Port)
+	}
+}
+
+func TestInitialPortDoesNotUseIllustrativePortAsFallback(t *testing.T) {
+	wantErr := errors.New("random source unavailable")
+	port, err := initialPort(false, func() (int, error) { return 0, wantErr })
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("initialPort() error = %v, want wrapped random-source error", err)
+	}
+	if port == 64580 {
+		t.Fatalf("initialPort() returned illustrative port %d after randomization failed", port)
+	}
+
+	port, err = initialPort(true, func() (int, error) {
+		t.Fatal("container port selection must not request a random port")
+		return 0, nil
+	})
+	if err != nil || port != 80 {
+		t.Fatalf("initialPort(container) = (%d, %v), want (80, nil)", port, err)
 	}
 }
 
