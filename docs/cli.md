@@ -135,7 +135,7 @@ To print the shell's initialization command instead, use `caswhois --shell init 
 
 ## Companion Client
 
-`caswhois-cli` supports `domain`, `ip`, `asn`, `lookup`, and `validate` commands, or a query directly for automatic type detection. `--server URL` selects the server; `--token` or `--token-file` supplies an API token when an endpoint requires one. Output formats are `json`, `table`, and `plain`. See `caswhois-cli --help` for the flags and environment variables accepted by the installed version.
+`caswhois-cli` supports `domain`, `ip`, `asn`, `lookup`, and `validate` commands, or a query directly for automatic type detection. It resolves a server from `--server`, `CASWHOIS_SERVER_PRIMARY`, `DOMAIN` with optional `PORT`, `server.primary` in `cli.yml`, then the embedded OfficialSite. Each candidate must pass `GET /api/autodiscover` and identify as this project. Invalid explicit values are errors; invalid saved/default values are skipped. The setup wizard checks a URL before saving it. `--token` or `--token-file` supplies an API token when an endpoint requires one. Output formats are `json`, `table`, and `plain`.
 
 The full-screen TUI is not the screen-reader path. Use CLI commands for plain, line-oriented output.
 
@@ -185,9 +185,10 @@ Site:   https://caswhois.apimgr.dev
 `CACHE_URL`, `I2P_ENABLED`, and `SMTP_*` seed configuration on first run only.
 Later changes must be made in `server.yml`, `server.d/`, or `secrets.yml`.
 
-The companion client also accepts `CASWHOIS_SERVER` (server URL),
-`CASWHOIS_TOKEN` (bearer token), and `CASWHOIS_FORMAT` (`json`, `table`, or
-`plain`). It also respects `NO_COLOR`.
+The companion client also accepts `CASWHOIS_SERVER_PRIMARY` (validated server
+URL), `DOMAIN` with optional `PORT`, `CASWHOIS_TOKEN` or `TOKEN` (bearer token),
+and `CASWHOIS_OUTPUT_FORMAT` (`json`, `table`, or `plain`). These values are not
+saved to `cli.yml`. It also respects `NO_COLOR` and `CASWHOIS_OUTPUT_EMOJI`.
 
 ## OS-Specific Default Paths
 
