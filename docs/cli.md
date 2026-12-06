@@ -21,7 +21,7 @@ The main server binary. All flags are optional; defaults are loaded from `server
 | `--daemon` | — | — | Detach from terminal (not applicable in containers) |
 | `--debug` | — | — | Enable debug logging |
 | `--yes` | — | — | Skip supported maintenance confirmations in controlled scripts |
-| `--color` | string | auto | Colour output: `auto`, `yes`, or `no` (`--no-color` is an alias for `no`) |
+| `--color` | string | auto | Color output: `auto`, `on`, or `off` (`--no-color` is an alias for `off`) |
 | `--lang` | string | auto | Language for output; falls back to English when no supported `LANG` value is found |
 | `--shell` | string | — | Shell integration: `completions` or `init`, optionally followed by `bash`, `zsh`, or `fish` |
 | `--cache DIR` | string | OS default | Cache directory |
@@ -188,7 +188,9 @@ Later changes must be made in `server.yml`, `server.d/`, or `secrets.yml`.
 The companion client also accepts `CASWHOIS_SERVER_PRIMARY` (validated server
 URL), `DOMAIN` with optional `PORT`, `CASWHOIS_TOKEN` or `TOKEN` (bearer token),
 and `CASWHOIS_OUTPUT_FORMAT` (`json`, `table`, or `plain`). These values are not
-saved to `cli.yml`. It also respects `NO_COLOR` and `CASWHOIS_OUTPUT_EMOJI`.
+saved to `cli.yml`. `CASWHOIS_OUTPUT_COLOR` and `CASWHOIS_OUTPUT_EMOJI` control
+terminal styling on every start when stdout is a TTY and `NO_COLOR` is unset.
+`NO_COLOR` disables both regardless of flags or configuration.
 
 ## OS-Specific Default Paths
 

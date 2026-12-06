@@ -13,15 +13,18 @@ the merged files and built-in defaults. File precedence is built-in defaults,
 `server.yml`, `server.d/` files in byte-wise filename order, then
 `secrets.yml`. `MODE`, `DEBUG`, `PORT`, `LISTEN`, `CONFIG_DIR`, `DATA_DIR`,
 `LOG_DIR`, `BACKUP_DIR`, `DATABASE_DIR`, `CACHE_DIR`, `PID_FILE`, `DOMAIN`,
-`TZ`, `NO_COLOR`, and `TERM` are read at every start. `APPLICATION_NAME`,
+`TZ`, `NO_COLOR`, `TERM`, `CASWHOIS_OUTPUT_COLOR`, and
+`CASWHOIS_OUTPUT_EMOJI` are read at every start. `APPLICATION_NAME`,
 `APPLICATION_TAGLINE`, `DATABASE_DRIVER`, `DATABASE_URL`, `CACHE_URL`,
 `I2P_ENABLED`, and `SMTP_*` variables seed configuration only on first run;
 later changes are ignored and must be made in the files. `DOMAIN` is a
 comma-separated list of public hostnames used when generating public URLs;
 when unset, system hostname detection can use `HOSTNAME` as a fallback.
 `XDG_CONFIG_HOME` changes the
-non-root Linux config-directory base. `NO_COLOR` and `TERM=dumb` control
-console color; service-manager variables are used only for runtime detection.
+non-root Linux config-directory base. `NO_COLOR` disables color and emoji;
+`TERM=dumb` disables them except that `--color=on` may enable ANSI color.
+`output.color` and `output.emoji` configure terminal output when those gates
+allow it. Service-manager variables are used only for runtime detection.
 There is no general `CASWHOIS_` prefix for every setting. Boolean
 values include `true`/`false`, `yes`/`no`, `1`/`0`, and `on`/`off` where
 boolean parsing is used.

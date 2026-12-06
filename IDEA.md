@@ -237,6 +237,7 @@ These are the project-defined WHOIS API routes. Shared server, health, preferenc
 |------|--------|-------------|
 | `/` | GET | Render the public WHOIS lookup homepage. |
 | `/whois` | GET | Render lookup results or the no-JavaScript lookup response. |
+| `/whois` | POST | Process a no-JavaScript WHOIS form submission and redirect to the GET result page. |
 | `/whois/search` | GET | Render reverse-WHOIS owner search results. |
 
 ### Security decisions & exceptions
