@@ -668,6 +668,7 @@ func TestEnsureSchema_TablesExist(t *testing.T) {
 	// Every table defined in the schema must be queryable after open.
 	expectedTables := []string{
 		"config",
+		"form_submissions",
 		"config_meta",
 		"rate_limits",
 		"rate_limit_events",

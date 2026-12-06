@@ -3,6 +3,8 @@ package banner
 import (
 	"strings"
 	"testing"
+
+	"github.com/charmbracelet/lipgloss"
 )
 
 func TestRenderResponsiveLayouts(t *testing.T) {
@@ -55,6 +57,18 @@ func TestRenderBoxFallsBackWhenItWouldExceedWidth(t *testing.T) {
 	got := render(banner, 80, true, false)
 	if strings.Contains(got, "╭") || !strings.Contains(got, "📡 Listening on "+longURL) {
 		t.Fatalf("long URL did not use the undecorated wide layout:\n%s", got)
+	}
+}
+
+func TestRenderMicroWrapsNameAndLongAddress(t *testing.T) {
+	got := renderMicro("caswhois https://a-very-long-hostname.example.test", 12)
+	for _, line := range strings.Split(strings.TrimSuffix(got, "\n"), "\n") {
+		if lipgloss.Width(line) > 12 {
+			t.Fatalf("micro banner line exceeds terminal width: %q", line)
+		}
+	}
+	if !strings.HasPrefix(got, "caswhois\n") {
+		t.Fatalf("micro banner did not put the name and URL on separate lines:\n%s", got)
 	}
 }
 

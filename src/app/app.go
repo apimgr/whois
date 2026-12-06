@@ -186,7 +186,7 @@ func runCLIContext(ctx context.Context, args []string) int {
 	fs.BoolVar(&daemon, "daemon", false, "Run as daemon (detach from terminal)")
 	fs.BoolVar(&noColor, "no-color", false, "Disable color output")
 	fs.BoolVar(&yesFlag, "yes", false, "Confirm destructive maintenance operations")
-	fs.StringVar(&colorFlag, "color", "auto", "Color output (auto|yes|no)")
+	fs.StringVar(&colorFlag, "color", "auto", "Color output (auto|on|off)")
 	fs.StringVar(&langFlag, "lang", "", fmt.Sprintf("Language for output (%s; default: auto from LANG env)", strings.Join(i18n.SupportedLanguages(), "/")))
 	fs.StringVar(&shellCmd, "shell", "", "Shell integration (completions|init|--help) [SHELL]")
 	fs.StringVar(&serviceCmd, "service", "", "Service management (--install|--uninstall|--disable|start|stop|restart|reload|status|--help)")
@@ -558,6 +558,7 @@ func Run(ctx context.Context, cfg *config.ServerConfig, listeners ...net.Listene
 	}
 	defer func() { _ = database.Close() }()
 
+	output.SetColorEnabled(cfg.Output.Color)
 	output.SetEmojiEnabled(cfg.Output.Emoji)
 
 	// Create and start server
@@ -1429,22 +1430,13 @@ func runUpdateSubcmd(binaryName string, args []string) int {
 // 1. CLI --color flag  2. NO_COLOR env var  3. Auto-detect (TTY)
 // "yes"/"always" force color on regardless of NO_COLOR; "no"/"never" force off.
 func colorEnabled(flag string) bool {
-	switch flag {
-	case "yes", "always":
-		return true
-	case "no", "never":
-		return false
+	var forceColor *bool
+	if strings.EqualFold(flag, "auto") || flag == "" {
+		forceColor = nil
+	} else if value, err := config.ParseBool(flag, false); err == nil {
+		forceColor = &value
 	}
-	// auto: respect NO_COLOR and TERM=dumb (PART 7), then TTY
-	if os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb" {
-		return false
-	}
-	// Check if stdout is a TTY (simple heuristic — no extra deps)
-	fi, err := os.Stdout.Stat()
-	if err != nil {
-		return false
-	}
-	return (fi.Mode() & os.ModeCharDevice) != 0
+	return output.ColorEnabled(forceColor)
 }
 
 func formatBuildDate(epoch, fallback, lang string) string {
@@ -1556,7 +1548,7 @@ func printHelp(binaryName string) {
 	fmt.Printf("      --daemon                      Run as daemon (detach from terminal)\n")
 	fmt.Printf("      --debug                       Enable debug mode\n")
 	fmt.Printf("      --i2p[=BOOL]                  Enable I2P eepsite (also accepts --i2p=false)\n")
-	fmt.Printf("      --color {auto|yes|no}         Color output (default: auto)\n")
+	fmt.Printf("      --color {auto|on|off}         Color output (default: auto)\n")
 	fmt.Printf("      --lang CODE                   Language for output: %s (default: auto)\n\n", strings.Join(i18n.SupportedLanguages(), "/"))
 	fmt.Printf("Service Management:\n")
 	fmt.Printf("      --service CMD                 Service management (--install|--uninstall|--disable|start|stop|restart|reload|status|--help)\n\n")

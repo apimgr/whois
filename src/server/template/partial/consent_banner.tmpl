@@ -4,12 +4,12 @@
       {{.Message}} - <a href="{{.PolicyURL}}" class="policy-link">{{.PolicyText}}</a>
     </span>
     <div class="cookie-buttons">
-      <form method="post" action="{{path "/server/consent"}}">
+      <form method="post" data-submit-id="true" action="{{path "/server/consent"}}">
         <input type="hidden" name="choice" value="decline">
         <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
         <button type="submit" class="btn btn-secondary btn-sm">{{.DeclineText}}</button>
       </form>
-      <form method="post" action="{{path "/server/consent"}}">
+      <form method="post" data-submit-id="true" action="{{path "/server/consent"}}">
         <input type="hidden" name="choice" value="accept">
         <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
         <button type="submit" class="btn btn-primary btn-sm">{{.AcceptText}}</button>
@@ -22,7 +22,7 @@
 </aside>
 {{if .ShowPreferences}}
 <dialog id="cookie-preferences-modal" class="modal" aria-labelledby="cookie-preferences-heading">
-  <form method="post" action="{{path "/server/consent"}}" id="cookie-preferences-form" class="modal-body">
+  <form method="post" data-submit-id="true" action="{{path "/server/consent"}}" id="cookie-preferences-form" class="modal-body">
     <h2 id="cookie-preferences-heading">{{.PreferencesHeading}}</h2>
     <input type="hidden" name="choice" value="save">
     <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">

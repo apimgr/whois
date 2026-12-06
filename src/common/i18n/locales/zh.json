@@ -43,6 +43,7 @@
     "done": "完成",
     "new_lookup": "新查询",
     "copied": "已复制！",
+    "form_expired_notice": "此表单已过期。请重新提交。",
     "response_description": "所请求的信息如下所示。"
   },
   "nav": {

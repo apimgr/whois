@@ -138,6 +138,19 @@ func (db *DB) ensureSchema(ctx context.Context) error {
 	}
 	statements := []string{
 		// Persistent non-secret application state (AI.md PART 10).
+		`CREATE TABLE IF NOT EXISTS form_submissions (
+			session_key TEXT NOT NULL,
+			submit_id TEXT NOT NULL,
+			state TEXT NOT NULL CHECK (state IN ('in_flight', 'completed')),
+			status INTEGER NOT NULL DEFAULT 0,
+			location TEXT NOT NULL DEFAULT '',
+			content_type TEXT NOT NULL DEFAULT '',
+			response_headers BLOB NOT NULL DEFAULT X'',
+			response_body BLOB NOT NULL DEFAULT X'',
+			updated_at INTEGER NOT NULL,
+			PRIMARY KEY (session_key, submit_id)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_form_submissions_updated ON form_submissions(updated_at)`,
 		`CREATE TABLE IF NOT EXISTS server_state (
 			key        TEXT PRIMARY KEY,
 			value      TEXT NOT NULL,

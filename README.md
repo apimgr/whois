@@ -188,6 +188,10 @@ caswhois-cli lookup AS15169
 caswhois-cli validate example.com
 ```
 
+Use `--color=auto`, `--color=on`, or `--color=off` to control terminal styling;
+`--no-color` is an alias for `--color=off`. The `auto` mode detects whether
+stdout is a terminal, and `NO_COLOR` disables styling.
+
 ---
 
 ## Configuration

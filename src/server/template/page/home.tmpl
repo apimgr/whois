@@ -13,18 +13,19 @@
     </header>
     <section class="section-card" aria-labelledby="lookup-heading">
       <h2 id="lookup-heading">{{t .Lang "whois.query_label"}}</h2>
-      <form id="whois-form" class="stack" action="{{path "/whois"}}" method="GET" novalidate
+      <form id="whois-form" class="stack" action="{{path "/whois"}}" method="POST" novalidate
         data-api-base="{{.APIBase}}"
         data-msg-empty="{{t .Lang "whois.error_empty"}}"
         data-msg-failed="{{t .Lang "whois.error_failed"}}"
         data-msg-network="{{t .Lang "whois.error_network"}}">
+        <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
         <div class="form-group">
           <label class="form-group-label" for="q">{{t .Lang "whois.query_label"}}</label>
           <input id="q" class="input" name="q" type="text" placeholder="{{t .Lang "whois.placeholder"}}"
             autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" value="{{.Query}}" required>
         </div>
         <div class="form-actions">
-          <button type="submit" class="btn btn-primary">{{t .Lang "whois.button"}}</button>
+          <button type="submit" class="btn btn-primary" data-loading-text="{{t .Lang "common.loading"}}">{{t .Lang "whois.button"}}</button>
         </div>
       </form>
       <h3>{{t .Lang "whois.try_example"}}</h3>

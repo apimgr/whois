@@ -37,6 +37,7 @@
     "done": "Fatto",
     "new_lookup": "Nuova ricerca",
     "copied": "Copiato!",
+    "form_expired_notice": "Questo modulo è scaduto. Invialo di nuovo.",
     "response_description": "Le informazioni richieste sono riportate di seguito."
   },
   "nav": {

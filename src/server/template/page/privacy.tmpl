@@ -176,13 +176,13 @@
             <span class="status-icon" aria-hidden="true">&#10003;</span>
             <span>{{t .Lang "privacy.ccpa_opted_out_status"}}</span>
           </div>
-          <form method="post" action="{{path "/server/ccpa"}}">
+          <form method="post" data-submit-id="true" action="{{path "/server/ccpa"}}">
             <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
             <input type="hidden" name="choice" value="opt-in">
             <button type="submit" class="btn btn-secondary">{{t .Lang "privacy.ccpa_opt_in_button"}}</button>
           </form>
           {{ else }}
-          <form method="post" action="{{path "/server/ccpa"}}">
+          <form method="post" data-submit-id="true" action="{{path "/server/ccpa"}}">
             <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
             <input type="hidden" name="choice" value="opt-out">
             <button type="submit" class="btn btn-primary">{{t .Lang "privacy.ccpa_opt_out_button"}}</button>

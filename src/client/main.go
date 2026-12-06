@@ -24,7 +24,10 @@ import (
 	commonbanner "github.com/apimgr/whois/src/common/banner"
 	"github.com/apimgr/whois/src/common/i18n"
 	"github.com/apimgr/whois/src/common/output"
+	commonconfig "github.com/apimgr/whois/src/config"
 	"github.com/apimgr/whois/src/update"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/muesli/termenv"
 )
 
 // Build info — set via -ldflags at build time
@@ -85,7 +88,7 @@ func run(args []string) int {
 	fs.StringVar(&flagFormat, "format", "", "Output format alias for --output")
 	fs.BoolVar(&flagNoColor, "no-color", false, "Disable color output")
 	fs.StringVar(&flagLang, "lang", "", "Language code ("+strings.Join(i18n.SupportedLanguages(), ", ")+")")
-	fs.StringVar(&flagColor, "color", "auto", "Color output: always/never/auto (default: auto)")
+	fs.StringVar(&flagColor, "color", "auto", "Color output: auto/on/off (default: auto)")
 	fs.StringVar(&flagUpdate, "update", "", "Update command: check/yes (uses configured server)")
 	fs.BoolVar(&flagDebug, "debug", false, "Debug mode")
 	fs.BoolVar(&flagVersion, "version", false, "Show version information")
@@ -141,6 +144,7 @@ func run(args []string) int {
 		cfg.Debug = true
 	}
 
+	output.SetColorEnabled(cfg.Output.Color)
 	output.SetEmojiEnabled(cfg.Output.Emoji)
 	// Resolve language: flag > config > env > default.
 	lang := flagLang
@@ -176,7 +180,11 @@ func run(args []string) int {
 
 	// Resolve color: flag > NO_COLOR env > auto-detect
 	colorEnabled := resolveColor(flagColor)
-	_ = colorEnabled
+	profile := termenv.Ascii
+	if colorEnabled {
+		profile = termenv.ColorProfile()
+	}
+	lipgloss.SetColorProfile(profile)
 
 	// Handle --update before any server interaction
 	if flagUpdate != "" {
@@ -249,20 +257,13 @@ func run(args []string) int {
 // resolveColor returns true if ANSI color output should be used.
 // Priority: --color flag > NO_COLOR env > TTY auto-detect.
 func resolveColor(flagColor string) bool {
-	switch strings.ToLower(flagColor) {
-	case "always", "on", "yes", "1":
-		return true
-	case "never", "off", "no", "0":
-		return false
+	var forceColor *bool
+	if strings.EqualFold(flagColor, "auto") || flagColor == "" {
+		forceColor = nil
+	} else if value, err := commonconfig.ParseBool(flagColor, false); err == nil {
+		forceColor = &value
 	}
-	if os.Getenv("NO_COLOR") != "" {
-		return false
-	}
-	fi, err := os.Stdout.Stat()
-	if err != nil {
-		return false
-	}
-	return (fi.Mode() & os.ModeCharDevice) != 0
+	return output.ColorEnabled(forceColor)
 }
 
 // runUpdateCommand handles --update check/yes and returns an exit code.
@@ -638,7 +639,7 @@ func showHelp() {
 	fmt.Println("  --output FORMAT              Output format: json/table/plain (default: table)")
 	fmt.Println("  --format FORMAT              Alias for --output (legacy)")
 	fmt.Printf("  --lang CODE                  Language: %s (default: en)\n", strings.Join(i18n.SupportedLanguages(), "/"))
-	fmt.Println("  --color always|never|auto    Color output (default: auto)")
+	fmt.Println("  --color auto|on|off          Color output (default: auto)")
 	fmt.Println("  --update check               Check for available updates")
 	fmt.Println("  --update yes                 Download and install the latest update")
 	fmt.Println("  --config NAME                Config file to use (name, name.yml, or absolute path)")

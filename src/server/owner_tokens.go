@@ -1186,7 +1186,8 @@ func (s *Server) handleOwnerTokensPage(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "private, no-store")
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := ownerTokensTemplate.ExecuteTemplate(w, "public.tmpl", page); err != nil {
+	page.LinkedCount = fmt.Sprint(len(page.Linked))
+	if err := executePageTemplate(s, ownerTokensTemplate, w, "public.tmpl", page); err != nil {
 		return
 	}
 }
@@ -1197,6 +1198,7 @@ type ownerTokensPageData struct {
 	HasOwner      bool
 	Primary       *ownerTokenRecord
 	Linked        []*ownerTokenRecord
+	LinkedCount   string
 	RevealedToken string
 	RevealedID    string
 }

@@ -1,4 +1,43 @@
 (function(){
+  function setFormBusy(form,busy){
+    if(!form)return;
+    form.querySelectorAll('button[type="submit"],input[type="submit"]').forEach(function(button){
+      if(busy){
+        if(button.tagName==='INPUT'){
+          if(button.dataset.idleValue===undefined)button.dataset.idleValue=button.value;
+          button.style.minWidth=button.offsetWidth+'px';
+          button.dataset.loadingText=button.dataset.loadingText||document.documentElement.dataset.submitLoading||button.dataset.idleValue;
+          button.value=button.dataset.loadingText;
+        }else{
+          if(button.dataset.idleText===undefined)button.dataset.idleText=button.textContent;
+          button.style.minWidth=button.offsetWidth+'px';
+          button.dataset.loadingText=button.dataset.loadingText||document.documentElement.dataset.submitLoading||button.dataset.idleText;
+          button.textContent=button.dataset.loadingText;
+        }
+        button.setAttribute('aria-busy','true');
+        button.setAttribute('aria-disabled','true');
+      }else{
+        button.removeAttribute('aria-busy');
+        button.removeAttribute('aria-disabled');
+        if(button.tagName==='INPUT'&&button.dataset.idleValue!==undefined)button.value=button.dataset.idleValue;
+        if(button.tagName!=='INPUT'&&button.dataset.idleText!==undefined)button.textContent=button.dataset.idleText;
+        button.style.minWidth='';
+      }
+    });
+    if(busy)form.dataset.submitting='true';else delete form.dataset.submitting;
+  }
+  window.setFormBusy=setFormBusy;
+  document.addEventListener('submit',function(event){
+    var form=event.target;
+    if(form.dataset.submitting){event.preventDefault();event.stopImmediatePropagation();return;}
+    setFormBusy(form,true);
+  },true);
+  window.addEventListener('pageshow',function(event){
+    if(event.persisted)document.querySelectorAll('form[data-submitting]').forEach(function(form){setFormBusy(form,false);});
+  });
+})();
+
+(function(){
   var root=document.documentElement;
   var themes=['dark','light','auto'];
   document.querySelectorAll('.theme-toggle-form').forEach(function(form){
@@ -9,12 +48,15 @@
       form.elements.theme.value=next;
       try{
         var response=await fetch(form.getAttribute('action'),{method:'POST',body:new FormData(form),credentials:'same-origin'});
+        if(response.redirected){window.location.assign(response.url);return;}
         if(!response.ok)throw new Error(String(response.status));
         root.classList.remove.apply(root.classList,themes.map(function(theme){return 'theme-'+theme;}));
         root.classList.add('theme-'+next);
         form.elements.theme.value=themes[(themes.indexOf(next)+1)%themes.length];
       }catch(error){
         form.submit();
+      }finally{
+        window.setFormBusy(form,false);
       }
     });
   });
@@ -147,22 +189,21 @@ document.addEventListener('click',function(event){
   }
 
   function doLookup(q){
-    if(!q.trim()){showError(msg.empty);return;}
+    if(!q.trim()){showError(msg.empty);window.setFormBusy(form,false);return;}
     hideAll();
     if(loading)loading.hidden=false;
-    var btn=form.querySelector('button[type="submit"]');
-    if(btn){btn.disabled=true;}
+    window.setFormBusy(form,true);
     // Build the URL from the page origin so the app works behind a reverse proxy (AI.md PART 16).
     fetch(window.location.origin+apiBase+'/whois/'+encodeURIComponent(q.trim()))
       .then(function(res){return res.json();})
       .then(function(body){
-        if(btn){btn.disabled=false;}
         if(body.ok&&body.data){showResult(body.data);}
         else{showError(body.message||msg.failed);}
       })
       .catch(function(err){
-        if(btn){btn.disabled=false;}
         showError(msg.network+' '+err.message);
+      }).finally(function(){
+        window.setFormBusy(form,false);
       });
   }
 
@@ -219,13 +260,13 @@ document.addEventListener('click',function(event){
   document.querySelectorAll('#cookie-consent form').forEach(function(form) {
     form.addEventListener('submit', function(event) {
       event.preventDefault();
-      var accepted = form.elements.choice.value === 'accept';
-      saveAndApplyConsent({
-        essential: true,
-        preferences: accepted,
-        analytics: accepted,
-        timestamp: Date.now()
-      });
+      fetch(form.action,{method:'POST',body:new FormData(form),credentials:'same-origin'})
+        .then(function(response){
+          if(response.redirected){window.location.assign(response.url);return;}
+        if(!response.ok)throw new Error(String(response.status));
+          var accepted=form.elements.choice.value==='accept';
+          saveAndApplyConsent({essential:true,preferences:accepted,analytics:accepted,timestamp:Date.now()});
+        }).catch(function(){window.setFormBusy(form,false);});
     });
   });
 
@@ -258,14 +299,13 @@ document.addEventListener('click',function(event){
       event.preventDefault();
       var prefInput = document.getElementById('pref-preferences');
       var analyticsInput = document.getElementById('pref-analytics');
-      saveAndApplyConsent({
-        essential: true,
-        preferences: !!(prefInput && prefInput.checked),
-        analytics: !!(analyticsInput && analyticsInput.checked),
-        timestamp: Date.now()
-      });
-      var modal = document.getElementById('cookie-preferences-modal');
-      if (modal) { modal.close(); }
+      fetch(prefsForm.action,{method:'POST',body:new FormData(prefsForm),credentials:'same-origin'})
+        .then(function(response){
+          if(response.redirected){window.location.assign(response.url);return;}
+        if(!response.ok)throw new Error(String(response.status));
+          saveAndApplyConsent({essential:true,preferences:!!(prefInput&&prefInput.checked),analytics:!!(analyticsInput&&analyticsInput.checked),timestamp:Date.now()});
+          var modal=document.getElementById('cookie-preferences-modal');if(modal)modal.close();
+        }).catch(function(){}).finally(function(){window.setFormBusy(prefsForm,false);});
     });
   }
 
@@ -288,7 +328,13 @@ document.addEventListener('click',function(event){
     form.addEventListener('submit', function(event) {
       if (form.elements.choice.value === 'opt-out') {
         event.preventDefault();
-        ccpaDoNotSell();
+        fetch(form.action,{method:'POST',body:new FormData(form),credentials:'same-origin'})
+          .then(function(response){
+            if(response.redirected){window.location.assign(response.url);return;}
+            if(!response.ok)throw new Error(String(response.status));
+            ccpaDoNotSell();
+          })
+          .catch(function(){}).finally(function(){window.setFormBusy(form,false);});
       }
     });
   });
@@ -311,15 +357,12 @@ document.addEventListener('click',function(event){
   document.querySelectorAll('.site-banner .site-banner-dismiss').forEach(function(form) {
     form.addEventListener('submit', function(event) {
       event.preventDefault();
-      var banner = form.closest('.site-banner');
-      if (!banner) return;
-      var match = document.cookie.match(/(?:^|;\s*)dismissed_announcements=([^;]*)/);
-      var ids = match ? decodeURIComponent(match[1]).split(',').filter(Boolean) : [];
-      var id = banner.getAttribute('data-announcement-id');
-      if (id && ids.indexOf(id) === -1) { ids.push(id); }
-      document.cookie = 'dismissed_announcements=' + encodeURIComponent(ids.join(',')) +
-        '; path=/; max-age=31536000; SameSite=Lax';
-      banner.remove();
+      fetch(form.action,{method:'POST',body:new FormData(form),credentials:'same-origin'})
+        .then(function(response){
+          if(response.redirected){window.location.assign(response.url);return;}
+        if(!response.ok)throw new Error(String(response.status));
+          var banner=form.closest('.site-banner');if(banner)banner.remove();
+        }).catch(function(){form.submit();});
     });
   });
 })();
@@ -376,7 +419,7 @@ function showUpdateBanner(registration, onUpdate) {
     var variables=null;
     if(rawVariables){
       try{variables=JSON.parse(rawVariables);}
-      catch(_){response.textContent=form.dataset.invalidJson;return;}
+      catch(_){response.textContent=form.dataset.invalidJson;window.setFormBusy(form,false);return;}
     }
 
     var body={query:document.getElementById('gql-query').value.trim()};
@@ -392,7 +435,8 @@ function showUpdateBanner(registration, onUpdate) {
     fetch(form.dataset.endpoint,{method:'POST',headers:headers,body:JSON.stringify(body)})
       .then(function(result){return result.json();})
       .then(function(data){response.textContent=JSON.stringify(data,null,2);})
-      .catch(function(){response.textContent=form.dataset.networkError;});
+      .catch(function(){response.textContent=form.dataset.networkError;})
+      .finally(function(){window.setFormBusy(form,false);});
   });
 })();
 

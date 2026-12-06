@@ -24,6 +24,7 @@ type projectPageRoute struct {
 var projectPageRegistry = []projectPageRoute{
 	{Method: http.MethodGet, Path: "/"},
 	{Method: http.MethodGet, Path: "/whois"},
+	{Method: http.MethodPost, Path: "/whois"},
 	{Method: http.MethodGet, Path: "/whois/search"},
 }
 

@@ -43,6 +43,7 @@
     "done": "Hecho",
     "new_lookup": "Nueva búsqueda",
     "copied": "¡Copiado!",
+    "form_expired_notice": "Este formulario ha caducado. Envíelo de nuevo.",
     "response_description": "La información solicitada se muestra a continuación."
   },
   "nav": {

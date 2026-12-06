@@ -1,5 +1,5 @@
 {{define "theme_toggle"}}
-<form method="post" action="{{path "/server/preferences"}}" class="theme-toggle-form">
+<form method="post" data-submit-id="true" action="{{path "/server/preferences"}}" class="theme-toggle-form">
   <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
   <input type="hidden" name="action" value="theme_toggle">
   <input type="hidden" name="theme" value="{{nextTheme .Theme}}">

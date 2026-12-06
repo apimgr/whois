@@ -3,6 +3,7 @@ package server
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -75,7 +76,7 @@ func (s *Server) handlePublicWHOISPage(w http.ResponseWriter, r *http.Request) {
 
 	data := homePageData{translatablePageData: s.newPageData(w, r), Name: s.brandName(), APIBase: s.config.APIBasePath()}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := homepageTmpl.ExecuteTemplate(w, "public.tmpl", data); err != nil {
+	if err := executePageTemplate(s, homepageTmpl, w, "public.tmpl", data); err != nil {
 		writeRequestError(w, r, http.StatusInternalServerError)
 	}
 }
@@ -84,6 +85,16 @@ func (s *Server) handlePublicWHOISPage(w http.ResponseWriter, r *http.Request) {
 // Browsers with JS never reach this — the fetch intercepts first.
 // Browsers without JS (and curl with Accept: text/html) do reach it.
 func (s *Server) handleWHOISPage(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodPost {
+		if err := r.ParseForm(); err != nil {
+			SendError(w, ErrBadRequest, "invalid WHOIS form")
+			return
+		}
+		query := strings.TrimSpace(r.FormValue("q"))
+		target := s.withBaseURL(r, "/whois") + "?" + url.Values{"q": []string{query}}.Encode()
+		http.Redirect(w, r, target, http.StatusSeeOther)
+		return
+	}
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 
 	clientType := DetectClientType(r)
@@ -142,7 +153,7 @@ func (s *Server) handleWHOISPage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := whoisPageTmpl.ExecuteTemplate(w, "public.tmpl", data); err != nil {
+	if err := executePageTemplate(s, whoisPageTmpl, w, "public.tmpl", data); err != nil {
 		writeRequestError(w, r, http.StatusInternalServerError)
 	}
 }

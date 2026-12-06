@@ -1,6 +1,6 @@
 {{define "public.tmpl"}}
 <!DOCTYPE html>
-<html lang="{{.Lang}}" dir="{{.Dir}}" class="theme-{{.Theme}}">
+<html lang="{{.Lang}}" dir="{{.Dir}}" class="theme-{{.Theme}}" data-submit-loading="{{t .Lang "common.loading"}}">
 <head><meta name="offline-variant" content="{{.OfflineVariant}}">{{template "head" .}}</head>
 <body>
 <a class="skip-link" href="#main-content">{{t .Lang "nav.skip_to_content"}}</a>
@@ -12,6 +12,7 @@
 <input type="checkbox" id="nav-toggle" class="nav-checkbox" aria-label="{{t .Lang "nav.toggle_navigation"}}">
 {{template "site_header" .}}
 {{template "mobile_navigation" .}}
+{{if .FormExpiredNotice}}<div class="container"><p class="alert alert-warning" role="status">{{t .Lang "common.form_expired_notice"}}</p></div>{{end}}
 {{template "page_content" .}}
 {{template "public_footer" .}}
 <div id="toast-container" class="toast-container" data-js-toast-container data-toast-duration="{{.ToastDuration}}" data-toast-warning-duration="{{.ToastWarningDuration}}" role="region" aria-label="Notifications" aria-live="polite"></div>

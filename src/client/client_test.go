@@ -15,6 +15,7 @@ import (
 	"github.com/apimgr/whois/src/client/config"
 	"github.com/apimgr/whois/src/client/lookup"
 	"github.com/apimgr/whois/src/common/i18n"
+	"golang.org/x/term"
 )
 
 func TestMain(m *testing.M) {
@@ -50,9 +51,11 @@ func clientTestServer(handler http.Handler) *httptest.Server {
 }
 
 func TestResolveColor_Always(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	want := term.IsTerminal(int(os.Stdout.Fd()))
 	for _, v := range []string{"always", "on", "yes", "1"} {
-		if !resolveColor(v) {
-			t.Errorf("resolveColor(%q) = false, want true", v)
+		if got := resolveColor(v); got != want {
+			t.Errorf("resolveColor(%q) = %v, want %v", v, got, want)
 		}
 	}
 }
@@ -285,12 +288,14 @@ func TestVersion_Variable(t *testing.T) {
 
 // Test that the resolveColor auto detection does not panic on unknown platform.
 func TestResolveColor_CaseInsensitive(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	wantEnabled := term.IsTerminal(int(os.Stdout.Fd()))
 	cases := []struct {
 		input string
 		want  bool
 	}{
-		{"ALWAYS", true},
-		{"Always", true},
+		{"YES", wantEnabled},
+		{"Yes", wantEnabled},
 		{"NEVER", false},
 		{"Never", false},
 	}

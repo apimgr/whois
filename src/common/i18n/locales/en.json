@@ -43,6 +43,7 @@
     "done": "Done",
     "new_lookup": "New lookup",
     "copied": "Copied!",
+    "form_expired_notice": "This form expired. Please submit it again.",
     "response_description": "The requested information is shown below."
   },
   "nav": {

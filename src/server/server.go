@@ -1608,6 +1608,7 @@ func (s *Server) setupRoutes() http.Handler {
 
 	// WHOIS lookup form-submission fallback (no-JS browsers, curl, wget)
 	r.Get("/whois", s.handleWHOISPage)
+	r.Post("/whois", s.requireCSRF(s.handleWHOISPage))
 
 	// Owner/registrant search — web and API (public, rate-limited)
 	r.Get("/whois/search", s.handleWHOISOwnerSearch)
@@ -1650,7 +1651,7 @@ func (s *Server) setupRoutes() http.Handler {
 	r.Method(http.MethodGet, "/cli/binaries/*", legacyCLIBinaryHandler)
 
 	// Locale JSON files (PART 30) — served for JS consumers; content from embedded i18n files
-	r.Get("/locales/*", s.handleLocaleJSON)
+	r.Get("/locales/{lang}.json", s.handleLocaleJSON)
 
 	// API — utility (public)
 	s.addAPIRouteWithResponse(r, http.MethodGet, apiBase+"/whois-servers", "listWhoisServers", "List WHOIS servers", "none", true, false, whoisServersAPIResponse{}, http.HandlerFunc(s.handleWhoisServers))
@@ -1695,6 +1696,7 @@ func (s *Server) setupRoutes() http.Handler {
 // Execution order (first → last): recovery → URLNormalize → RequestID → PathSecurity →
 // SecurityHeaders → Language → Allowlist → Blocklist → RateLimit → GeoIP → Auth → Logging → Metrics
 func (s *Server) setupMiddleware(handler http.Handler) http.Handler {
+	handler = s.submitReplayMiddleware(handler)
 	if s.database != nil {
 		next := handler
 		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

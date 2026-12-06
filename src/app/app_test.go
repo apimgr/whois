@@ -636,11 +636,11 @@ func TestRunUpdateSubcmd_PositionalArg(t *testing.T) {
 	_ = code
 }
 
-// TestColorEnabled_Always verifies the "always" flag ignores NO_COLOR and returns true.
+// TestColorEnabled_Always verifies NO_COLOR disables color even with an explicit flag.
 func TestColorEnabled_Always(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
-	if !colorEnabled("always") {
-		t.Error("colorEnabled(always) should return true even when NO_COLOR is set")
+	if colorEnabled("always") {
+		t.Error("colorEnabled(always) should not override NO_COLOR")
 	}
 }
 

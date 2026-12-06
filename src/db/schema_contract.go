@@ -5,6 +5,7 @@ import (
 )
 
 var requiredSchema = map[string][]string{
+	"form_submissions":   {"session_key", "submit_id", "state", "status", "location", "content_type", "response_headers", "response_body", "updated_at"},
 	"server_state":       {"key", "value", "updated_at"},
 	"config":             {"key", "value", "type", "updated_at"},
 	"config_meta":        {"id", "version", "updated_at"},

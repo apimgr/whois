@@ -44,6 +44,15 @@ func openTasksDB(t *testing.T) *sql.DB {
 	if err != nil {
 		t.Fatalf("create api_tokens: %v", err)
 	}
+	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS form_submissions (
+		session_key TEXT NOT NULL,
+		submit_id TEXT NOT NULL,
+		updated_at INTEGER NOT NULL,
+		PRIMARY KEY (session_key, submit_id)
+	)`)
+	if err != nil {
+		t.Fatalf("create form_submissions: %v", err)
+	}
 	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS whois_records (
 		query             TEXT PRIMARY KEY,
 		query_type        TEXT NOT NULL DEFAULT '',

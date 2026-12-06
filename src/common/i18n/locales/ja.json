@@ -43,6 +43,7 @@
     "done": "完了",
     "new_lookup": "新しい検索",
     "copied": "コピーしました",
+    "form_expired_notice": "このフォームの有効期限が切れました。もう一度送信してください。",
     "response_description": "リクエストされた情報を以下に表示します。"
   },
   "nav": {

@@ -1,17 +1,17 @@
-name: caswhois-test
-
 services:
   caswhois:
     image: ghcr.io/apimgr/caswhois:latest
     pull_policy: always
-    container_name: caswhois-test
     restart: "no"
     environment:
       DEBUG: 1
       MODE: dev
       TZ: America/New_York
     ports:
-      - "64581:80"
+      - target: 80
+        published: ${TEST_HOST_PORT:-0}
+        host_ip: 172.17.0.1
+        protocol: tcp
     volumes:
       # CRITICAL: ./volumes/ must resolve to $TEMP_DIR/volumes/, NOT project directory
       # This file MUST be copied to a temp directory before running
@@ -19,9 +19,8 @@ services:
       - './volumes/config:/config'
       - './volumes/data:/data'
     networks:
-      - caswhois-test
+      - caswhois
 
 networks:
-  caswhois-test:
-    name: caswhois-test
+  caswhois:
     external: false

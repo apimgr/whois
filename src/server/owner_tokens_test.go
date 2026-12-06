@@ -122,8 +122,9 @@ func TestOwnerTokenPageUsesCookieAndCSRF(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("page status = %d", response.Code)
 	}
-	if !strings.Contains(response.Body.String(), "Primary token") || !strings.Contains(response.Body.String(), `name="scope"`) || !strings.Contains(response.Body.String(), "csrf_token") {
-		t.Fatal("owner token page omitted primary token controls or CSRF fields")
+	body := response.Body.String()
+	if !strings.Contains(body, "Primary token") || !strings.Contains(body, `name="scope"`) || !strings.Contains(body, "csrf_token") {
+		t.Fatalf("owner token page controls: primary=%t scope=%t csrf=%t body_length=%d", strings.Contains(body, "Primary token"), strings.Contains(body, `name="scope"`), strings.Contains(body, "csrf_token"), len(body))
 	}
 	if strings.Contains(response.Body.String(), raw) {
 		t.Fatal("normal token page load exposed the raw token")

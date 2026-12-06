@@ -818,6 +818,7 @@ type BrandingConfig struct {
 
 // OutputConfig controls decorative terminal output.
 type OutputConfig struct {
+	Color *bool `yaml:"color,omitempty"`
 	Emoji *bool `yaml:"emoji,omitempty"`
 }
 

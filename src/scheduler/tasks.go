@@ -363,6 +363,10 @@ func (s *Scheduler) taskTokenCleanup(ctx context.Context) error {
 	if n > 0 {
 		log.Printf("INFO: token_cleanup: removed %d revoked API tokens", n)
 	}
+	_, err = s.execWrite(ctx, `DELETE FROM form_submissions WHERE updated_at < ?`, time.Now().Add(-24*time.Hour).Unix())
+	if err != nil {
+		return fmt.Errorf("failed to delete expired form submissions: %w", err)
+	}
 	return nil
 }
 

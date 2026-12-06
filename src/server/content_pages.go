@@ -24,9 +24,10 @@ type translatablePageData struct {
 	// Theme is the active theme name (dark/light/auto) read from the theme cookie.
 	// The server renders class="theme-{{.Theme}}" on <html> so the page renders
 	// correctly without JS (AI.md PART 16 Themes — NON-NEGOTIABLE).
-	Theme           string
-	OfflineVariant  string
-	ConsentRequired bool
+	Theme             string
+	OfflineVariant    string
+	ConsentRequired   bool
+	FormExpiredNotice bool
 	// Footer holds the values needed to render the shared application footer
 	// via {{footer .Footer}} (AI.md PART 16 — Footer Customization).
 	Footer FooterData
@@ -79,6 +80,7 @@ func (s *Server) newPageData(w http.ResponseWriter, r *http.Request) translatabl
 		Theme:                themeFromRequest(r),
 		OfflineVariant:       offlineVariant(themeFromRequest(r), lang, getConsentFromRequest(r)),
 		ConsentRequired:      r.URL.Query().Get("consent_required") == "1",
+		FormExpiredNotice:    r.URL.Query().Get("form_expired") == "1",
 		Footer:               s.footerData(lang, r),
 		HeaderHTML:           template.HTML(headerHTML),
 		CSRFToken:            csrfToken,
@@ -88,6 +90,8 @@ func (s *Server) newPageData(w http.ResponseWriter, r *http.Request) translatabl
 		ToastWarningDuration: s.config.Notifications.WebUI.WarningDuration,
 	}
 }
+
+func (d translatablePageData) submitSessionToken() string { return d.CSRFToken }
 
 // footerData builds the FooterData used to render the shared application
 // footer for the given language (AI.md PART 16 — Footer Customization).
@@ -181,7 +185,7 @@ func (s *Server) renderTemplate(tmpl *template.Template, w http.ResponseWriter, 
 		return result + separator + "v=" + url.QueryEscape(Version+"-"+CommitID)
 	}
 	funcs["operatorHTML"] = func(name string) template.HTML { return s.operatorHTML(r, name) }
-	return tmpl.Funcs(funcs).ExecuteTemplate(w, "public.tmpl", data)
+	return executePageTemplate(s, tmpl.Funcs(funcs), w, "public.tmpl", data)
 }
 
 // handleAboutPage serves the about page.

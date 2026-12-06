@@ -40,7 +40,7 @@ func TestTokenViewCookieIsSignedAndOneUse(t *testing.T) {
 	response := httptest.NewRecorder()
 	s.handleOwnerTokensPage(response, request)
 	if !strings.Contains(response.Body.String(), raw) {
-		t.Fatal("valid one-use view cookie did not reveal the token")
+		t.Fatalf("valid one-use view cookie did not reveal the token (page length %d)", response.Body.Len())
 	}
 	cleared := false
 	for _, setCookie := range response.Result().Cookies() {

@@ -19,7 +19,7 @@
       <p id="sync-code" class="copy-value ">{{.PreferencesCode}}</p>
       <button class="copy-btn" type="button" data-copy="{{.PreferencesCode}}" data-copied-label="{{t .Lang "common.copied"}}" aria-label="{{t .Lang "owner_tokens.copy"}}"><span class="copy-icon" aria-hidden="true">&#128203;</span><span class="copy-text" aria-live="polite">{{t .Lang "owner_tokens.copy"}}</span></button>
     </section>
-    <form class="section-card" aria-labelledby="import-heading" method="post" action="{{path "/server/preferences/sync"}}">
+    <form class="section-card" aria-labelledby="import-heading" method="post" data-submit-id="true" action="{{path "/server/preferences/sync"}}">
       <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
       <h2 id="import-heading">{{t .Lang "preferences.import"}}</h2>
       <label for="sync-input">{{t .Lang "preferences.import_code"}}</label>

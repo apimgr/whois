@@ -61,7 +61,7 @@ func render(b Banner, width int, isTerminal, plain bool) string {
 	case !isTerminal || plain:
 		writeLines(false)
 	case width < 40:
-		out.WriteString(b.Micro + "\n")
+		out.WriteString(renderMicro(b.Micro, width))
 	case width < 60:
 		writeLines(false)
 	case width < 80:
@@ -77,6 +77,18 @@ func render(b Banner, width int, isTerminal, plain bool) string {
 		out.WriteString(line + "\n")
 	}
 	return out.String()
+}
+
+func renderMicro(micro string, width int) string {
+	if lipgloss.Width(micro) <= width {
+		return micro + "\n"
+	}
+	separator := strings.LastIndex(micro, " ")
+	if separator <= 0 || separator == len(micro)-1 {
+		return lipgloss.NewStyle().Width(width).Render(micro) + "\n"
+	}
+	name, address := micro[:separator], micro[separator+1:]
+	return name + "\n" + lipgloss.NewStyle().Width(width).Render(address) + "\n"
 }
 
 func renderBox(groups [][]Line, width int) (string, bool) {

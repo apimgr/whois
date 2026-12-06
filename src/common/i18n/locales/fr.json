@@ -43,6 +43,7 @@
     "done": "Terminé",
     "new_lookup": "Nouvelle recherche",
     "copied": "Copié !",
+    "form_expired_notice": "Ce formulaire a expiré. Veuillez le soumettre à nouveau.",
     "response_description": "Les informations demandées sont affichées ci-dessous."
   },
   "nav": {

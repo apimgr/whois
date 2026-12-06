@@ -46,14 +46,14 @@ INCUS_OP_TIMEOUT="${INCUS_OP_TIMEOUT:-60}"
 INCUS_INSTALL_TIMEOUT="${INCUS_INSTALL_TIMEOUT:-900}"
 INCUS_RUN_TIMEOUT="${INCUS_RUN_TIMEOUT:-3600}"
 
-cleanup() {
+__cleanup() {
   local c
   for c in "${CONTAINERS[@]}"; do incus delete "$c" --force 2>/dev/null || true; done
   if [ -n "$BUILD_ROOT" ]; then
     rm -rf -- "$BUILD_ROOT"
   fi
 }
-trap cleanup EXIT INT TERM
+trap __cleanup EXIT INT TERM
 
 TEMP_PARENT="${TMPDIR:-/tmp}/$PROJECT_ORG"
 mkdir -p "$TEMP_PARENT"
@@ -115,13 +115,13 @@ overlay() { healthz | jq -r ".features.$1.$2"; }
 # One set of service helpers per init system; the test steps are identical for both
 if [ "$INIT_MODE" = "systemd" ]; then
     UNIT_FILE="/etc/systemd/system/${INTERNAL_NAME}.service"
-    svc_active()  { systemctl is-active --quiet "$INTERNAL_NAME"; }
-    svc_enabled() { systemctl is-enabled --quiet "$INTERNAL_NAME"; }
+    __svc_active()  { systemctl is-active --quiet "$INTERNAL_NAME"; }
+    __svc_enabled() { systemctl is-enabled --quiet "$INTERNAL_NAME"; }
     svc_pid()     { systemctl show -p MainPID --value "$INTERNAL_NAME"; }
 else
     UNIT_FILE="/etc/init.d/${INTERNAL_NAME}"
-    svc_active()  { rc-service "$INTERNAL_NAME" status 2>&1 | grep -q started; }
-    svc_enabled() { rc-update show default | grep -qw "$INTERNAL_NAME"; }
+    __svc_active()  { rc-service "$INTERNAL_NAME" status 2>&1 | grep -q -- started; }
+    __svc_enabled() { rc-update show default | grep -qw -- "$INTERNAL_NAME"; }
     svc_pid()     { cut -d: -f1 "/var/run/${INTERNAL_ORG}/${INTERNAL_NAME}/${INTERNAL_NAME}.pid"; }
 fi
 svc_identity() {
@@ -133,7 +133,7 @@ svc_identity() {
         printf '%s\n' "$pid"
     fi
 }
-svc_stopped() { ! svc_active; }
+svc_stopped() { ! __svc_active; }
 REMOTE_LIB_EOF
 )
 
@@ -161,14 +161,14 @@ echo "=== [$INIT_MODE] Service install (--service --install also enables and sta
 ${PROJECT_NAME} --service --install
 check "service file installed at ${UNIT_FILE}" test -f "$UNIT_FILE"
 if [ "$INIT_MODE" = "openrc" ]; then
-    check "init script starts with #!/sbin/openrc-run" sh -c "head -1 '$UNIT_FILE' | grep '^#!/sbin/openrc-run' >/dev/null"
+    check "init script starts with #!/sbin/openrc-run" sh -c "head -1 '$UNIT_FILE' | grep -- '^#!/sbin/openrc-run' >/dev/null"
     check "init script is executable" test -x "$UNIT_FILE"
-    check_not "init script is not a SysV script" grep -q 'BEGIN INIT INFO' "$UNIT_FILE"
-    check "OpenRC supervisor uses a PID file separate from the server" grep -Fxq "pidfile=\"/var/run/${INTERNAL_ORG}-${INTERNAL_NAME}.pid\"" "$UNIT_FILE"
-    check "OpenRC prepares the server PID directory" grep -Fq "checkpath -d -m 0755 -o ${INTERNAL_NAME}:${INTERNAL_NAME} /var/run/${INTERNAL_ORG}/${INTERNAL_NAME}" "$UNIT_FILE"
+    check_not "init script is not a SysV script" grep -q -- 'BEGIN INIT INFO' "$UNIT_FILE"
+    check "OpenRC supervisor uses a PID file separate from the server" grep -Fxq -- "pidfile=\"/var/run/${INTERNAL_ORG}-${INTERNAL_NAME}.pid\"" "$UNIT_FILE"
+    check "OpenRC prepares the server PID directory" grep -Fq -- "checkpath -d -m 0755 -o ${INTERNAL_NAME}:${INTERNAL_NAME} /var/run/${INTERNAL_ORG}/${INTERNAL_NAME}" "$UNIT_FILE"
 fi
-check "service enabled at boot" svc_enabled
-check "service active after install" wait_for 30 svc_active
+check "service enabled at boot" __svc_enabled
+check "service active after install" wait_for 30 __svc_active
 check "health endpoint answers after install" wait_for 60 healthz_up
 check "service account exists" getent passwd "$INTERNAL_NAME"
 check "server runs as the service account after the privilege drop" test "$(stat -c %U /proc/$(svc_pid))" = "$INTERNAL_NAME"
@@ -176,7 +176,7 @@ check "server runs as the service account after the privilege drop" test "$(stat
 echo "=== [$INIT_MODE] Service restart ==="
 OLD_PID=$(svc_identity)
 ${PROJECT_NAME} --service restart
-check "service active after restart" wait_for 30 svc_active
+check "service active after restart" wait_for 30 __svc_active
 check "health endpoint answers after restart" wait_for 60 healthz_up
 check "restart replaced the process" test "$(svc_identity)" != "$OLD_PID"
 
@@ -185,7 +185,7 @@ ${PROJECT_NAME} --service stop
 check "service stopped" wait_for 30 svc_stopped
 check_not "health endpoint is down while stopped" curl -q -LSsf --max-time 3 "$(api)"
 ${PROJECT_NAME} --service start
-check "service active after start" wait_for 30 svc_active
+check "service active after start" wait_for 30 __svc_active
 check "health endpoint answers after start" wait_for 60 healthz_up
 
 echo "=== API Endpoint Tests ==="
@@ -246,7 +246,7 @@ echo "=== Binary Rename Tests ==="
 # Binaries show the ACTUAL name in --help/--version (not hardcoded)
 cp /usr/local/bin/${PROJECT_NAME} /tmp/renamed-server
 chmod +x /tmp/renamed-server
-if /tmp/renamed-server --help 2>&1 | grep 'renamed-server' >/dev/null; then pass "Server binary rename works (--help shows actual name)"; else fail "Server --help does not show renamed binary name"; fi
+if /tmp/renamed-server --help 2>&1 | grep -- 'renamed-server' >/dev/null; then pass "Server binary rename works (--help shows actual name)"; else fail "Server --help does not show renamed binary name"; fi
 
 echo "=== Client Tests (if exists) ==="
 if [ -f /usr/local/bin/${PROJECT_NAME}-cli ]; then
@@ -255,7 +255,7 @@ if [ -f /usr/local/bin/${PROJECT_NAME}-cli ]; then
 
     cp /usr/local/bin/${PROJECT_NAME}-cli /tmp/renamed-cli
     chmod +x /tmp/renamed-cli
-    if /tmp/renamed-cli --help 2>&1 | grep 'renamed-cli' >/dev/null; then pass "CLI binary rename works"; else fail "CLI --help does not show renamed binary name"; fi
+    if /tmp/renamed-cli --help 2>&1 | grep -- 'renamed-cli' >/dev/null; then pass "CLI binary rename works"; else fail "CLI --help does not show renamed binary name"; fi
 
     echo '--- CLI Full Functionality Tests ---'
     if [ -n "${OPERATOR_TOKEN:-}" ]; then
@@ -299,7 +299,7 @@ else
         *) fail "Tor is neither starting nor unavailable while not healthy" ;;
     esac
 fi
-if healthz | grep -Eq '/(etc|var|home|config|data)/'; then fail "health response leaks a filesystem path"; else pass "health response carries no filesystem path"; fi
+if healthz | grep -Eq -- '/(etc|var|home|config|data)/'; then fail "health response leaks a filesystem path"; else pass "health response carries no filesystem path"; fi
 
 echo "=== [$INIT_MODE] Tor missing binary (must be disabled, never an error) ==="
 TOR_BINARIES=()
@@ -351,13 +351,13 @@ if [ "$(overlay i2p status)" = "healthy" ]; then
     if [[ "$(overlay i2p hostname)" =~ ^[a-z2-7]{52}\.b32\.i2p$ ]]; then pass "i2p hostname is a .b32.i2p address"; else fail "i2p hostname is not a .b32.i2p address"; fi
     check "features.i2p.running is true" test "$(overlay i2p running)" = "true"
     check "checks.i2p is ok" test "$(healthz | jq -r '.checks.i2p')" = "ok"
-    check "destination key persisted" sh -c "find '${DATA_ROOT}/i2p/site' -type f -size +0 | grep . >/dev/null"
+    check "destination key persisted" sh -c "find '${DATA_ROOT}/i2p/site' -type f -size +0 | grep -- . >/dev/null"
 elif [ "${REQUIRE_OVERLAY:-0}" = "1" ]; then
     fail "I2P did not become healthy within ${I2P_WAIT:-600}s"
 else
     echo "SKIP: I2P did not build tunnels within ${I2P_WAIT:-600}s (no outbound network?). The contract is still checked." >&2
 fi
-if healthz | grep -Eq '/(etc|var|home|config|data)/'; then fail "health response leaks a filesystem path"; else pass "health response carries no filesystem path"; fi
+if healthz | grep -Eq -- '/(etc|var|home|config|data)/'; then fail "health response leaks a filesystem path"; else pass "health response carries no filesystem path"; fi
 
 echo "=== [$INIT_MODE] I2P missing provider (enabled by the drop-in, no i2pd: disabled, never an error) ==="
 I2PD_BIN=$(command -v i2pd)
@@ -381,26 +381,26 @@ REMOTE_MAIN_EOF
 REMOTE_AFTER=$(
   cat <<'REMOTE_AFTER_EOF'
 echo "=== [$INIT_MODE] Boot persistence (container was restarted) ==="
-check "service still enabled after reboot" svc_enabled
-check "service came back after reboot" wait_for 120 svc_active
+check "service still enabled after reboot" __svc_enabled
+check "service came back after reboot" wait_for 120 __svc_active
 check "health endpoint answers after reboot" wait_for 120 healthz_up
 
 echo "=== [$INIT_MODE] Service disable (keeps the service file) ==="
 ${PROJECT_NAME} --service --disable
-check_not "service not enabled after --disable" svc_enabled
+check_not "service not enabled after --disable" __svc_enabled
 check "service not active after --disable" wait_for 30 svc_stopped
 check "service file kept after --disable" test -f "$UNIT_FILE"
 
 echo "=== [$INIT_MODE] Service re-install ==="
 ${PROJECT_NAME} --service --install
-check "service enabled again" svc_enabled
-check "service active again" wait_for 30 svc_active
+check "service enabled again" __svc_enabled
+check "service active again" wait_for 30 __svc_active
 check "health endpoint answers again" wait_for 60 healthz_up
 
 echo "=== [$INIT_MODE] Service uninstall (confirmation prompt answered with y) ==="
 printf 'y\n' | ${PROJECT_NAME} --service --uninstall
 check_not "service file removed" test -e "$UNIT_FILE"
-check_not "service not enabled" svc_enabled
+check_not "service not enabled" __svc_enabled
 check "service not active" wait_for 30 svc_stopped
 check_not "data directory removed" test -d "/var/lib/${INTERNAL_ORG}/${INTERNAL_NAME}"
 
@@ -409,8 +409,8 @@ echo "=== [$INIT_MODE] All tests passed ==="
 REMOTE_AFTER_EOF
 )
 
-# Every exec step has a ceiling: iexec SECONDS CONTAINER COMMAND...
-iexec() {
+# Every exec step has a ceiling: __iexec SECONDS CONTAINER COMMAND...
+__iexec() {
   local secs="$1" container="$2"
   shift 2
   timeout "$secs" incus exec "$container" -- "$@"
@@ -418,7 +418,7 @@ iexec() {
 
 # Run a script inside the container with the init mode and project names
 # Every script fragment is its own argument: printf puts a newline after each one, because $(cat <<EOF) strips the trailing newline of a heredoc
-remote() {
+__remote() {
   local container="$1" init="$2"
   shift 2
   printf '%s\n' "$@" | timeout "$INCUS_RUN_TIMEOUT" incus exec "$container" -- env INIT_MODE="$init" PROJECT_NAME="$PROJECT_NAME" PROJECT_ORG="$PROJECT_ORG" API_VERSION="$API_VERSION" \
@@ -430,10 +430,10 @@ remote() {
 }
 
 # Wait until the container accepts commands, its init system finished booting and the network is up
-wait_boot() {
+__wait_boot() {
   local container="$1" init="$2" state boot_attempt=1
   while [ "$boot_attempt" -le 60 ]; do
-    iexec "$INCUS_OP_TIMEOUT" "$container" true 2>/dev/null && break
+    __iexec "$INCUS_OP_TIMEOUT" "$container" true 2>/dev/null && break
     sleep 1
     boot_attempt=$((boot_attempt + 1))
   done
@@ -441,7 +441,7 @@ wait_boot() {
     # "degraded" is normal in a container; only "starting" means boot is unfinished
     local systemd_attempt=1
     while [ "$systemd_attempt" -le 90 ]; do
-      state=$(iexec "$INCUS_OP_TIMEOUT" "$container" systemctl is-system-running 2>/dev/null || true)
+      state=$(__iexec "$INCUS_OP_TIMEOUT" "$container" systemctl is-system-running 2>/dev/null || true)
       [ -n "$state" ] && [ "$state" != "starting" ] && break
       sleep 1
       systemd_attempt=$((systemd_attempt + 1))
@@ -449,20 +449,20 @@ wait_boot() {
   else
     local openrc_attempt=1
     while [ "$openrc_attempt" -le 60 ]; do
-      iexec "$INCUS_OP_TIMEOUT" "$container" test -d /run/openrc 2>/dev/null && break
+      __iexec "$INCUS_OP_TIMEOUT" "$container" test -d /run/openrc 2>/dev/null && break
       sleep 1
       openrc_attempt=$((openrc_attempt + 1))
     done
   fi
   local route_attempt=1
   while [ "$route_attempt" -le 60 ]; do
-    iexec "$INCUS_OP_TIMEOUT" "$container" sh -c 'ip route | grep "^default" >/dev/null' 2>/dev/null && break
+    __iexec "$INCUS_OP_TIMEOUT" "$container" sh -c 'ip route | grep -- "^default" >/dev/null' 2>/dev/null && break
     sleep 1
     route_attempt=$((route_attempt + 1))
   done
 }
 
-run_mode() {
+__run_mode() {
   local init="$1" image container
   if [ "$init" = "systemd" ]; then image="$INCUS_IMAGE_SYSTEMD"; else image="$INCUS_IMAGE_OPENRC"; fi
   container="${CONTAINER_PREFIX}-${init}"
@@ -470,42 +470,42 @@ run_mode() {
 
   echo "=== [$init] Launching Incus container ($image) ==="
   incus launch "$image" "$container" -c limits.cpu="$INCUS_CPUS" -c limits.memory="$INCUS_MEM" -c limits.cpu.priority="$INCUS_CPU_PRIORITY"
-  wait_boot "$container" "$init"
+  __wait_boot "$container" "$init"
 
   echo "=== [$init] Installing test tools, tor and i2pd ==="
   if [ "$init" = "systemd" ]; then
-    iexec "$INCUS_INSTALL_TIMEOUT" "$container" bash -c 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl jq file tor i2pd' >/dev/null
+    __iexec "$INCUS_INSTALL_TIMEOUT" "$container" bash -c 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl jq file tor i2pd' >/dev/null
     # The distro tor/i2pd services are NOT what is tested: the server runs its own dedicated, isolated instances (PART 31)
-    iexec "$INCUS_OP_TIMEOUT" "$container" systemctl disable --now tor.service tor@default.service i2pd.service 2>/dev/null || true
+    __iexec "$INCUS_OP_TIMEOUT" "$container" systemctl disable --now tor.service tor@default.service i2pd.service 2>/dev/null || true
   else
-    iexec "$INCUS_INSTALL_TIMEOUT" "$container" sh -c 'apk add --no-cache bash curl jq file tor i2pd tzdata ca-certificates' >/dev/null
-    iexec "$INCUS_OP_TIMEOUT" "$container" sh -c 'rc-service tor stop; rc-service i2pd stop; rc-update del tor; rc-update del i2pd' 2>/dev/null || true
+    __iexec "$INCUS_INSTALL_TIMEOUT" "$container" sh -c 'apk add --no-cache bash curl jq file tor i2pd tzdata ca-certificates' >/dev/null
+    __iexec "$INCUS_OP_TIMEOUT" "$container" sh -c 'rc-service tor stop; rc-service i2pd stop; rc-update del tor; rc-update del i2pd' 2>/dev/null || true
   fi
 
   echo "=== [$init] Copying binaries to container ==="
   incus file push "${BIN_DIR}/${PROJECT_NAME}" "$container/usr/local/bin/"
-  iexec "$INCUS_OP_TIMEOUT" "$container" chmod +x "/usr/local/bin/${PROJECT_NAME}"
+  __iexec "$INCUS_OP_TIMEOUT" "$container" chmod +x "/usr/local/bin/${PROJECT_NAME}"
   if [ -f "${BIN_DIR}/${PROJECT_NAME}-cli" ]; then
     incus file push "${BIN_DIR}/${PROJECT_NAME}-cli" "$container/usr/local/bin/"
-    iexec "$INCUS_OP_TIMEOUT" "$container" chmod +x "/usr/local/bin/${PROJECT_NAME}-cli"
+    __iexec "$INCUS_OP_TIMEOUT" "$container" chmod +x "/usr/local/bin/${PROJECT_NAME}-cli"
   fi
 
   echo "=== [$init] Running tests in Incus ==="
-  remote "$container" "$init" "$REMOTE_LIB" "$REMOTE_MAIN"
+  __remote "$container" "$init" "$REMOTE_LIB" "$REMOTE_MAIN"
 
   echo "=== [$init] Restarting the container (boot persistence) ==="
   incus restart "$container"
-  wait_boot "$container" "$init"
-  remote "$container" "$init" "$REMOTE_LIB" "$REMOTE_AFTER"
+  __wait_boot "$container" "$init"
+  __remote "$container" "$init" "$REMOTE_LIB" "$REMOTE_AFTER"
 }
 
 # One container per init system, run one after the other (never in parallel)
-run_mode_list() {
+__run_mode_list() {
   local init
   for init in $MODES; do
-    run_mode "$init"
+    __run_mode "$init"
   done
 }
-run_mode_list
+__run_mode_list
 
 echo "Incus tests completed successfully ($MODES)"

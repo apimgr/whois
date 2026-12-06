@@ -148,7 +148,7 @@ func (s *Server) handlePreferencesPage(w http.ResponseWriter, r *http.Request) {
 		CancelURL: s.BuildURL(r, preferenceRedirectTarget(s, r, r.URL.Query().Get("redirect"), "/"))}
 	data.MorePages = s.registeredPages("preferences")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := preferencesTemplate.ExecuteTemplate(w, "public.tmpl", data); err != nil {
+	if err := executePageTemplate(s, preferencesTemplate, w, "public.tmpl", data); err != nil {
 		return
 	}
 }
@@ -445,7 +445,7 @@ func (s *Server) handlePreferencesSyncPage(w http.ResponseWriter, r *http.Reques
 	data := preferencesPageData{translatablePageData: s.newPageData(w, r), Name: s.brandName(), Theme: theme, Language: lang,
 		PreferencesURL: fullURL, PreferencesCode: code, ConsentRequired: r.URL.Query().Get("consent_required") == "1"}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_ = preferencesSyncTemplate.ExecuteTemplate(w, "public.tmpl", data)
+	_ = executePageTemplate(s, preferencesSyncTemplate, w, "public.tmpl", data)
 }
 
 func (s *Server) handlePreferencesSyncImportPage(w http.ResponseWriter, r *http.Request) {

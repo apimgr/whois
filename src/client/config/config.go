@@ -24,6 +24,7 @@ type CLIConfig struct {
 
 type CLIOutputConfig struct {
 	Format string `yaml:"format,omitempty"`
+	Color  *bool  `yaml:"color,omitempty"`
 	Emoji  *bool  `yaml:"emoji,omitempty"`
 }
 
@@ -95,7 +96,7 @@ func (c CLIConfig) MarshalYAML() (any, error) {
 		Auth: struct {
 			Token string `yaml:"token,omitempty"`
 		}{Token: c.Token},
-		Output: CLIOutputConfig{Format: c.Format, Emoji: c.Output.Emoji},
+		Output: CLIOutputConfig{Format: c.Format, Color: c.Output.Color, Emoji: c.Output.Emoji},
 		Lang:   c.Lang, Update: c.Update, Debug: c.Debug,
 	}, nil
 }

@@ -556,7 +556,8 @@ func respondHTML(w http.ResponseWriter, r *http.Request, status int, data interf
 		Name:    constants.InternalName,
 		Content: fmt.Sprintf("%v", data),
 	}
-	if server := serverFromContext(r.Context()); server != nil {
+	server := serverFromContext(r.Context())
+	if server != nil {
 		pageData := server.newPageData(w, r)
 		pageData.AppName = server.brandName()
 		pageData.CurrentPath = r.URL.Path
@@ -577,7 +578,7 @@ func respondHTML(w http.ResponseWriter, r *http.Request, status int, data interf
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
-	if err := htmlResponseTmpl.ExecuteTemplate(w, "public.tmpl", pd); err != nil {
+	if err := executePageTemplate(server, htmlResponseTmpl, w, "public.tmpl", pd); err != nil {
 		writeRequestError(w, r, http.StatusInternalServerError)
 	}
 }

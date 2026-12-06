@@ -22,7 +22,7 @@
       {{else}}
       <section class="section-card" aria-labelledby="stack-heading">
       <h2 id="stack-heading">{{if .SecurityMode}}{{t .Lang "contact.report_type_security"}}{{else if eq .Type "abuse"}}{{t .Lang "contact.report_type_abuse"}}{{else if eq .Type "dmca"}}{{t .Lang "contact.report_type_dmca"}}{{else}}{{t .Lang "contact.report_type_privacy"}}{{end}}</h2>
-      <form method="post" action="{{path "/server/contact"}}" class="stack">
+      <form method="post"{{if .Review}} data-submit-id="true"{{end}} action="{{path "/server/contact"}}" class="stack">
         <input type="hidden" name="csrf_token" value="{{.CSRFToken}}">
         {{if .Review}}
           <input type="hidden" name="review_token" value="{{.ReviewToken}}">

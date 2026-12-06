@@ -354,7 +354,7 @@ func (s *Server) sendUnifiedHTMLResponse(w http.ResponseWriter, r *http.Request,
 		},
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := whoisPageTmpl.ExecuteTemplate(w, "public.tmpl", data); err != nil {
+	if err := executePageTemplate(s, whoisPageTmpl, w, "public.tmpl", data); err != nil {
 		writeRequestError(w, r, http.StatusInternalServerError)
 	}
 }
