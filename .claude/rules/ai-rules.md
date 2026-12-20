@@ -10,6 +10,8 @@
 - Read AI.md and IDEA.md before project work.
 - Search before adding content and preserve user changes.
 - Complete implementation and verify when the user requests it.
+- Inventory names, aliases, limits, and rule wording across the project before changing a topic; account for every remaining match afterward.
+- Recheck the relevant specification after compaction and before editing.
 
 ## KEY DECISIONS (pre-answered)
 | Question | Answer | Spec Reference |
@@ -24,7 +26,7 @@
 | IDEA.md | Product behavior and intent |
 
 ## QUICK REFERENCE
-Fingerprint AI.md, IDEA.md, SPEC.md and task trackers when read; check their fingerprints and spec-file status before each task and re-read only changed sections. Read scoped requirements, never edit AI.md, and regenerate all 13 summaries whenever AI.md is newer than the rule files.
+Fingerprint AI.md, IDEA.md, SPEC.md and task trackers when read; check their fingerprints and spec-file status before each task and re-read only changed sections. Read scoped requirements, never edit AI.md, and regenerate all 13 summaries whenever AI.md is newer than the rule files. Finish each section before following references.
 
 ---
 For complete details, see AI.md PART 0, 1

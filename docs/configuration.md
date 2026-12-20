@@ -59,7 +59,7 @@ operating system, container mode, or available services.
 
 | YAML path | Settings and purpose |
 |---------|---------------------|
-| `server` (`server.yml`) | `port`, `address`, `mode`, `fqdn`, `daemonize`, `pidfile`, `api_version`, `baseurl`, and `debug`. `port` may contain both HTTP and HTTPS ports; a zero/empty first-run port is selected and persisted. |
+| `server` (`server.yml`) | `port`, `address`, `mode` (`production`, `development`, or `debug`), `fqdn`, `daemonize`, `pidfile`, `api_version`, and `baseurl`. `debug` is a per-run flag controlled by `--debug` or `DEBUG`, not stored in `server.yml`. `port` may contain both HTTP and HTTPS ports; a zero/empty first-run port is selected and persisted. |
 | `server.user`, `server.group`, `server.config_dir`, `server.data_dir`, `server.log_dir`, `server.cache_dir`, `server.backup.dir` (`server.yml`) | Optional service identity and directory overrides. Empty paths use the platform-specific locations; user/group apply to supported bare-host service installs. CLI and environment directory overrides take precedence. Service installation prepares these directories for the service account, and uninstall removes them. |
 | `server.database` | `driver` (`sqlite`, `libsql`, or `turso`), `url`, `token` (credential), and `dir`. A URL selects the remote libsql/Turso connection; otherwise SQLite is used. |
 | `server.cache` | `type` (`none`, `memory`, `valkey`, or `redis`), `url`, `host`, `port`, `username`, `password` (credential), `db`, `tls`, `tls_skip_verify`, `tls_ca`, `tls_cert`, `tls_key`, `pool_size`, `min_idle`, `timeout`, `prefix`, `ttl`. URL takes precedence over individual connection fields. Referenced TLS files are stored in `{config_dir}/ssl/` and are included in backups. |

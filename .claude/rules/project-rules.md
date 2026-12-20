@@ -10,6 +10,7 @@
 - Follow license and attribution rules.
 - Keep project structure and OS-specific paths consistent with the specification.
 - Keep source and documentation within this repository.
+- Keep root runtime data excluded from Docker context without excluding committed `docker/rootfs/` overlays; ignore generated `.ci-tmp/` files.
 
 ## KEY DECISIONS (pre-answered)
 | Question | Answer | Spec Reference |

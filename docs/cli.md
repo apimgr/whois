@@ -11,7 +11,7 @@ The main server binary. All flags are optional; defaults are loaded from `server
 | `-h`, `--help` | — | — | Print help and exit |
 | `-v`, `--version` | — | — | Print local version and, when configured, server version and major-version compatibility warning |
 | `--status` | — | — | Health check; exit 0=healthy, 1=unhealthy |
-| `--mode` | string | `production` | Run mode: `production` or `development` |
+| `--mode` | string | `production` | Run mode: `production`, `development`, or `debug` (`debug` enables debug diagnostics by default) |
 | `--config DIR` | string | OS default | Config directory |
 | `--data DIR` | string | OS default | Data directory |
 | `--log DIR` | string | OS default | Log directory |
@@ -66,7 +66,7 @@ caswhois --maintenance <cmd>
 | `backup [FILENAME]` | Create and verify a backup in the configured backup directory using the configured encryption password; an optional filename must be a basename with the matching archive suffix |
 | `backup test [FILE]` | Verify the selected backup and any present daily/hourly incrementals with their bases; defaults to the newest full backup |
 | `restore [FILE]` | Restore the selected full or incremental archive, or the newest full when omitted; asks for typed confirmation |
-| `mode production\|development` | Change the configured server mode |
+| `mode production\|development\|debug` | Change the configured server mode |
 | `setup` | Reset server configuration to defaults (root only) |
 | `pgp generate\|rotate\|publish\|export\|import\|delete` | Manage the PGP keypair |
 | `secret rotate installation_secret\|encryption_key` | Rotate a generated signing or at-rest encryption secret; requires operator authorization, a reason, and typed confirmation |
@@ -169,7 +169,7 @@ Site:   https://caswhois.apimgr.dev
 | `PORT` | Override the HTTP listener port |
 | `LISTEN` | Override the listener address |
 | `MODE` | Override run mode |
-| `DEBUG` | Enable debug mode when set to `1`, `true`, or `yes` |
+| `DEBUG` | Override the debug flag using `true`/`false`, `yes`/`no`, `1`/`0`, or `on`/`off` |
 | `CONFIG_DIR` | Override config directory |
 | `DATA_DIR` | Override data directory |
 | `CACHE_DIR` | Override cache directory |

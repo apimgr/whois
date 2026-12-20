@@ -12,7 +12,9 @@
 - Use init-only environment variables as first-run seeds; apply documented runtime variables on every start.
 - Validate configuration and use documented defaults.
 - Keep modes and server configuration behavior consistent across loaders.
-- Use `server.i18n.available_languages` for the enabled locale list.
+- Resolve mode in this order: CLI `--mode`, `MODE`, `server.mode`, then `production`.
+- Resolve debug in this order: explicit CLI `--debug`, non-empty `DEBUG` (true or false), debug mode default, then false. Never persist the per-run debug flag in `server.yml`.
+- Use `SafePath` for identifier paths, `SafeResourcePath` for relative files, and `SafeDirPath` for directory overrides.
 
 ## KEY DECISIONS (pre-answered)
 | Question | Answer | Spec Reference |
