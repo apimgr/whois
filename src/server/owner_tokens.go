@@ -325,7 +325,7 @@ func (s *Server) handleRevealLinkedTokenPage(w http.ResponseWriter, r *http.Requ
 		writeRequestError(w, r, http.StatusForbidden)
 		return
 	}
-	record, err := s.getOwnedLinkedToken(r.Context(), primary.OwnerID, chi.URLParam(r, "id"))
+	record, err := s.getOwnedLinkedToken(r.Context(), primary.OwnerID, chi.URLParam(r, "token_id"))
 	if err != nil || record.RevokedAt.Valid {
 		writeRequestError(w, r, http.StatusNotFound)
 		return
@@ -347,7 +347,7 @@ func (s *Server) handleRotateTokenPage(w http.ResponseWriter, r *http.Request) {
 		writeRequestError(w, r, http.StatusForbidden)
 		return
 	}
-	id := chi.URLParam(r, "id")
+	id := chi.URLParam(r, "token_id")
 	if id == "" || id == "primary" {
 		response := httptest.NewRecorder()
 		s.handleRotatePrimaryTokenAPI(response, s.ownerAPIRequest(r, primary, http.MethodPost, "/tokens/primary/rotate", nil))
@@ -397,14 +397,14 @@ func (s *Server) handleUpdateLinkedTokenPage(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	body, _ := json.Marshal(linkedTokenRequest{Name: r.FormValue("name"), Expires: r.FormValue("expires"), ExpiresOn: r.FormValue("expires_on")})
-	request := s.ownerAPIRequest(r, primary, http.MethodPatch, "/tokens/"+chi.URLParam(r, "id"), body)
+	request := s.ownerAPIRequest(r, primary, http.MethodPatch, "/tokens/"+chi.URLParam(r, "token_id"), body)
 	response := httptest.NewRecorder()
 	s.handleUpdateLinkedTokenAPI(response, request)
 	if response.Code != http.StatusOK {
 		writeRequestError(w, r, response.Code)
 		return
 	}
-	http.Redirect(w, r, s.BuildURL(r, "/server/preferences/tokens#token-"+chi.URLParam(r, "id")), http.StatusSeeOther)
+	http.Redirect(w, r, s.BuildURL(r, "/server/preferences/tokens#token-"+chi.URLParam(r, "token_id")), http.StatusSeeOther)
 }
 
 func (s *Server) handleRevokeLinkedTokenPage(w http.ResponseWriter, r *http.Request) {
@@ -413,7 +413,7 @@ func (s *Server) handleRevokeLinkedTokenPage(w http.ResponseWriter, r *http.Requ
 		writeRequestError(w, r, http.StatusForbidden)
 		return
 	}
-	id := chi.URLParam(r, "id")
+	id := chi.URLParam(r, "token_id")
 	response := httptest.NewRecorder()
 	s.handleRevokeLinkedTokenAPI(response, s.ownerAPIRequest(r, primary, http.MethodDelete, "/tokens/"+id, nil))
 	if response.Code != http.StatusOK {
@@ -871,7 +871,7 @@ func (s *Server) handleRevealLinkedTokenAPI(w http.ResponseWriter, r *http.Reque
 	if primary == nil {
 		return
 	}
-	record, err := s.getOwnedLinkedToken(r.Context(), primary.OwnerID, chi.URLParam(r, "id"))
+	record, err := s.getOwnedLinkedToken(r.Context(), primary.OwnerID, chi.URLParam(r, "token_id"))
 	if err != nil || record.RevokedAt.Valid {
 		SendError(w, ErrNotFound, "Token not found")
 		return
@@ -953,7 +953,7 @@ func (s *Server) handleRotateLinkedTokenAPI(w http.ResponseWriter, r *http.Reque
 	if primary == nil {
 		return
 	}
-	record, err := s.getOwnedLinkedToken(r.Context(), primary.OwnerID, chi.URLParam(r, "id"))
+	record, err := s.getOwnedLinkedToken(r.Context(), primary.OwnerID, chi.URLParam(r, "token_id"))
 	if err != nil || record.RevokedAt.Valid {
 		SendError(w, ErrNotFound, "Token not found")
 		return
@@ -966,7 +966,7 @@ func (s *Server) handleUpdateLinkedTokenAPI(w http.ResponseWriter, r *http.Reque
 	if primary == nil {
 		return
 	}
-	record, err := s.getOwnedLinkedToken(r.Context(), primary.OwnerID, chi.URLParam(r, "id"))
+	record, err := s.getOwnedLinkedToken(r.Context(), primary.OwnerID, chi.URLParam(r, "token_id"))
 	if err != nil || record.RevokedAt.Valid {
 		SendError(w, ErrNotFound, "Token not found")
 		return
@@ -1044,7 +1044,7 @@ func (s *Server) handleRevokeLinkedTokenAPI(w http.ResponseWriter, r *http.Reque
 	if primary == nil {
 		return
 	}
-	record, err := s.getOwnedLinkedToken(r.Context(), primary.OwnerID, chi.URLParam(r, "id"))
+	record, err := s.getOwnedLinkedToken(r.Context(), primary.OwnerID, chi.URLParam(r, "token_id"))
 	if err != nil || record.RevokedAt.Valid {
 		SendError(w, ErrNotFound, "Token not found")
 		return

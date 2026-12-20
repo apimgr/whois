@@ -1195,7 +1195,7 @@ type ServerConfig struct {
 	Pages PagesConfig `yaml:"pages"`
 
 	// Debug mode
-	Debug bool `yaml:"debug"`
+	Debug bool `yaml:"-"`
 
 	// ServerToken is the global operator token (AI.md PART 12).
 	// Auto-generated on first run (adm_ + 32 base62 chars); stored in secrets.yml.
@@ -1700,15 +1700,6 @@ func LoadServerConfig(configDir string) (*ServerConfig, error) {
 		}
 	}
 
-	// MODE and DEBUG are every-start runtime overrides (AI.md PART 5/6).
-	if m := os.Getenv("MODE"); m != "" {
-		cfg.Mode = m
-	}
-	// Allow DEBUG env var to set debug mode (AI.md PART 6).
-	if dbg := os.Getenv("DEBUG"); dbg == "1" || dbg == "true" || dbg == "yes" {
-		cfg.Debug = true
-	}
-
 	// Set config dir if not specified
 	if cfg.ConfigDir == "" {
 		cfg.ConfigDir = configDir
@@ -2118,7 +2109,7 @@ func (c *ServerConfig) Validate() error {
 	}
 
 	// Mode validation — warn and default to production; never fail startup (AI.md PART 12).
-	if c.Mode != "" && c.Mode != "production" && c.Mode != "development" {
+	if c.Mode != "" && c.Mode != "production" && c.Mode != "development" && c.Mode != "debug" {
 		log.Printf("WARN: invalid mode %q — defaulting to production", c.Mode)
 		c.Mode = "production"
 	}
@@ -2647,11 +2638,7 @@ func boolPtr(b bool) *bool {
 // Save writes the configuration to server.yml
 // IsDebug returns true when debug mode is active (--debug flag or DEBUG env var).
 func (c *ServerConfig) IsDebug() bool {
-	if c.Debug {
-		return true
-	}
-	dbg := os.Getenv("DEBUG")
-	return dbg == "1" || dbg == "true" || dbg == "yes"
+	return c.Debug
 }
 
 // IsProduction returns true when the server is running in production mode.
@@ -2661,7 +2648,7 @@ func (c *ServerConfig) IsProduction() bool {
 
 // IsDevelopment returns true when the server is running in development mode.
 func (c *ServerConfig) IsDevelopment() bool {
-	return c.Mode == "development" || c.Mode == "dev"
+	return c.Mode == "development" || c.Mode == "dev" || c.Mode == "debug"
 }
 
 // Sanitized returns a copy of the config with sensitive values redacted.

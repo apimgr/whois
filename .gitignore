@@ -138,6 +138,7 @@ volumes/rootfs/
 # docker/rootfs/ is committed (build-time container overlay)
 
 # Temporary files
+.ci-tmp/
 *.swp
 *.swo
 

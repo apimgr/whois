@@ -1157,6 +1157,28 @@ func TestLoadConfig_ModeOverride(t *testing.T) {
 	}
 }
 
+func TestLoadConfig_ModeAndDebugEnvironmentPrecedence(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MODE", "debug")
+	t.Setenv("DEBUG", "false")
+
+	cfg, err := loadConfig(dir, "", "127.0.0.1", "/", 0, false)
+	if err != nil {
+		t.Fatalf("loadConfig() error = %v", err)
+	}
+	if cfg.Mode != "debug" || cfg.Debug {
+		t.Fatalf("loadConfig() mode/debug = %q/%v, want debug/false", cfg.Mode, cfg.Debug)
+	}
+
+	cfg, err = loadConfig(dir, "development", "127.0.0.1", "/", 0, false)
+	if err != nil {
+		t.Fatalf("loadConfig() with CLI mode error = %v", err)
+	}
+	if cfg.Mode != "development" || cfg.Debug {
+		t.Fatalf("CLI mode did not override MODE: mode/debug = %q/%v", cfg.Mode, cfg.Debug)
+	}
+}
+
 // TestLoadConfig_BaseURLOverride verifies that a non-root baseURL is applied.
 func TestLoadConfig_BaseURLOverride(t *testing.T) {
 	dir := t.TempDir()

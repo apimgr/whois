@@ -488,15 +488,15 @@ func handleMaintenance(cmd, configDir, dataDir string) int {
 		fmt.Printf("%s Restore completed successfully\n", okMark())
 
 	case "mode":
-		// --maintenance mode {production|development} — change server mode (requires token or root)
+		// --maintenance mode {production|development|debug} — change server mode (requires token or root)
 		if len(args) < 2 {
-			fmt.Fprintf(os.Stderr, "Error: mode requires a value: production or development\n")
+			fmt.Fprintf(os.Stderr, "Error: mode requires a value: production, development, or debug\n")
 			fmt.Fprintf(os.Stderr, "Usage: --maintenance 'mode production'\n")
 			return 1
 		}
 		newMode := args[1]
-		if newMode != "production" && newMode != "development" {
-			fmt.Fprintf(os.Stderr, "Error: mode must be 'production' or 'development'\n")
+		if newMode != "production" && newMode != "development" && newMode != "debug" {
+			fmt.Fprintf(os.Stderr, "Error: mode must be 'production', 'development', or 'debug'\n")
 			return 1
 		}
 		cfg, err := config.LoadServerConfig(configDir)
@@ -760,7 +760,7 @@ func printMaintenanceHelp() {
 	fmt.Println("  backup [test [FILE]] Create backup, or test an existing backup")
 	fmt.Println("  restore [FILE]     Restore a backup (defaults to newest full; typed confirmation required)")
 	fmt.Println("  update [CMD]       Alias for --update [CMD] (check|yes|branch NAME; default: yes)")
-	fmt.Println("  mode MODE          Change server mode (production|development) — requires root")
+	fmt.Println("  mode MODE          Change server mode (production|development|debug) — requires root")
 	fmt.Println("  setup              Reset server configuration to defaults — requires root or first-run")
 	fmt.Println("  pgp ACTION         Manage the project GPG keypair (security reports / security.txt)")
 	fmt.Println("  secret rotate NAME Rotate installation_secret or encryption_key")

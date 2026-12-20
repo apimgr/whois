@@ -302,7 +302,10 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-
+	if strings.HasSuffix(r.URL.Path, "/server/healthz.txt") {
+		s.renderHealthText(w, response)
+		return
+	}
 	// Content negotiation per AI.md PART 14:
 	// Only serve text/plain when the client explicitly requests it.
 	// Default (no Accept header, or unknown) → JSON.

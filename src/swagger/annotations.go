@@ -32,6 +32,7 @@ type Route struct {
 	Request       any
 	Response      any
 	ResponseData  any
+	ContentType   string
 	Primary       string
 	Message       string
 	Binary        string
@@ -135,7 +136,10 @@ func BuildSpecFromRoutes(baseURL, version, apiBase string, routes []Route) OpenA
 		if status == http.StatusCreated {
 			description = "Resource created"
 		}
-		mediaType := "application/json"
+		mediaType := route.ContentType
+		if mediaType == "" {
+			mediaType = "application/json"
+		}
 		schema := responseSchema(route)
 		if route.Binary != "" {
 			mediaType = route.Binary

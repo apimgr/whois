@@ -3,12 +3,22 @@
 .gitignore
 .gitattributes
 
+# CI/CD
+.github/
+.gitea/
+.forgejo/
+.gitlab-ci.yml
+Jenkinsfile
+
 # Build artifacts
 binaries/
 releases/
 
-# Runtime data
-rootfs/
+# Root-level runtime data
+/rootfs/
+
+# Generated CI working files
+.ci-tmp/
 
 # Documentation
 docs/
@@ -37,8 +47,3 @@ tests/
 *~
 .DS_Store
 Thumbs.db
-
-# CI/CD
-.github/
-.gitea/
-Jenkinsfile

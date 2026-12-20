@@ -1969,8 +1969,8 @@ func TestNormalizePath(t *testing.T) {
 		{"/admin/", "admin"},
 		{"api//v1", "api/v1"},
 		{"api/./v1", "api/v1"},
-		// After Clean, ".." collapses; normalizePath strips them
-		{"foo/../bar", "bar"},
+		// Traversal is rejected before path cleaning.
+		{"foo/../bar", ""},
 	}
 
 	for _, tc := range cases {
@@ -2018,14 +2018,19 @@ func TestSafeFilePath(t *testing.T) {
 			wantErr:  true,
 		},
 		{
-			name:     "empty path normalizes to base",
+			name:     "empty path rejected",
 			userPath: "",
+			wantErr:  true,
+		},
+		{
+			name:     "uppercase filename is preserved",
+			userPath: "DATA",
 			wantErr:  false,
 		},
 		{
-			name:     "invalid characters in path",
-			userPath: "DATA",
-			wantErr:  true,
+			name:     "filename punctuation is preserved",
+			userPath: "Report_2024.pdf",
+			wantErr:  false,
 		},
 	}
 
@@ -2044,6 +2049,66 @@ func TestSafeFilePath(t *testing.T) {
 				if got != absBase && !strings.HasPrefix(got, absBase+string(filepath.Separator)) {
 					t.Errorf("SafeFilePath result %q escapes base %q", got, absBase)
 				}
+			}
+		})
+	}
+}
+
+func TestSafeResourcePath(t *testing.T) {
+	cases := []struct {
+		input   string
+		want    string
+		wantErr bool
+	}{
+		{input: "static/css/main.css", want: "static/css/main.css"},
+		{input: "robots.txt", want: "robots.txt"},
+		{input: "Report_2024.pdf", want: "Report_2024.pdf"},
+		{input: "reports..pdf", want: "reports..pdf"},
+		{input: "../secret", wantErr: true},
+		{input: "folder/../secret", wantErr: true},
+		{input: ".hidden", wantErr: true},
+		{input: "", wantErr: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.input, func(t *testing.T) {
+			got, err := SafeResourcePath(tc.input)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("SafeResourcePath(%q) = %q, want error", tc.input, got)
+				}
+				return
+			}
+			if err != nil || got != tc.want {
+				t.Fatalf("SafeResourcePath(%q) = %q, %v, want %q", tc.input, got, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestSafeDirPath(t *testing.T) {
+	tests := []struct {
+		name    string
+		input   string
+		want    string
+		wantErr bool
+	}{
+		{name: "absolute path", input: "/var/lib/app", want: "/var/lib/app"},
+		{name: "relative path", input: "data/./files", want: filepath.Clean("data/files")},
+		{name: "traversal", input: "data/../secret", wantErr: true},
+		{name: "control character", input: "data\nfiles", wantErr: true},
+		{name: "empty", input: "", wantErr: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := SafeDirPath(tc.input)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("SafeDirPath(%q) = %q, want error", tc.input, got)
+				}
+				return
+			}
+			if err != nil || got != tc.want {
+				t.Fatalf("SafeDirPath(%q) = %q, %v, want %q", tc.input, got, err, tc.want)
 			}
 		})
 	}

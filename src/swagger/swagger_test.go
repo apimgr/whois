@@ -29,6 +29,19 @@ func TestBuildSpecFromRoutesDescribesBinaryResponses(t *testing.T) {
 	}
 }
 
+func TestBuildSpecFromRoutesUsesPlainTextResponseType(t *testing.T) {
+	route := Route{Method: http.MethodGet, Path: "/api/v1/server/healthz.txt", OperationID: "getHealthText", Summary: "Health check as plain text", Auth: "none", Listed: true, Response: "", ContentType: "text/plain"}
+	spec := BuildSpecFromRoutes("https://whois.example.test", "test", "/api/v1", []Route{route})
+	response := spec.Paths[route.Path].Get.Responses["200"]
+	plainText, exists := response.Content["text/plain"]
+	if !exists || plainText.Schema.Type != "string" || plainText.Schema.Format != "" {
+		t.Fatalf("plain text response = %+v, want a text/plain string schema", response.Content)
+	}
+	if _, exists := response.Content["application/json"]; exists {
+		t.Fatal("plain text response is incorrectly described as a JSON envelope")
+	}
+}
+
 func TestRuntimeSpecUsesMountedRouteAuthentication(t *testing.T) {
 	for _, test := range []struct {
 		name       string

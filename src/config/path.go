@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 var (
@@ -21,23 +22,24 @@ var (
 // normalizePath cleans a path for safe use
 // - Strips leading/trailing slashes
 // - Collapses multiple slashes (// → /)
-// - Removes path traversal (.., .)
+// - Rejects path traversal (..)
 // - Returns empty string for invalid input
 func normalizePath(input string) string {
 	if input == "" {
 		return ""
 	}
 
-	// Use path.Clean to handle .., ., and //
+	for _, segment := range strings.Split(input, "/") {
+		if segment == ".." {
+			return ""
+		}
+	}
+
+	// Use path.Clean to collapse repeated separators and dot segments.
 	cleaned := path.Clean(input)
 
 	// Strip leading/trailing slashes
 	cleaned = strings.Trim(cleaned, "/")
-
-	// Reject if still contains .. after cleaning (shouldn't happen, but be safe)
-	if strings.Contains(cleaned, "..") {
-		return ""
-	}
 
 	return cleaned
 }
@@ -50,11 +52,11 @@ func validatePathSegment(segment string) error {
 	if len(segment) > 64 {
 		return ErrPathTooLong
 	}
-	if !validPathSegment.MatchString(segment) {
-		return ErrInvalidPath
-	}
 	if segment == "." || segment == ".." {
 		return ErrPathTraversal
+	}
+	if !validPathSegment.MatchString(segment) {
+		return ErrInvalidPath
 	}
 	return nil
 }
@@ -96,11 +98,54 @@ func SafePath(input string) (string, error) {
 	return normalizePath(input), nil
 }
 
+var validFileSegment = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+// SafeResourcePath validates a relative file or resource path without changing
+// its case or filename punctuation.
+func SafeResourcePath(input string) (string, error) {
+	if len(input) > 2048 || strings.Contains(input, "\\") {
+		return "", ErrPathTraversal
+	}
+	var segments []string
+	for _, segment := range strings.Split(strings.Trim(input, "/"), "/") {
+		if segment == "" {
+			continue
+		}
+		if len(segment) > 255 || !validFileSegment.MatchString(segment) {
+			return "", ErrInvalidPath
+		}
+		segments = append(segments, segment)
+	}
+	if len(segments) == 0 {
+		return "", ErrInvalidPath
+	}
+	return strings.Join(segments, "/"), nil
+}
+
+// SafeDirPath validates a filesystem directory override and preserves absolute
+// paths. Relative paths remain relative to the caller's working directory.
+func SafeDirPath(input string) (string, error) {
+	if input == "" {
+		return "", fmt.Errorf("empty path")
+	}
+	for _, char := range input {
+		if unicode.IsControl(char) {
+			return "", ErrInvalidPath
+		}
+	}
+	for _, segment := range strings.Split(filepath.ToSlash(input), "/") {
+		if segment == ".." {
+			return "", ErrPathTraversal
+		}
+	}
+	return filepath.Clean(input), nil
+}
+
 // SafeFilePath validates that a user-supplied relative path stays within baseDir.
-// It runs SafePath on userPath, joins with baseDir, resolves both to absolute paths,
+// It runs SafeResourcePath on userPath, joins with baseDir, resolves both to absolute paths,
 // and rejects any result that escapes baseDir (path traversal guard).
 func SafeFilePath(baseDir, userPath string) (string, error) {
-	safe, err := SafePath(userPath)
+	safe, err := SafeResourcePath(userPath)
 	if err != nil {
 		return "", err
 	}

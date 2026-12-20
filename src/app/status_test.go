@@ -563,6 +563,26 @@ func TestHandleMaintenance_Mode_Development(t *testing.T) {
 	}
 }
 
+func TestHandleMaintenance_Mode_Debug(t *testing.T) {
+	dir := t.TempDir()
+	yaml := "server:\n  port: 64402\n  mode: production\n"
+	if err := os.WriteFile(filepath.Join(dir, "server.yml"), []byte(yaml), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	code := handleMaintenance("mode debug", dir, dir)
+	if code != 0 {
+		t.Fatalf("handleMaintenance(mode debug) = %d, want 0", code)
+	}
+	updated, err := os.ReadFile(filepath.Join(dir, "server.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(updated), "mode: debug") {
+		t.Errorf("server.yml mode = %q, want debug", updated)
+	}
+}
+
 // TestHandleMaintenance_Restore_MissingFile verifies that restoring a non-existent
 // file returns exit code 1 (handleMaintenance now returns int, not calls os.Exit).
 func TestHandleMaintenance_Restore_MissingFile(t *testing.T) {

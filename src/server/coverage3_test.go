@@ -90,6 +90,26 @@ func TestRegisterDebugRoutesEnabled(t *testing.T) {
 	}
 }
 
+func TestDebugPprofSymbolSupportsGetAndPost(t *testing.T) {
+	s := newTestServer(t)
+	s.config.Debug = true
+	router := chi.NewRouter()
+	s.registerDebugRoutes(router)
+
+	methods := make(map[string]bool)
+	if err := chi.Walk(router, func(method, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		if route == "/debug/pprof/symbol" {
+			methods[method] = true
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !methods[http.MethodGet] || !methods[http.MethodPost] {
+		t.Fatalf("/debug/pprof/symbol methods = %v, want GET and POST", methods)
+	}
+}
+
 // --- static_embed.go: staticFileServer ---
 
 // TestStaticFileServerNotFound verifies the static file server returns 404 for

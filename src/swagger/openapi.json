@@ -2609,6 +2609,24 @@
         }
       }
     },
+    "/api/v1/server/healthz.txt": {
+      "get": {
+        "summary": "Health check as plain text",
+        "operationId": "getHealthText",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/server/help": {
       "get": {
         "summary": "Server help",
@@ -3321,13 +3339,13 @@
         ]
       }
     },
-    "/api/v1/server/preferences/tokens/{id}": {
+    "/api/v1/server/preferences/tokens/{token_id}": {
       "patch": {
         "summary": "Update a linked token",
         "operationId": "updateLinkedToken",
         "parameters": [
           {
-            "name": "id",
+            "name": "token_id",
             "in": "path",
             "required": true,
             "schema": {
@@ -3379,7 +3397,7 @@
         "operationId": "revokeLinkedToken",
         "parameters": [
           {
-            "name": "id",
+            "name": "token_id",
             "in": "path",
             "required": true,
             "schema": {
@@ -3427,13 +3445,13 @@
         ]
       }
     },
-    "/api/v1/server/preferences/tokens/{id}/reveal": {
+    "/api/v1/server/preferences/tokens/{token_id}/reveal": {
       "post": {
         "summary": "Reveal a linked token",
         "operationId": "revealLinkedToken",
         "parameters": [
           {
-            "name": "id",
+            "name": "token_id",
             "in": "path",
             "required": true,
             "schema": {
@@ -3481,13 +3499,13 @@
         ]
       }
     },
-    "/api/v1/server/preferences/tokens/{id}/rotate": {
+    "/api/v1/server/preferences/tokens/{token_id}/rotate": {
       "post": {
         "summary": "Rotate a linked token",
         "operationId": "rotateLinkedToken",
         "parameters": [
           {
-            "name": "id",
+            "name": "token_id",
             "in": "path",
             "required": true,
             "schema": {

@@ -8,6 +8,7 @@ import (
 func resetMode() {
 	currentMode = Production
 	debugEnabled = false
+	debugExplicit = false
 }
 
 func TestAppModeString(t *testing.T) {
@@ -17,6 +18,7 @@ func TestAppModeString(t *testing.T) {
 	}{
 		{Production, "production"},
 		{Development, "development"},
+		{Debug, "debug"},
 		{AppMode(99), "production"},
 	}
 	for _, tc := range cases {
@@ -53,8 +55,8 @@ func TestSetAppModeDebugAlias(t *testing.T) {
 	defer resetMode()
 
 	SetAppMode("debug")
-	if !IsAppModeDev() {
-		t.Error("SetAppMode(\"debug\") did not switch to development mode")
+	if GetCurrentAppMode() != Debug || !IsAppModeDev() {
+		t.Error("SetAppMode(\"debug\") did not preserve the debug application mode")
 	}
 	if !IsDebugEnabled() {
 		t.Error("SetAppMode(\"debug\") did not enable debug")
@@ -126,11 +128,23 @@ func TestFromEnvDebugOverridesAlias(t *testing.T) {
 	_ = os.Setenv("DEBUG", "false")
 	FromEnv()
 
-	if !IsAppModeDev() {
-		t.Error("FromEnv() with MODE=debug did not set development mode")
+	if GetCurrentAppMode() != Debug || !IsAppModeDev() {
+		t.Error("FromEnv() with MODE=debug did not set debug mode")
 	}
 	if IsDebugEnabled() {
 		t.Error("FromEnv() with explicit DEBUG=false did not override the debug alias")
+	}
+}
+
+func TestFromEnvInvalidDebugKeepsModeDefault(t *testing.T) {
+	defer resetMode()
+	t.Setenv("MODE", "debug")
+	t.Setenv("DEBUG", "invalid")
+
+	FromEnv()
+
+	if GetCurrentAppMode() != Debug || !IsDebugEnabled() {
+		t.Error("invalid DEBUG value should leave the debug mode default enabled")
 	}
 }
 
@@ -145,5 +159,27 @@ func TestFromEnvNoVars(t *testing.T) {
 
 	if !IsAppModeDev() || !IsDebugEnabled() {
 		t.Error("FromEnv() with no env vars set should leave mode/debug unchanged")
+	}
+}
+
+func TestModeAndDebugPrecedence(t *testing.T) {
+	defer resetMode()
+
+	SetAppMode("debug")
+	if !IsDebugEnabled() {
+		t.Fatal("debug mode did not default the debug flag on")
+	}
+	SetDebugEnabled(false)
+	SetAppMode("debug")
+	if IsDebugEnabled() {
+		t.Fatal("an explicit debug setting was overridden by the mode default")
+	}
+	if got := GetAppModeString(); got != "debug" {
+		t.Fatalf("GetAppModeString() = %q, want debug", got)
+	}
+
+	ConfigureAppMode("development", true)
+	if GetCurrentAppMode() != Development || !IsDebugEnabled() {
+		t.Fatal("ConfigureAppMode did not apply the resolved mode and debug flag")
 	}
 }

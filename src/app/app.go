@@ -171,7 +171,7 @@ func runCLIContext(ctx context.Context, args []string) int {
 	fs.BoolVar(&showVersion, "version", false, "Show version information")
 	fs.BoolVar(&showVersion, "v", false, "Show version information")
 	fs.BoolVar(&showStatus, "status", false, "Show server status and health")
-	fs.StringVar(&mode, "mode", "", "Application mode (production|development)")
+	fs.StringVar(&mode, "mode", "", "Application mode (production|development|debug)")
 	fs.StringVar(&configDir, "config", "", "Config directory")
 	fs.StringVar(&dataDir, "data", "", "Data directory")
 	fs.StringVar(&cacheDir, "cache", "", "Cache directory")
@@ -196,6 +196,26 @@ func runCLIContext(ctx context.Context, args []string) int {
 	if err := fs.Parse(args); err != nil {
 		fmt.Fprintf(os.Stderr, "Run '%s --help' for usage.\n", binaryName)
 		return 2
+	}
+	for _, dirOverride := range []struct {
+		name  string
+		value *string
+	}{
+		{name: "--config", value: &configDir},
+		{name: "--data", value: &dataDir},
+		{name: "--cache", value: &cacheDir},
+		{name: "--log", value: &logDir},
+		{name: "--backup", value: &backupDir},
+	} {
+		if *dirOverride.value == "" {
+			continue
+		}
+		safe, err := config.SafeDirPath(*dirOverride.value)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: invalid %s path: %v\n", dirOverride.name, err)
+			return 2
+		}
+		*dirOverride.value = safe
 	}
 	cliOutputLanguage = langFlag
 	if cliOutputLanguage == "" {
@@ -316,11 +336,16 @@ func runCLIContext(ctx context.Context, args []string) int {
 		}
 	})
 
-	// Apply mode/debug from environment first, then let the resolved config
-	// (CLI flags > server.yml) win — AI.md PART 6 precedence.
-	appmode.FromEnv()
-	appmode.SetAppMode(cfg.Mode)
-	appmode.SetDebugEnabled(cfg.IsDebug())
+	debugFlagSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "debug" {
+			debugFlagSet = true
+		}
+	})
+	if debugFlagSet {
+		cfg.Debug = debug
+	}
+	appmode.ConfigureAppMode(cfg.Mode, cfg.IsDebug())
 
 	// Apply directory overrides from CLI flags (AI.md PART 8).
 	if dataDir != "" {
@@ -1535,7 +1560,7 @@ func printHelp(binaryName string) {
 	fmt.Printf("      --shell completions [SHELL]   Print shell completions\n")
 	fmt.Printf("      --shell init [SHELL]          Print shell init command\n\n")
 	fmt.Printf("Server Configuration:\n")
-	fmt.Printf("      --mode MODE                   Application mode (production|development)\n")
+	fmt.Printf("      --mode MODE                   Application mode (production|development|debug)\n")
 	fmt.Printf("      --config DIR                  Config directory\n")
 	fmt.Printf("      --data DIR                    Data directory\n")
 	fmt.Printf("      --cache DIR                   Cache directory\n")
@@ -1851,14 +1876,26 @@ func loadConfigWithPortSpec(configDir, mode, address, baseURL, portSpec string, 
 		cfg.Address = envListen
 	}
 
-	// Override with CLI flags (highest priority per AI.md PART 5 precedence).
-	if mode != "" {
-		cfg.Mode = mode
+	resolvedMode := cfg.Mode
+	if envMode := strings.TrimSpace(os.Getenv("MODE")); envMode != "" {
+		if normalized, ok := appmode.NormalizeAppMode(envMode); ok {
+			resolvedMode = normalized
+		} else {
+			log.Printf("WARN: invalid MODE value %q; using the configured mode", envMode)
+		}
 	}
-
-	// Invalid mode values fall back safely instead of preventing startup.
-	if cfg.Mode != "" && cfg.Mode != "production" && cfg.Mode != "development" {
-		log.Printf("WARN: invalid mode %q — defaulting to production", cfg.Mode)
+	if mode != "" {
+		if normalized, ok := appmode.NormalizeAppMode(mode); ok {
+			resolvedMode = normalized
+		} else {
+			log.Printf("WARN: invalid --mode value %q; defaulting to production", mode)
+			resolvedMode = "production"
+		}
+	}
+	if normalized, ok := appmode.NormalizeAppMode(resolvedMode); ok {
+		cfg.Mode = normalized
+	} else {
+		log.Printf("WARN: invalid configured mode %q — defaulting to production", resolvedMode)
 		cfg.Mode = "production"
 	}
 
@@ -1872,9 +1909,18 @@ func loadConfigWithPortSpec(configDir, mode, address, baseURL, portSpec string, 
 		}
 		cfg.Port, cfg.HTTPPort, cfg.HTTPSPort = p, h, s
 	}
-	if debug {
-		cfg.Debug = true
+	debugEnabled := cfg.Mode == "debug"
+	if value, set := os.LookupEnv("DEBUG"); set && value != "" {
+		if parsed, parseErr := config.ParseBool(value, debugEnabled); parseErr == nil {
+			debugEnabled = parsed
+		} else {
+			log.Printf("WARN: invalid DEBUG value; using the mode default")
+		}
 	}
+	if debug {
+		debugEnabled = true
+	}
+	cfg.Debug = debugEnabled
 	if baseURL != "" && baseURL != "/" {
 		cfg.BaseURL = baseURL
 	}

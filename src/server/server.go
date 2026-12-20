@@ -1468,6 +1468,7 @@ func (s *Server) setupRoutes() http.Handler {
 	// Health check endpoints (PART 13)
 	r.Get("/server/healthz", s.handleHealth)
 	s.addAPIRouteModel(r, swagger.Route{Method: http.MethodGet, Path: apiBase + "/server/healthz", OperationID: "getHealth", Summary: "Health check", Auth: "none", Listed: true, Response: HealthResponse{}, Handler: http.HandlerFunc(s.handleHealth)})
+	s.addAPIRouteModel(r, swagger.Route{Method: http.MethodGet, Path: apiBase + "/server/healthz.txt", OperationID: "getHealthText", Summary: "Health check as plain text", Auth: "none", Listed: true, Response: "", ContentType: "text/plain", Handler: http.HandlerFunc(s.handleHealth)})
 	// Unversioned API alias — always enabled, machine-friendly versionless probing (AI.md PART 13/14)
 	s.addAPIRoute(r, http.MethodGet, "/api/healthz", "getHealthAlias", "Unversioned health check", "none", false, false, http.HandlerFunc(s.handleHealth))
 	// Root alias for load-balancer probes — only when server.healthz.root.enabled: true
@@ -1544,10 +1545,10 @@ func (s *Server) setupRoutes() http.Handler {
 	r.Method(http.MethodPost, "/server/preferences/token/rotate", s.refreshOwnerCookie(s.strictRateLimit(s.requireCSRF(s.handleRotateTokenPage))))
 	r.Method(http.MethodPost, "/server/preferences/token/revoke", s.refreshOwnerCookie(s.strictRateLimit(s.requireCSRF(s.handleRevokePrimaryTokenPage))))
 	r.Method(http.MethodPost, "/server/preferences/tokens", s.refreshOwnerCookie(s.requireCSRF(s.handleCreateLinkedTokenPage)))
-	r.Method(http.MethodPost, "/server/preferences/tokens/{id}/reveal", s.refreshOwnerCookie(s.strictRateLimit(s.requireCSRF(s.handleRevealLinkedTokenPage))))
-	r.Method(http.MethodPost, "/server/preferences/tokens/{id}/rotate", s.refreshOwnerCookie(s.strictRateLimit(s.requireCSRF(s.handleRotateTokenPage))))
-	r.Method(http.MethodPost, "/server/preferences/tokens/{id}/update", s.refreshOwnerCookie(s.requireCSRF(s.handleUpdateLinkedTokenPage)))
-	r.Method(http.MethodPost, "/server/preferences/tokens/{id}/revoke", s.refreshOwnerCookie(s.requireCSRF(s.handleRevokeLinkedTokenPage)))
+	r.Method(http.MethodPost, "/server/preferences/tokens/{token_id}/reveal", s.refreshOwnerCookie(s.strictRateLimit(s.requireCSRF(s.handleRevealLinkedTokenPage))))
+	r.Method(http.MethodPost, "/server/preferences/tokens/{token_id}/rotate", s.refreshOwnerCookie(s.strictRateLimit(s.requireCSRF(s.handleRotateTokenPage))))
+	r.Method(http.MethodPost, "/server/preferences/tokens/{token_id}/update", s.refreshOwnerCookie(s.requireCSRF(s.handleUpdateLinkedTokenPage)))
+	r.Method(http.MethodPost, "/server/preferences/tokens/{token_id}/revoke", s.refreshOwnerCookie(s.requireCSRF(s.handleRevokeLinkedTokenPage)))
 	r.Method(http.MethodPost, "/server/preferences/token/forget", s.refreshOwnerCookie(s.requireCSRF(s.handleForgetOwnerTokenPage)))
 	s.addAPIRoute(r, http.MethodGet, apiBase+"/server/preferences/tokens", "listOwnerTokens", "List owner tokens", "owner", true, false, http.HandlerFunc(s.handleListOwnerTokensAPI))
 	s.addAPIRouteStatus(r, http.MethodPost, apiBase+"/server/preferences/tokens/primary", "issuePrimaryToken", "Issue the primary token", "none", true, false, http.StatusCreated, s.strictRateLimit(s.handleIssuePrimaryTokenAPI))
@@ -1555,10 +1556,10 @@ func (s *Server) setupRoutes() http.Handler {
 	s.addAPIRoute(r, http.MethodPost, apiBase+"/server/preferences/tokens/primary/rotate", "rotatePrimaryToken", "Rotate the primary token", "owner", true, false, s.strictRateLimit(s.handleRotatePrimaryTokenAPI))
 	s.addAPIRoute(r, http.MethodDelete, apiBase+"/server/preferences/tokens/primary", "revokePrimaryToken", "Revoke the primary token", "owner", true, false, s.strictRateLimit(s.handleRevokePrimaryTokenAPI))
 	s.addAPIRouteStatus(r, http.MethodPost, apiBase+"/server/preferences/tokens", "createLinkedToken", "Create a linked token", "owner", true, false, http.StatusCreated, http.HandlerFunc(s.handleCreateLinkedTokenAPI))
-	s.addAPIRoute(r, http.MethodPost, apiBase+"/server/preferences/tokens/{id}/reveal", "revealLinkedToken", "Reveal a linked token", "owner", true, false, s.strictRateLimit(s.handleRevealLinkedTokenAPI))
-	s.addAPIRoute(r, http.MethodPost, apiBase+"/server/preferences/tokens/{id}/rotate", "rotateLinkedToken", "Rotate a linked token", "owner", true, false, s.strictRateLimit(s.handleRotateLinkedTokenAPI))
-	s.addAPIRoute(r, http.MethodPatch, apiBase+"/server/preferences/tokens/{id}", "updateLinkedToken", "Update a linked token", "owner", true, false, http.HandlerFunc(s.handleUpdateLinkedTokenAPI))
-	s.addAPIRoute(r, http.MethodDelete, apiBase+"/server/preferences/tokens/{id}", "revokeLinkedToken", "Revoke a linked token", "owner", true, false, http.HandlerFunc(s.handleRevokeLinkedTokenAPI))
+	s.addAPIRoute(r, http.MethodPost, apiBase+"/server/preferences/tokens/{token_id}/reveal", "revealLinkedToken", "Reveal a linked token", "owner", true, false, s.strictRateLimit(s.handleRevealLinkedTokenAPI))
+	s.addAPIRoute(r, http.MethodPost, apiBase+"/server/preferences/tokens/{token_id}/rotate", "rotateLinkedToken", "Rotate a linked token", "owner", true, false, s.strictRateLimit(s.handleRotateLinkedTokenAPI))
+	s.addAPIRoute(r, http.MethodPatch, apiBase+"/server/preferences/tokens/{token_id}", "updateLinkedToken", "Update a linked token", "owner", true, false, http.HandlerFunc(s.handleUpdateLinkedTokenAPI))
+	s.addAPIRoute(r, http.MethodDelete, apiBase+"/server/preferences/tokens/{token_id}", "revokeLinkedToken", "Revoke a linked token", "owner", true, false, http.HandlerFunc(s.handleRevokeLinkedTokenAPI))
 	r.Get("/server/help", s.handleHelpPage)
 	s.addAPIRouteWithResponse(r, http.MethodGet, apiBase+"/server/help", "getHelp", "Server help", "none", true, false, helpAPIResponse{}, http.HandlerFunc(s.handleHelpAPI))
 	r.Get("/server/help/mcp", s.handleMCPHelpPage)
@@ -1693,8 +1694,8 @@ func (s *Server) setupRoutes() http.Handler {
 // setupMiddleware configures the middleware chain per AI.md PART 5.
 // The last handler applied is the outermost wrapper and therefore runs FIRST on each request.
 // Recovery wraps the complete chain; request context is attached before it runs.
-// Execution order (first → last): recovery → URLNormalize → RequestID → PathSecurity →
-// SecurityHeaders → Language → Allowlist → Blocklist → RateLimit → GeoIP → Auth → Logging → Metrics
+// Execution order (first → last): RequestID → Logging → recovery → URLNormalize → PathSecurity →
+// SecurityHeaders → Language → Allowlist → Blocklist → RateLimit → GeoIP → Auth → Metrics
 func (s *Server) setupMiddleware(handler http.Handler) http.Handler {
 	handler = s.submitReplayMiddleware(handler)
 	if s.database != nil {
@@ -1719,8 +1720,6 @@ func (s *Server) setupMiddleware(handler http.Handler) http.Handler {
 		// Innermost (applied first) — outermost layer after Logging; sees every request after auth.
 		handler = s.metrics.HTTPMiddleware(handler)
 	}
-	// 10. Logging — records every request; last layer to execute on ingress.
-	handler = s.LoggingMiddleware(handler)
 	// 9. Authentication — annotates context with bearer-token status.
 	handler = AuthMiddleware(handler)
 	// 8. GeoIP country block/allow enforcement.
@@ -1738,13 +1737,16 @@ func (s *Server) setupMiddleware(handler http.Handler) http.Handler {
 	handler = securityHeadersMiddleware(s.config.FQDN, s.config.APIVersion, s.config.TLS.Enabled, s.config.Debug, s.config.TrustedProxies.Additional, s.config.Tracking.Type, s.config.Web.Headers.NEL)(handler)
 	// 3. CORS headers for API paths — handles OPTIONS preflight before route handlers.
 	handler = CORSMiddleware(s.config.Cors, s.config.TrustedProxies.Additional)(handler)
-	// 2. Path traversal check and normalization.
+	// 4. Path traversal check before security headers, authentication, and routing.
 	handler = PathSecurityMiddleware(handler)
-	// 1b. Request ID assignment — before PathSecurity so the ID is always set.
-	handler = RequestIDMiddleware(handler)
-	// 1. URL normalization — outermost, runs first on every request.
+	// 3. URL normalization follows request ID assignment and request logging.
 	handler = URLNormalizeMiddleware(handler)
-	return withServerContext(s, s.recoveryMiddleware(handler))
+	handler = s.recoveryMiddleware(handler)
+	// 2. Logging wraps recovery, normalization, and path checks so early responses are logged.
+	handler = s.LoggingMiddleware(handler)
+	// 1. Request ID is outermost so every response and log entry has one.
+	handler = RequestIDMiddleware(handler)
+	return withServerContext(s, handler)
 }
 
 // handleWHOIS handles WHOIS lookup requests.

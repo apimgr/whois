@@ -158,6 +158,11 @@ caswhois --daemon --mode production
 caswhois --status
 ```
 
+The server supports `production`, `development`, and `debug` modes. Mode
+precedence is `--mode`, `MODE`, `server.mode`, then `production`; `--debug` or
+a non-empty `DEBUG` value explicitly overrides the debug setting. `debug` mode
+enables debug diagnostics unless `--debug=false` or `DEBUG=false` is set.
+
 ---
 
 ## Client
