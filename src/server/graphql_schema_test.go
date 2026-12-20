@@ -96,6 +96,10 @@ func TestGraphQLExcludesStatefulAndDocumentReads(t *testing.T) {
 	if publicGraphQLRoute(health) {
 		t.Fatal("health aliases must collapse into the single health field")
 	}
+	healthText := swagger.Route{Method: "GET", Path: "/api/v1/server/healthz.txt", Auth: "none", Listed: true}
+	if publicGraphQLRoute(healthText) {
+		t.Fatal("plain-text health endpoint must not become a JSON GraphQL field")
+	}
 	schemaSDL := GraphQLSchemaSDL()
 	queryStart := strings.Index(schemaSDL, "type Query {\n")
 	if queryStart < 0 {

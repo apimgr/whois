@@ -427,7 +427,7 @@ func graphQLInputType(schema swagger.Schema) (string, bool) {
 }
 
 func publicGraphQLRoute(route swagger.Route) bool {
-	return route.Method == http.MethodGet && route.Auth == "none" && route.Listed && !route.Internal && route.Binary == "" && (route.SuccessStatus < http.StatusMultipleChoices || route.SuccessStatus >= http.StatusBadRequest) && !strings.Contains(route.Path, "/preferences") && !strings.HasSuffix(route.Path, "/server/contact") && !strings.HasSuffix(route.Path, "/healthz")
+	return route.Method == http.MethodGet && route.Auth == "none" && route.Listed && !route.Internal && route.Binary == "" && (route.SuccessStatus < http.StatusMultipleChoices || route.SuccessStatus >= http.StatusBadRequest) && !strings.Contains(route.Path, "/preferences") && !strings.HasSuffix(route.Path, "/server/contact") && !strings.HasSuffix(route.Path, "/healthz") && !strings.HasSuffix(route.Path, "/server/healthz.txt")
 }
 
 func graphQLFieldName(operationID string) string {
