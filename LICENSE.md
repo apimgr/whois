@@ -40,9 +40,15 @@ This software includes the following third-party libraries:
 | github.com/ProtonMail/go-crypto | v1.4.1 | BSD-3-Clause | 2019 ProtonTech AG |
 | github.com/redis/go-redis/v9 | v9.21.0 | BSD-2-Clause | 2013 The github.com/redis/go-redis Authors |
 | github.com/tursodatabase/libsql-client-go | v0.0.0-20260528064733-9d5d30a29a60 | MIT | Turso Technology Inc. |
-| golang.org/x/crypto | v0.53.0 | BSD-3-Clause | 2009 The Go Authors |
-| golang.org/x/sys | v0.46.0 | BSD-3-Clause | 2009 The Go Authors |
-| golang.org/x/term | v0.44.0 | BSD-3-Clause | 2009 The Go Authors |
+| github.com/google/uuid | v1.6.0 | BSD-3-Clause | 2009, 2014 Google Inc. |
+| github.com/microcosm-cc/bluemonday | v1.0.27 | BSD-3-Clause | 2014 David Kitchen |
+| github.com/muesli/termenv | v0.16.0 | MIT | 2019 Christian Muehlhaeuser |
+| github.com/pires/go-proxyproto | v0.15.0 | Apache-2.0 | 2016 Paulo Pires |
+| golang.org/x/crypto | v0.60.0 | BSD-3-Clause | 2009 The Go Authors |
+| golang.org/x/net | v0.64.0 | BSD-3-Clause | 2009 The Go Authors |
+| golang.org/x/sys | v0.50.0 | BSD-3-Clause | 2009 The Go Authors |
+| golang.org/x/term | v0.48.0 | BSD-3-Clause | 2009 The Go Authors |
+| golang.org/x/text | v0.44.0 | BSD-3-Clause | 2009 The Go Authors |
 | gopkg.in/yaml.v3 | v3.0.1 | MIT/Apache-2.0 | 2006-2011 Kirill Simonov |
 | modernc.org/sqlite | v1.51.0 | MIT/BSD | 2017 The modernc.org Authors |
 | swagger-ui-dist | v5.33.2 | Apache-2.0 | 2020-2021 SmartBear Software Inc. |
