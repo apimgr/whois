@@ -19,7 +19,7 @@ Follows [Semantic Versioning](https://semver.org/) and [Keep a Changelog](https:
   storage, researcher status links, operator review, and acknowledgments.
 - Optional Tor hidden service and I2P eepsite support with persistent service
   identities and health reporting.
-- SQLite and remote libsql/Turso storage, in-memory or Valkey/Redis caching,
+- SQLite, libSQL/Turso, PostgreSQL, MySQL/MariaDB, and MSSQL storage, in-memory or Valkey/Redis caching,
   buffered request counters, and scheduled maintenance tasks.
 - Configurable backups and restore, generated-secret rotation, self-update,
   GeoIP controls, Prometheus metrics, and email notifications.

@@ -92,7 +92,7 @@ Field-level parsing rules and RDAP-to-WHOIS mappings are implementation details 
 - This service does NOT register or modify domain records
 - No user accounts or login sessions; API access uses bearer tokens. Required theme, consent, and owner-token cookies are limited to their documented purposes.
 - No admin web UI — all configuration via server.yml only
-- No PostgreSQL or MySQL — SQLite/libsql only
+- SQLite is the default database; libSQL, PostgreSQL, MySQL/MariaDB, and MSSQL are supported remote database drivers
 - No external cron — built-in scheduler only
 - This service is NOT a registrar API; it is a read-only lookup proxy
 
@@ -139,7 +139,7 @@ Field-level parsing rules and RDAP-to-WHOIS mappings are implementation details 
 
 ### Data model & sensitivity
 
-**Tables (SQLite/libsql — see AI.md PART 10):**
+**Tables (SQLite and remote database drivers — see AI.md PART 10):**
 
 - **config**: key, value (JSON-encoded), type, updated_at — KV store for runtime-readable config; no mutation via API
 - **config_meta**: id (single-row), version (auto-incremented on any config change), updated_at

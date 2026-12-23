@@ -58,7 +58,7 @@ HTTP input is treated as untrusted. Lookup strings and batch entries are validat
 
 ## Data and logging
 
-Successful lookup records are stored in the local SQLite/libsql dataset. Audit logs may contain client IP addresses; raw operator tokens and submitted secrets must not be logged. Protect the configuration, secret, database, log, and backup directories with operating-system permissions appropriate to the service account.
+Successful lookup records are stored in the configured SQLite or remote database. Audit logs may contain client IP addresses; raw operator tokens and submitted secrets must not be logged. Protect the configuration, secret, database, log, and backup directories with operating-system permissions appropriate to the service account.
 
 ## Transport security
 

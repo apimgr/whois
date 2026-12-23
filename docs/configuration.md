@@ -62,7 +62,7 @@ operating system, container mode, or available services.
 |---------|---------------------|
 | `server` (`server.yml`) | `port`, `address`, `mode` (`production`, `development`, or `debug`), `fqdn`, `daemonize`, `pidfile`, `api_version`, and `baseurl`. `debug` is a per-run flag controlled by `--debug` or `DEBUG`, not stored in `server.yml`. `port` may contain both HTTP and HTTPS ports; a zero/empty first-run port is selected and persisted. |
 | `server.user`, `server.group`, `config.dir`, `data.dir`, `log.dir`, `cache.dir`, `backup.dir` (`server.yml`) | Optional service identity and directory overrides. Empty paths use the platform-specific locations; user/group apply to supported bare-host service installs. CLI and environment directory overrides take precedence. Service installation prepares these directories for the service account, and uninstall removes them. |
-| `db` | `driver` (`sqlite`, `libsql`, or `turso`), `url`, `token` (credential), and `dir`. A URL selects the remote libsql/Turso connection; otherwise SQLite is used. |
+| `db` | `driver` (`sqlite`, `libsql`/`turso`, `postgres`/`pgsql`/`postgresql`, `mysql`/`mariadb`, or `mssql`), `url`, `host`, `port`, `name`, `username`, `password` (credential), `sslmode`, `ssl_ca`, `ssl_cert`, `ssl_key`, `token` (credential), and `dir`. A URL selects the driver; otherwise SQLite is used unless remote fields are configured. |
 | `cache` | `type` (`none`, `memory`, `valkey`, or `redis`), `url`, `host`, `port`, `username`, `password` (credential), `db`, `tls`, `tls_skip_verify`, `tls_ca`, `tls_cert`, `tls_key`, `pool_size`, `min_idle`, `timeout`, `prefix`, `ttl`. URL takes precedence over individual connection fields. Referenced TLS files are stored in `{config_dir}/ssl/` and are included in backups. |
 | `ssl` | `enabled`, `domain`, `email`, `challenge` (`http-01`, `tls-alpn-01`, or `dns-01`), `min_version`, `staging`, and `dns_provider`. `letsencrypt.dns_credentials` holds ACME DNS provider credentials. |
 | `proxy` | `additional`: trusted IP addresses, CIDRs, or DNS names allowed to supply forwarded client/protocol headers. |
@@ -130,7 +130,7 @@ through `server.yml` or a drop-in as a one-time handoff; startup moves it to
 | Section | Purpose |
 |---------|---------|
 | `server` | Listener, paths, API version, branding, and operator contacts |
-| `db` | SQLite or remote libsql connection |
+| `db` | SQLite or remote libSQL, PostgreSQL, MySQL/MariaDB, or MSSQL connection |
 | `cache` | In-memory cache or configured Valkey/Redis backend |
 | `limit` | Always-on read, write, health, strict-action, failed-authentication, and global burst limits; only the thresholds are configurable |
 | `geoip` | GeoIP database location and enabled datasets |
@@ -165,7 +165,7 @@ Use `contact.security.email` for the optional security-reporting email address. 
 
 ## Database
 
-SQLite is the default local database. Remote libsql/Turso is also supported. PostgreSQL and MySQL are not supported. Schema creation and additive updates run automatically at startup.
+SQLite is the default local database. Remote libSQL/Turso, PostgreSQL, MySQL/MariaDB, and MSSQL are supported. Configure `db.url` with a driver URL or native connection string, or configure `db.driver`, `db.host`, `db.port`, `db.name`, `db.username`, `db.password`, and `db.sslmode` separately. `DATABASE_URL` and `DB_*` are first-run inputs; saved settings take precedence on later starts. Passwords and tokens are stored in `secrets.yml`. TLS CA and client certificate files use paths under `config_dir/ssl`. Schema creation and additive updates run automatically at startup. Remote tables and indexes use the `srv_` prefix.
 
 ## Secrets and backups
 

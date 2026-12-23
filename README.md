@@ -246,8 +246,12 @@ server:
     ttl: 1h
 ```
 
-Caching backends: `memory` (default), `redis`, or `valkey`. Database drivers: `sqlite`
-(default), `libsql`, or `turso`. PostgreSQL and MySQL are not supported.
+Caching backends: `memory` (default), `redis`, or `valkey`. Database drivers:
+`sqlite` (default), `libsql`/`turso`, PostgreSQL, MySQL/MariaDB, and MSSQL. Remote
+database tables and indexes use the `srv_` prefix. Configure a full connection
+string with `db.url`, or use `db.driver`, `db.host`, `db.port`, `db.name`,
+`db.username`, `db.password`, and TLS fields. `DATABASE_URL` and `DB_*` seed
+these settings on first run; credentials are stored in `secrets.yml`.
 
 ---
 
