@@ -40,12 +40,13 @@ built-in defaults when there is no prior version). Unknown keys in modeled
 sections are warned about and skipped. Safe settings can be hot reloaded;
 listener, database, TLS, daemon, PID-file, and Tor settings require a restart.
 
-Any setting can be stored in `server.yml` or a `server.d/` drop-in. Drop-ins
+Settings can be stored in `server.yml` or a `server.d/` drop-in. Drop-ins
 override the base file key by key; maps merge recursively and lists replace
 whole lists. Existing `yaml.d/` directories are renamed to `server.d/` once
 when possible. If both directories exist, `server.d/` wins and `yaml.d/` is
-ignored with a warning. The server never creates drop-ins or moves settings
-between files. Credentials found outside `secrets.yml` are migrated there.
+ignored with a warning. The server preserves each setting in its source file;
+operator-set credentials are moved to `secrets.yml` after a byte-for-byte
+backup of the source.
 
 ## Main settings
 
@@ -80,13 +81,13 @@ When TSIG key and secret are set without an algorithm, RFC 2136 uses
 
 | YAML path | Settings and purpose |
 |---------|---------------------|
-| `security` (`security.yml`) | `reports.retention_days`; `encryption_key` and `encryption_key_version` are credentials/state stored in `secrets.yml`, not in a configuration file. |
-| `branding` (`branding.yml`) | `title`, `tagline`, `description`, `theme`, `accent_color`, `logo`, `favicon`; `content.header`; `content.about`, `.privacy`, `.terms`, `.footer` each accept `format` and `body`. `web.ui.theme` and `web.ui.accent` are the shared UI overrides. |
-| `seo` (`branding.yml`) | `keywords`, `author`, `og_image`, `twitter_handle`, `title_separator`, `meta_tags`, `canonical`, `noindex`; `sitemap.max_urls` (default 50,000) and `sitemap.include_images` control sitemap splitting and primary-image entries. |
-| `page` (`pages.yml`) | `help.content` and `help.mcp`; `contact.enabled`, `contact.captcha`, `contact.antispam.*`, `contact.captcha_site_key`, `contact.success_message`. About, privacy, and terms page content belongs to `branding.content`. `captcha_secret_key` is a credential stored in `secrets.yml`. Antispam fields are `honeypot`, `min_fill_seconds`, `max_age_seconds`, `per_ip`, `per_email`, `global`, `window`, `max_links`, `reject_markup`, `blocked_words`, and `blocked_email_domains`. |
-| `contact` (`contact.yml`) | `admin`, `security`, `abuse`, and `general` each have `email` and `webhooks`; webhook destinations are `telegram`, `discord`, `slack`, `mattermost`, `pushover`, `gotify`, and `generic`. `dpo.name` and `dpo.email` supply the public DPO page. Contact destinations and webhook URLs are private configuration. |
-| `privacy` (`privacy.yml`) | `data.sold`, `data.stored_on_server`, `data.sharing[]` (`condition`, `when`, `data`); `retention.period`, `retention.export_available`, `retention.deletion_available`; `consent.show_until_acknowledged`, `default_enabled`, `message`, `message_if_sold`, `policy.text`, `policy.url`, `buttons.decline`, `buttons.accept`, `position`, `show_preferences`, `preferences_text`; `cookies.essential`, `.preferences`, `.analytics` each have `enabled` and `description`, and analytics also has `description_suffix_not_sold` and `description_suffix_sold`; `third_party.services[]` has `name`, `purpose`, `data_sent`, and `policy_url`. Built-in privacy statements are project content, not config. `compliance.enabled` is stored in the privacy area and requires encrypted backups. |
-| `tracking` (`privacy.yml`) | `type` (`umami`, `simple`, `cloudflare`, or empty), `id`, and `url` configure optional site analytics. |
+| `security` (`server.yml` or a drop-in) | `reports.retention_days`; `encryption_key` and `encryption_key_version` are credentials/state stored in `secrets.yml`, not in a configuration file. |
+| `branding` (`server.yml` or a drop-in) | `title`, `tagline`, `description`, `theme`, `accent_color`, `logo`, `favicon`; `content.header`; `content.about`, `.privacy`, `.terms`, `.footer` each accept `format` and `body`. `web.ui.theme` and `web.ui.accent` are the shared UI overrides. |
+| `seo` (`server.yml` or a drop-in) | `keywords`, `author`, `og_image`, `twitter_handle`, `title_separator`, `meta_tags`, `canonical`, `noindex`; `sitemap.max_urls` (default 50,000) and `sitemap.include_images` control sitemap splitting and primary-image entries. |
+| `page` (`server.yml` or a drop-in) | `help.content` and `help.mcp`; `contact.enabled`, `contact.captcha`, `contact.antispam.*`, `contact.captcha_site_key`, `contact.success_message`. About, privacy, and terms page content belongs to `branding.content`. `captcha_secret_key` is a credential stored in `secrets.yml`. Antispam fields are `honeypot`, `min_fill_seconds`, `max_age_seconds`, `per_ip`, `per_email`, `global`, `window`, `max_links`, `reject_markup`, `blocked_words`, and `blocked_email_domains`. |
+| `contact` (`server.yml` or a drop-in) | `admin`, `security`, `abuse`, and `general` each have `email` and `webhooks`; webhook destinations are `telegram`, `discord`, `slack`, `mattermost`, `pushover`, `gotify`, and `generic`. `dpo.name` and `dpo.email` supply the public DPO page. Contact destinations and webhook URLs are private configuration. |
+| `privacy` (`server.yml` or a drop-in) | `data.sold`, `data.stored_on_server`, `data.sharing[]` (`condition`, `when`, `data`); `retention.period`, `retention.export_available`, `retention.deletion_available`; `consent.show_until_acknowledged`, `default_enabled`, `message`, `message_if_sold`, `policy.text`, `policy.url`, `buttons.decline`, `buttons.accept`, `position`, `show_preferences`, `preferences_text`; `cookies.essential`, `.preferences`, `.analytics` each have `enabled` and `description`, and analytics also has `description_suffix_not_sold` and `description_suffix_sold`; `third_party.services[]` has `name`, `purpose`, `data_sent`, and `policy_url`. Built-in privacy statements are project content, not config. `compliance.enabled` is stored in the privacy area and requires encrypted backups. |
+| `tracking` (`server.yml` or a drop-in) | `type` (`umami`, `simple`, `cloudflare`, or empty), `id`, and `url` configure optional site analytics. |
 | `web.headers.nel` (`web.yml`) | `enabled`, `max_age_seconds`, `include_subdomains`, and `sample_rate` configure Network Error Logging response headers. Defaults are enabled, 2,592,000 seconds, include subdomains, and sample rate `1.0`; reporting headers are emitted only when `server.fqdn` is set. |
 | `web.robots` (`web.yml`) | `allow[]` and `deny[]` generate the public crawler rules. Sitemap generation uses the same rules after excluding non-public and API routes. |
 | `web.csrf` (`web.yml`) | `enabled`, `token_length`, `cookie_name`, `header_name`, `secure` (`auto`, `true`, or `false`), and `exempt_paths`. CSRF is enabled by default for browser forms. |
@@ -98,17 +99,17 @@ When TSIG key and secret are set without an algorithm, RFC 2136 uses
 | `web.footer` (`web.yml`) | `custom_html`: empty uses the standard footer, whitespace disables the optional branding row, and non-empty content is sanitized before rendering. |
 | `web.announcements` (`web.yml`) | `enabled` and `messages[]`; each message has `id`, `type`, `title`, `message`, `start`, `end`, and `dismissible`. Times are ISO 8601; an empty bound is unbounded. |
 | `limit` (`server.yml` or a drop-in) | `read`, `write`, `health`, `strict`, and `auth_failures` each have `requests` and `window`; `global_burst` sets the per-client aggregate ceiling. Limits are always active. |
-| `token` (`security.yml`) | `max_linked`, `cookie_max_age`, and `idle_purge_days` set owner-token limits and lifecycle. |
+| `token` (`server.yml` or a drop-in) | `max_linked`, `cookie_max_age`, and `idle_purge_days` set owner-token limits and lifecycle. |
 | `geoip` (`server.yml` or a drop-in) | `deny_countries`, `allow_countries`, `unknown_behavior`, `tor_behavior`, `content_restrictions`, and `presets` configure GeoIP policy. Database availability and location are managed by the service. |
 | `limit` (`server.yml` or a drop-in) | `max_body_size`, `max_active_requests`, `read_timeout`, `write_timeout`, and `idle_timeout` set request and connection limits alongside the endpoint rate classes above. |
 | `reverse_whois` (`server.yml` or a drop-in) | `provider` (`securitytrails`, `whoxy`, `viewdns`, or empty; default empty), `api_key` (credential, stored in `secrets.yml`), and `max_results` (default `100`). Local records are searched before an optional provider; this section is project-specific and defined in IDEA.md. |
 | `metrics` (`server.yml` or a drop-in) | `enabled`, `root.enabled`, `allow_unauthenticated`, per-service `prometheus.token` and `grafana.token`, and `loki.*` configure metrics and Loki. The Prometheus, Grafana, and Loki pull tokens are generated into `secrets.yml`; Loki push credentials are operator-set secrets. Authentication is required by default. |
 | `log` (`server.yml` or a drop-in) | `level`, `access.type`, `access.file`, `access.custom`, `rotate`, `keep`, `compress`, and per-kind log settings. Log kinds use `type` and `file`; Loki delivery is configured under `metrics.loki`, and syslog under `log.syslog`. Credentials are stored in `secrets.yml`. |
 | `notify` (`server.yml` or a drop-in) | `webui.position`, `.duration`, and `.warning_duration` configure toast behavior. Email settings use `smtp_host`, `smtp_port`, `smtp_username`, `smtp_password`, `smtp_tls`, `from_name`, and `from_email`; `smtp_password` is stored in `secrets.yml`. Notification event switches use the canonical `notify.email.events_*` keys. |
-| `scheduler` (`maintenance.yml`) | `timezone`, `catch_up_window`, `max_retries`, `retry_delay`, `backoff`, and `tasks.<task-id>`. Task overrides have `schedule`, `timeout`, `enabled`, `retry_on_fail`, `retry_delay`, `verify`, `retention`, and `restart_on_fail`; persisted task state may take precedence after first run. |
-| `cli.binary_download` (`maintenance.yml`) | Top-level `cli.binary_download.dir` selects the operator-provisioned CLI release directory (default `{data_dir}/cli`); `require_auth` optionally requires the operator bearer token. Top-level `update.cli_min_version` can require a minimum CLI version. |
+| `scheduler` (`server.yml` or a drop-in) | `timezone`, `catch_up_window`, `max_retries`, `retry_delay`, `backoff`, and `tasks.<task-id>`. Each task override has only `enabled`, `schedule`, `retry_on_fail`, `retry_delay`, and `timeout`. |
+| `cli.binary_download` (`server.yml` or a drop-in) | Top-level `cli.binary_download.dir` selects the operator-provisioned CLI release directory (default `{data_dir}/cli`); `require_auth` optionally requires the operator bearer token. Top-level `update.cli_min_version` can require a minimum CLI version. |
 | `backup` (`server.yml` or a drop-in) | `dir` and `retention.max_backups`, `keep_weekly`, `keep_monthly`, `keep_yearly`, `max_total_size`. The size cap accepts a percentage or absolute size and overrides count limits. Set the separate archive password at `backup.encryption.password` in `secrets.yml`; it is encrypted at rest. |
-| `maintenance` (`maintenance.yml`) | `self_healing.retry_interval`, `.max_attempts`; `cleanup.disk_threshold`, `.log_retention_days`, `.backup_keep_count`; `notify.on_enter`, `.on_exit`. Self-healing is always enabled; a zero attempt cap means retry indefinitely. |
+| `maintenance` (`server.yml` or a drop-in) | `self_healing.retry_interval`, `.max_attempts`; `cleanup.disk_threshold`, `.log_retention_days`, `.backup_keep_count`; `notify.on_enter`, `.on_exit`. Self-healing is always enabled; a zero attempt cap means retry indefinitely. |
 | `update` (`server.yml` or a drop-in) | `branch` (`stable`, `beta`, or `devel`); `daily`, `rolling`, `dev`, and `development` are accepted aliases for `devel`. Also configures `auto_install`, `defer_days` (0–365), and `cli_min_version`. Automatic installation is off by default. |
 | `tor` (`tor.yml`) | `binary`, `expose`, `use_network`, `allow_user_preference`, `max_circuits`, `startup_timeout`, `circuit_timeout`, `bootstrap_timeout`, `safe_logging`, `max_streams_per_circuit`, `close_circuit_on_stream_limit`, `bandwidth_rate`, `bandwidth_burst`, `max_monthly_bandwidth`, `num_intro_points`, `virtual_port`, and `contact_email`. The onion address is runtime state from Tor's `HiddenServiceDir` hostname file; it is not a setting to place in `server.yml`. |
 | `i2p` (`i2p.yml`) | `enabled`, `expose`, `binary`, `sam_address`, `virtual_port`, `inbound_length`, `outbound_length`, `inbound_quantity`, `outbound_quantity`, `signature_type`, and `bootstrap_timeout`. I2P is opt-in outside application containers. |
@@ -118,8 +119,9 @@ When TSIG key and secret are set without an algorithm, RFC 2136 uses
 The operator token is `server.token`. Database/cache/SMTP credentials,
 reverse-WHOIS keys, DNS provider credentials, CAPTCHA secret, and the encryption
 key are stored here when configured. The file is mode `0600`; do not include
-its values in logs, screenshots, or source control. `server.yml` and drop-ins
-must not be used to store credentials.
+its values in logs, screenshots, or source control. A credential may be supplied
+through `server.yml` or a drop-in as a one-time handoff; startup moves it to
+`secrets.yml` after backing up the source, and it must not remain there at rest.
 
 | Section | Purpose |
 |---------|---------|
