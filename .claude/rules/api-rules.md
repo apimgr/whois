@@ -28,5 +28,8 @@
 ## QUICK REFERENCE
 Update handler, schema, docs, and integration coverage together for every API change. Preserve complete canonical routes and use the shared HTML/text/JSON content-negotiation rules on frontend routes. Keep list query names and pagination response fields uniform unless a route specifies a stricter bound.
 
+
+AI.md sync: refreshed 2026-12-22; AI.md remains normative for complete requirements.
+
 ---
 For complete details, see AI.md PART 13, 14, 15

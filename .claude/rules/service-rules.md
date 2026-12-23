@@ -26,5 +26,9 @@
 ## QUICK REFERENCE
 Validate command arguments, permissions, exit status, and service state. Keep OS lifecycle code in `src/svcmgr/`, signals in `src/signal/`, skip PID-file handling on Windows and in containers, and wait for SCM state transitions before reporting success.
 
+
+AI.md sync: refreshed 2026-12-22; AI.md remains normative for complete requirements.
+Read and parse the configured DNS TSIG file once as root before dropping privileges, keep values in memory until config step 13, and never modify or copy the file.
+
 ---
 For complete details, see AI.md PART 23, 24

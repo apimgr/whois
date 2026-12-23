@@ -26,5 +26,8 @@
 ## QUICK REFERENCE
 Review build context, stages, platforms, runtime permissions, health checks, and cleanup. Lowercase registry repository paths; keep runtime data and test artifacts in project-scoped temporary storage and never bake credentials into an image layer.
 
+
+AI.md sync: refreshed 2026-12-22; AI.md remains normative for complete requirements.
+
 ---
 For complete details, see AI.md PART 26

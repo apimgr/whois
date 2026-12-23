@@ -9,10 +9,15 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"math/big"
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/apimgr/whois/src/config"
+	"github.com/go-acme/lego/v4/challenge"
+	"github.com/miekg/dns"
 )
 
 // generateSelfSignedCert writes a self-signed cert+key pair into dir under
@@ -278,7 +283,7 @@ func TestSetDNSProvider_WithDNS01(t *testing.T) {
 		t.Fatalf("SetChallengeType: %v", err)
 	}
 
-	creds := map[string]string{"AWS_ACCESS_KEY_ID": "test", "AWS_SECRET_ACCESS_KEY": "secret"}
+	creds := map[string]string{"AWS_ACCESS_KEY_ID": "test", "AWS_SECRET_ACCESS_KEY": "secret", "DNSUPDATE_TSIG_FILE": "/tmp/key"}
 	if err := cm.SetDNSProvider("route53", creds); err != nil {
 		t.Fatalf("SetDNSProvider() unexpected error: %v", err)
 	}
@@ -288,6 +293,209 @@ func TestSetDNSProvider_WithDNS01(t *testing.T) {
 	}
 	if cm.dnsCredentials["AWS_ACCESS_KEY_ID"] != "test" {
 		t.Error("credentials not stored correctly")
+	}
+	if _, ok := cm.dnsCredentials["DNSUPDATE_TSIG_FILE"]; ok {
+		t.Fatal("DNS key file path was passed to the provider")
+	}
+}
+
+func TestDNSProviderCredentialsAreScopedToConstruction(t *testing.T) {
+	credentials := map[string]string{
+		"DNSUPDATE_NAMESERVER":  "ns.example.test:53",
+		"DNSUPDATE_TSIG_SECRET": "dGVzdA==",
+	}
+	previous := make(map[string]struct {
+		value string
+		set   bool
+	}, len(credentials))
+	for name := range credentials {
+		value, existed := os.LookupEnv(name)
+		previous[name] = struct {
+			value string
+			set   bool
+		}{value: value, set: existed}
+		if err := os.Unsetenv(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		for name, old := range previous {
+			if old.set {
+				_ = os.Setenv(name, old.value)
+			} else {
+				_ = os.Unsetenv(name)
+			}
+		}
+	})
+	if _, err := newDNSChallengeProvider("rfc2136", credentials); err != nil {
+		t.Fatalf("construct RFC 2136 provider: %v", err)
+	}
+	for name := range credentials {
+		if _, ok := os.LookupEnv(name); ok {
+			t.Errorf("DNS provider credential %s remained in the process environment", name)
+		}
+	}
+}
+
+func TestRFC2136DefaultsToSHA256AndFiltersKeyFile(t *testing.T) {
+	cm := NewCertManager(t.TempDir(), "example.com")
+	if err := cm.SetChallengeType("dns-01"); err != nil {
+		t.Fatal(err)
+	}
+	credentials := map[string]string{
+		"RFC2136_NAMESERVER":  "ns.example.test:53",
+		"RFC2136_TSIG_KEY":    "acme.example.",
+		"RFC2136_TSIG_SECRET": "dGVzdA==",
+		"RFC2136_TSIG_FILE":   "/etc/certbot/dns.conf",
+	}
+	if err := cm.SetDNSProvider("dnsupdate", credentials); err != nil {
+		t.Fatalf("SetDNSProvider: %v", err)
+	}
+	if cm.dnsCredentials["RFC2136_TSIG_ALGORITHM"] != "hmac-sha256." {
+		t.Fatalf("default TSIG algorithm = %q, want hmac-sha256.", cm.dnsCredentials["RFC2136_TSIG_ALGORITHM"])
+	}
+	if _, exists := cm.dnsCredentials["RFC2136_TSIG_FILE"]; exists {
+		t.Fatal("DNS key file path was passed to lego")
+	}
+	if err := cm.ValidateDNSProvider(); err != nil {
+		t.Fatalf("validate RFC 2136 aliases: %v", err)
+	}
+	if _, err := newDNSChallengeProvider("rfc2136", map[string]string{
+		"DNSUPDATE_NAMESERVER": "ns.example.test",
+	}); err != nil {
+		t.Fatalf("construct provider with portless nameserver: %v", err)
+	}
+}
+
+func TestRFC2136SignedUpdatesAndUnsignedUpdate(t *testing.T) {
+	const keyName = "acme.example."
+	secret := "dGVzdC10c2lnLWtleQ=="
+	packetConn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = packetConn.Close() }()
+	updates := make(chan *dns.Msg, 8)
+	server := &dns.Server{
+		PacketConn: packetConn,
+		TsigSecret: map[string]string{keyName: secret},
+		MsgAcceptFunc: func(header dns.Header) dns.MsgAcceptAction {
+			if header.Bits>>11&0xf == dns.OpcodeUpdate {
+				return dns.MsgAccept
+			}
+			return dns.DefaultMsgAcceptFunc(header)
+		},
+		Handler: dns.HandlerFunc(func(writer dns.ResponseWriter, request *dns.Msg) {
+			if request.IsTsig() != nil && writer.TsigStatus() != nil {
+				response := new(dns.Msg)
+				response.SetRcode(request, dns.RcodeNotAuth)
+				_ = writer.WriteMsg(response)
+				return
+			}
+			if request.Opcode == dns.OpcodeUpdate {
+				updates <- request.Copy()
+			}
+			response := new(dns.Msg)
+			response.SetReply(request)
+			_ = writer.WriteMsg(response)
+		}),
+	}
+	go func() { _ = server.ActivateAndServe() }()
+	t.Cleanup(func() { _ = server.Shutdown() })
+	nameserver := packetConn.LocalAddr().String()
+	newProvider := func(t *testing.T, credential map[string]string) challenge.Provider {
+		t.Helper()
+		provider, err := newDNSChallengeProvider("rfc2136", credential)
+		if err != nil {
+			t.Fatalf("construct RFC 2136 provider: %v", err)
+		}
+		return provider
+	}
+	host, port, err := net.SplitHostPort(nameserver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configDir := t.TempDir()
+	sslDir := filepath.Join(configDir, "ssl")
+	if err := os.Mkdir(sslDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	bindFile := "key \"" + keyName + "\" { algorithm " + dns.HmacSHA256 + "; secret \"" + secret + "\"; };\n"
+	if err := os.WriteFile(filepath.Join(sslDir, "bind.key"), []byte(bindFile), 0600); err != nil {
+		t.Fatal(err)
+	}
+	certbotFile := "dns_rfc2136_server = " + host + "\n" +
+		"dns_rfc2136_port = " + port + "\n" +
+		"dns_rfc2136_name = " + keyName + "\n" +
+		"dns_rfc2136_secret = " + secret + "\n" +
+		"dns_rfc2136_algorithm = HMAC-SHA256\n"
+	if err := os.WriteFile(filepath.Join(sslDir, "certbot.conf"), []byte(certbotFile), 0600); err != nil {
+		t.Fatal(err)
+	}
+	bindCredentials, _, err := config.ReadDNSCredentialKeyFile(configDir, "bind.key")
+	if err != nil {
+		t.Fatalf("read BIND key file: %v", err)
+	}
+	bindCredentials["DNSUPDATE_NAMESERVER"] = nameserver
+	bindCredentials["DNSUPDATE_ZONES"] = "example.test"
+	certbotCredentials, _, err := config.ReadDNSCredentialKeyFile(configDir, "certbot.conf")
+	if err != nil {
+		t.Fatalf("read certbot credentials file: %v", err)
+	}
+	certbotCredentials["DNSUPDATE_ZONES"] = "example.test"
+	providers := []struct {
+		name  string
+		creds map[string]string
+	}{
+		{name: "BIND", creds: bindCredentials},
+		{name: "certbot", creds: certbotCredentials},
+	}
+
+	for _, test := range providers {
+		t.Run(test.name, func(t *testing.T) {
+			provider := newProvider(t, test.creds)
+			if err := provider.Present("www.example.test", "token", "key-auth"); err != nil {
+				t.Fatalf("signed INSERT: %v", err)
+			}
+			if err := provider.CleanUp("www.example.test", "token", "key-auth"); err != nil {
+				t.Fatalf("signed REMOVE: %v", err)
+			}
+			for _, action := range []string{"INSERT", "REMOVE"} {
+				select {
+				case request := <-updates:
+					if request.IsTsig() == nil || request.IsTsig().Algorithm != dns.HmacSHA256 {
+						t.Fatalf("%s was not signed with hmac-sha256", action)
+					}
+					if len(request.Ns) == 0 || request.Ns[len(request.Ns)-1].Header().Rrtype != dns.TypeTXT || request.Ns[len(request.Ns)-1].Header().Name != "_acme-challenge.www.example.test." {
+						t.Fatalf("%s did not target the challenge TXT record: %#v", action, request.Ns)
+					}
+				case <-time.After(2 * time.Second):
+					t.Fatalf("timed out waiting for %s UPDATE", action)
+				}
+			}
+		})
+	}
+
+	wrongKey := make(map[string]string, len(bindCredentials))
+	for key, value := range bindCredentials {
+		wrongKey[key] = value
+	}
+	wrongKey["DNSUPDATE_TSIG_SECRET"] = "d3Jvbmc="
+	if err := newProvider(t, wrongKey).Present("www.example.test", "token", "key-auth"); err == nil {
+		t.Fatal("DNS server accepted an UPDATE signed with the wrong TSIG key")
+	}
+
+	unsigned := map[string]string{"DNSUPDATE_NAMESERVER": nameserver, "DNSUPDATE_ZONES": "example.test"}
+	if err := newProvider(t, unsigned).Present("www.example.test", "token", "key-auth"); err != nil {
+		t.Fatalf("unsigned UPDATE: %v", err)
+	}
+	select {
+	case request := <-updates:
+		if request.IsTsig() != nil {
+			t.Fatal("unsigned UPDATE unexpectedly contained TSIG")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for unsigned UPDATE")
 	}
 }
 

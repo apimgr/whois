@@ -266,12 +266,18 @@ type LimitsConfig struct {
 type WebConfig struct {
 	UI      UIConfig         `yaml:"ui"`
 	Headers WebHeadersConfig `yaml:"headers"`
+	Robots  WebRobotsConfig  `yaml:"robots"`
 	// Security holds public coordinated-disclosure settings (AI.md PART 11).
 	Security WebSecurityConfig `yaml:"security"`
 	// Footer holds footer customization settings (AI.md PART 16 — web.footer.*).
 	Footer FooterConfig `yaml:"footer"`
 	// Announcements holds site-wide announcement banner settings (AI.md PART 16 — web.announcements.*).
 	Announcements AnnouncementConfig `yaml:"announcements"`
+}
+
+type WebRobotsConfig struct {
+	Allow []string `yaml:"allow"`
+	Deny  []string `yaml:"deny"`
 }
 
 type WebHeadersConfig struct {
@@ -845,6 +851,12 @@ type SEOConfig struct {
 	MetaTags       map[string]string `yaml:"meta_tags"`
 	Canonical      string            `yaml:"canonical"`
 	Noindex        bool              `yaml:"noindex"`
+	Sitemap        SitemapConfig     `yaml:"sitemap"`
+}
+
+type SitemapConfig struct {
+	MaxURLs       int  `yaml:"max_urls"`
+	IncludeImages bool `yaml:"include_images"`
 }
 
 // GeoIPDatabasesConfig holds which MMDB databases to enable (AI.md PART 19).
@@ -886,6 +898,11 @@ type TLSConfig struct {
 	Staging bool `yaml:"staging"`
 	// DNSProvider is the lego DNS provider name used for DNS-01 challenges (e.g., "cloudflare").
 	DNSProvider string `yaml:"dns_provider"`
+	// LetsEncrypt holds ACME-specific credentials and settings.
+	LetsEncrypt TLSLetsEncryptConfig `yaml:"letsencrypt"`
+}
+
+type TLSLetsEncryptConfig struct {
 	// DNSCredentials holds provider-specific credential key-value pairs for DNS-01.
 	DNSCredentials map[string]string `yaml:"dns_credentials"`
 }
@@ -1094,11 +1111,12 @@ type ServerConfig struct {
 	BaseURL string `yaml:"baseurl"`
 
 	// Path settings.
-	ConfigDir        string   `yaml:"config_dir"`
-	DataDir          string   `yaml:"data_dir"`
-	LogDir           string   `yaml:"log_dir"`
-	CacheDir         string   `yaml:"cache_dir"`
-	GeneratedSecrets []string `yaml:"-"`
+	ConfigDir         string   `yaml:"config_dir"`
+	DataDir           string   `yaml:"data_dir"`
+	LogDir            string   `yaml:"log_dir"`
+	CacheDir          string   `yaml:"cache_dir"`
+	GeneratedSecrets  []string `yaml:"-"`
+	ConfigUpdatedKeys []string `yaml:"-"`
 	// Database settings (AI.md PART 10 — server.database.*)
 	Database DatabaseConfig `yaml:"database"`
 	// Security secrets are loaded from secrets.yml and never written to server.yml.
@@ -1212,7 +1230,11 @@ type ServerConfig struct {
 // Default returns a ServerConfig with sane defaults
 func Default() *ServerConfig {
 	return &ServerConfig{
-		Web:      WebConfig{Headers: WebHeadersConfig{NEL: NELConfig{Enabled: true, MaxAgeSeconds: 2592000, IncludeSubdomains: true, SampleRate: 1.0}}},
+		Web: WebConfig{
+			Headers: WebHeadersConfig{NEL: NELConfig{Enabled: true, MaxAgeSeconds: 2592000, IncludeSubdomains: true, SampleRate: 1.0}},
+			Robots:  WebRobotsConfig{Allow: []string{"/", "/api"}},
+		},
+		SEO:      SEOConfig{Sitemap: SitemapConfig{MaxURLs: 50000}},
 		Security: SecurityConfig{EncryptionKeyVersion: 1, Reports: SecurityReportsConfig{RetentionDays: 365}, Blocklists: BlocklistsConfig{Enabled: true, AutoUpdate: true, Action: "reject", LogBlocked: true}},
 		// Port 0 triggers random selection in range 64000-64999 on first run
 		Port:       0,
@@ -1827,6 +1849,9 @@ func LoadServerConfig(configDir string) (*ServerConfig, error) {
 			return nil, fmt.Errorf("persist contact webhook secrets: %w", saveErr)
 		}
 	}
+	if err := normalizeDNSCredentialSecrets(configDir, cfg); err != nil {
+		return nil, fmt.Errorf("normalize DNS credential settings: %w", err)
+	}
 
 	// Validate paths
 	if err := cfg.Validate(); err != nil {
@@ -1895,8 +1920,10 @@ func clearUnavailableSecrets(cfg *ServerConfig) {
 	cfg.Contact.Security.Webhooks = ContactWebhooksConfig{}
 	cfg.Contact.Abuse.Webhooks = ContactWebhooksConfig{}
 	cfg.Contact.General.Webhooks = ContactWebhooksConfig{}
-	for key := range cfg.TLS.DNSCredentials {
-		delete(cfg.TLS.DNSCredentials, key)
+	for key := range cfg.TLS.LetsEncrypt.DNSCredentials {
+		if key != DNSUpdateTSIGFileKey {
+			delete(cfg.TLS.LetsEncrypt.DNSCredentials, key)
+		}
 	}
 	for _, raw := range []*string{&cfg.Cache.URL, &cfg.Database.URL} {
 		parsed, err := url.Parse(*raw)
@@ -1908,7 +1935,7 @@ func clearUnavailableSecrets(cfg *ServerConfig) {
 }
 
 func secretValuesHaveExpectedTypes(values map[string]any) bool {
-	stringKeys := map[string]bool{"token": true, "encryption_key": true, "password": true, "database_token": true, "captcha_secret_key": true, "dns_credentials": true, "api_key": true, "encryption_password": true, "bearer_token": true, "username": true}
+	stringKeys := map[string]bool{"token": true, "encryption_key": true, "password": true, "database_token": true, "captcha_secret_key": true, "api_key": true, "encryption_password": true, "bearer_token": true, "username": true}
 	for key, value := range values {
 		if stringKeys[key] {
 			if _, ok := value.(string); !ok {

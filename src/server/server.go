@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -911,6 +912,25 @@ func (s *Server) Run(ctx context.Context, listener net.Listener) error {
 			fqdn = s.config.FQDN
 		}
 		certMgr := casssl.NewCertManager(s.config.ConfigDir, fqdn)
+		certMgr.SetEmail(s.config.TLS.Email)
+		certMgr.SetStaging(s.config.TLS.Staging)
+		certMgr.SetChallengePorts(s.config.HTTPPort, s.config.HTTPSPort)
+		if s.config.TLS.Challenge != "" {
+			if err := certMgr.SetChallengeType(s.config.TLS.Challenge); err != nil {
+				_ = listener.Close()
+				return fmt.Errorf("configure TLS challenge: %w", err)
+			}
+		}
+		if s.config.TLS.Challenge == "dns-01" {
+			if err := certMgr.SetDNSProvider(s.config.TLS.DNSProvider, s.config.TLS.LetsEncrypt.DNSCredentials); err != nil {
+				_ = listener.Close()
+				return fmt.Errorf("configure DNS challenge provider: %w", err)
+			}
+			if err := certMgr.ValidateDNSProvider(); err != nil {
+				_ = listener.Close()
+				return fmt.Errorf("validate DNS challenge provider: %w", err)
+			}
+		}
 		if loadErr := certMgr.LoadCertificate(); loadErr != nil {
 			log.Printf("WARN: TLS cert not found (%v); requesting from Let's Encrypt", loadErr)
 			if reqErr := certMgr.RequestNewCertificate(); reqErr != nil {
@@ -1671,7 +1691,17 @@ func (s *Server) setupRoutes() http.Handler {
 	r.Get("/", s.handlePublicWHOISPage)
 
 	// Catch-all 404 for all unmatched paths
-	r.NotFound(s.handleNotFound)
+	r.NotFound(func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := sitemapChildIndex(r.URL.Path); ok {
+			if r.Method != http.MethodGet {
+				s.renderStatusError(w, r, http.StatusMethodNotAllowed)
+				return
+			}
+			s.handleSitemapChild(w, r)
+			return
+		}
+		s.handleNotFound(w, r)
+	})
 	r.MethodNotAllowed(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if isAPIRoute(s, r.URL.Path) {
 			writeRequestError(w, r, http.StatusMethodNotAllowed)
@@ -1934,10 +1964,30 @@ func (s *Server) handleSecurityTxt(w http.ResponseWriter, r *http.Request) {
 // handleSitemap serves dynamically generated sitemap.xml (AI.md PART 16)
 // REQUIRED: ALL projects MUST serve a dynamically generated sitemap
 func (s *Server) handleSitemap(w http.ResponseWriter, r *http.Request) {
-	lastMod := time.Now().UTC().Format("2006-01-02")
-	type sitemapPage struct {
-		path, frequency, priority string
+	pages := s.sitemapPages()
+	maxURLs := s.sitemapMaxURLs()
+	if len(pages) > maxURLs {
+		count := (len(pages) + maxURLs - 1) / maxURLs
+		var body strings.Builder
+		body.WriteString("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<sitemapindex xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n")
+		for index := 1; index <= count; index++ {
+			loc := s.BuildURL(r, fmt.Sprintf("/sitemap-%d.xml", index))
+			var escaped strings.Builder
+			_ = xml.EscapeText(&escaped, []byte(loc))
+			fmt.Fprintf(&body, "  <sitemap><loc>%s</loc></sitemap>\n", escaped.String())
+		}
+		body.WriteString("</sitemapindex>\n")
+		writeSitemapXML(w, body.String())
+		return
 	}
+	writeSitemapXML(w, s.renderSitemapURLSet(r, pages))
+}
+
+type sitemapPage struct {
+	path, frequency, priority string
+}
+
+func (s *Server) sitemapPages() []sitemapPage {
 	pages := []sitemapPage{
 		{path: "/", frequency: "daily", priority: "1.0"},
 		{path: "/about", frequency: "weekly", priority: "0.8"},
@@ -1952,36 +2002,183 @@ func (s *Server) handleSitemap(w http.ResponseWriter, r *http.Request) {
 		{path: "/server/security/policy", frequency: "weekly", priority: "0.8"},
 	}
 	for _, page := range s.registeredPages("help") {
-		for _, registered := range serverPageRegistry {
-			if registered.Path == page.Path && registered.Sitemap {
-				pages = append(pages, sitemapPage{path: page.Path, frequency: "weekly", priority: "0.8"})
-				break
-			}
+		if page.Sitemap {
+			pages = append(pages, sitemapPage{path: page.Path, frequency: "weekly", priority: "0.8"})
 		}
 	}
+	filtered := make([]sitemapPage, 0, len(pages))
+	seen := make(map[string]struct{}, len(pages))
+	for _, page := range pages {
+		if _, exists := seen[page.path]; exists || !s.robotsAllowsPath(page.path) {
+			continue
+		}
+		seen[page.path] = struct{}{}
+		filtered = append(filtered, page)
+	}
+	return filtered
+}
+
+func (s *Server) sitemapMaxURLs() int {
+	maxURLs := s.config.SEO.Sitemap.MaxURLs
+	if maxURLs < 1 || maxURLs > 50000 {
+		return 50000
+	}
+	return maxURLs
+}
+
+func (s *Server) renderSitemapURLSet(r *http.Request, pages []sitemapPage) string {
+	includeImages := s.config.SEO.Sitemap.IncludeImages && strings.TrimSpace(s.config.SEO.OGImage) != ""
+	imageNamespace := ""
+	if includeImages {
+		imageNamespace = " xmlns:image=\"http://www.google.com/schemas/sitemap-image/1.1\""
+	}
 	var body strings.Builder
-	body.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n")
+	body.WriteString("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\"" + imageNamespace + ">\n")
 	for _, page := range pages {
 		var escapedURL strings.Builder
 		_ = xml.EscapeText(&escapedURL, []byte(s.BuildURL(r, page.path)))
-		fmt.Fprintf(&body, "  <url><loc>%s</loc><lastmod>%s</lastmod><changefreq>%s</changefreq><priority>%s</priority></url>\n", escapedURL.String(), lastMod, page.frequency, page.priority)
+		fmt.Fprintf(&body, "  <url><loc>%s</loc>", escapedURL.String())
+		if imageURL := s.sitemapImageURL(r); imageURL != "" {
+			var escapedImage strings.Builder
+			_ = xml.EscapeText(&escapedImage, []byte(imageURL))
+			fmt.Fprintf(&body, "<image:image><image:loc>%s</image:loc></image:image>", escapedImage.String())
+		}
+		fmt.Fprintf(&body, "<changefreq>%s</changefreq><priority>%s</priority></url>\n", page.frequency, page.priority)
 	}
 	body.WriteString("</urlset>\n")
+	return body.String()
+}
 
+func (s *Server) sitemapImageURL(r *http.Request) string {
+	if !s.config.SEO.Sitemap.IncludeImages {
+		return ""
+	}
+	image := strings.TrimSpace(s.config.SEO.OGImage)
+	if image == "" {
+		return ""
+	}
+	if strings.HasPrefix(image, "/") && !strings.HasPrefix(image, "//") {
+		return s.BuildURL(r, image)
+	}
+	if strings.HasPrefix(strings.ToLower(image), "https://") {
+		return image
+	}
+	return ""
+}
+
+func writeSitemapXML(w http.ResponseWriter, body string) {
 	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(body.String()))
+	_, _ = w.Write([]byte(body))
+}
+
+func sitemapChildIndex(path string) (int, bool) {
+	const prefix, suffix = "/sitemap-", ".xml"
+	if !strings.HasPrefix(path, prefix) || !strings.HasSuffix(path, suffix) {
+		return 0, false
+	}
+	number := strings.TrimSuffix(strings.TrimPrefix(path, prefix), suffix)
+	if number == "" || number[0] == '0' {
+		return 0, false
+	}
+	for _, digit := range number {
+		if digit < '0' || digit > '9' {
+			return 0, false
+		}
+	}
+	index, err := strconv.Atoi(number)
+	return index, err == nil && index > 0
+}
+
+func (s *Server) handleSitemapChild(w http.ResponseWriter, r *http.Request) {
+	index, ok := sitemapChildIndex(r.URL.Path)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	pages := s.sitemapPages()
+	maxURLs := s.sitemapMaxURLs()
+	if len(pages) <= maxURLs {
+		http.NotFound(w, r)
+		return
+	}
+	start := (index - 1) * maxURLs
+	if start < 0 || start >= len(pages) {
+		http.NotFound(w, r)
+		return
+	}
+	end := min(start+maxURLs, len(pages))
+	writeSitemapXML(w, s.renderSitemapURLSet(r, pages[start:end]))
 }
 
 // handleRobotsTxt serves robots.txt file (AI.md PART 14)
 func (s *Server) handleRobotsTxt(w http.ResponseWriter, r *http.Request) {
 	sitemapURL := s.BuildURL(r, "/sitemap.xml")
-
-	content := fmt.Sprintf("User-agent: *\nAllow: /\nDisallow: /api/\n\nSitemap: %s\n", sitemapURL)
+	var content strings.Builder
+	content.WriteString("User-agent: *\n")
+	for _, rule := range s.config.Web.Robots.Allow {
+		if value := sanitizeRobotsPath(rule); value != "" {
+			fmt.Fprintf(&content, "Allow: %s\n", value)
+		}
+	}
+	for _, rule := range s.config.Web.Robots.Deny {
+		if value := sanitizeRobotsPath(rule); value != "" {
+			fmt.Fprintf(&content, "Disallow: %s\n", value)
+		}
+	}
+	fmt.Fprintf(&content, "\nSitemap: %s\n", sitemapURL)
 
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
-	_, _ = fmt.Fprint(w, content)
+	_, _ = fmt.Fprint(w, content.String())
+}
+
+func sanitizeRobotsPath(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" || strings.ContainsAny(value, "\r\n") {
+		return ""
+	}
+	if !strings.HasPrefix(value, "/") {
+		value = "/" + value
+	}
+	return value
+}
+
+func (s *Server) robotsAllowsPath(path string) bool {
+	allowed := len(s.config.Web.Robots.Allow) == 0
+	for _, rule := range s.config.Web.Robots.Allow {
+		if robotsRuleMatches(sanitizeRobotsPath(rule), path) {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		return false
+	}
+	for _, rule := range s.config.Web.Robots.Deny {
+		if robotsRuleMatches(sanitizeRobotsPath(rule), path) {
+			return false
+		}
+	}
+	return true
+}
+
+func robotsRuleMatches(rule, requestPath string) bool {
+	if rule == "" {
+		return false
+	}
+	anchored := strings.HasSuffix(rule, "$")
+	if anchored {
+		rule = strings.TrimSuffix(rule, "$")
+	}
+	pattern := regexp.QuoteMeta(rule)
+	pattern = strings.ReplaceAll(pattern, `\*`, `.*`)
+	expression := "^" + pattern
+	if anchored {
+		expression += "$"
+	}
+	matched, err := regexp.MatchString(expression, requestPath)
+	return err == nil && matched
 }
 
 // handleLLMsTxt serves llms.txt for AI agent discovery (AI.md PART 14).

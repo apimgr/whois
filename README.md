@@ -209,7 +209,10 @@ generated application secrets are stored in the database. There is no admin web
 UI; the operator edits the files and the server hot-reloads supported changes.
 Defaults are built in; see the configuration guide for precedence and restart requirements. See
 [Configuration](https://apimgr-caswhois.readthedocs.io/en/latest/configuration/)
-for precedence, drop-ins, and reload behavior.
+for precedence, drop-ins, and reload behavior. For RFC 2136 DNS-01, place the
+`DNSUPDATE_TSIG_FILE` path in `server.ssl.letsencrypt.dns_credentials`; the
+server imports BIND or certbot credentials at startup and encrypts the values
+in `secrets.yml`.
 
 **Key Settings:**
 ```yaml
@@ -361,6 +364,9 @@ caswhois --update yes
 # Update to beta
 caswhois --update branch beta
 ```
+
+The updater keeps the previous binary until the replacement passes its local
+readiness check, and rolls back a candidate that fails startup.
 
 ---
 

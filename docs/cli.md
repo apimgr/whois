@@ -116,6 +116,11 @@ caswhois --update <cmd>
 | `branch NAME` | Switch update channel: `stable`, `beta`, or `daily` |
 | `help` | Show update subcommand help |
 
+The updater verifies the replacement and keeps the previous binary until the
+new server passes its local readiness check. A candidate that fails readiness
+is rolled back. A per-user Windows install without a service manager leaves a
+one-use marker for the next manual start to consume.
+
 ## Shell Completions
 
 Generate shell completions and add them to your shell profile:

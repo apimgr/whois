@@ -179,13 +179,14 @@ func mergedConfigYAML(configDir string, defaults *ServerConfig, includeSecrets b
 
 // EarlyConfig contains only the listener/process settings read before a privileged bind.
 type EarlyConfig struct {
-	Port      int       `yaml:"port"`
-	HTTPPort  int       `yaml:"-"`
-	HTTPSPort int       `yaml:"-"`
-	Address   string    `yaml:"address"`
-	Daemonize bool      `yaml:"daemonize"`
-	PIDFile   bool      `yaml:"pidfile"`
-	I2P       I2PConfig `yaml:"i2p"`
+	Port       int       `yaml:"port"`
+	HTTPPort   int       `yaml:"-"`
+	HTTPSPort  int       `yaml:"-"`
+	Address    string    `yaml:"address"`
+	Daemonize  bool      `yaml:"daemonize"`
+	PIDFile    bool      `yaml:"pidfile"`
+	DNSKeyFile string    `yaml:"-"`
+	I2P        I2PConfig `yaml:"i2p"`
 }
 
 // LoadEarlyConfig reads listener settings from the same ordered file merge as
@@ -210,7 +211,7 @@ func LoadEarlyConfig(configDir string) (*EarlyConfig, error) {
 	if httpPort == 0 && cf.Server.Port > 0 {
 		httpPort, httpsPort = classifySinglePort(cf.Server.Port)
 	}
-	return &EarlyConfig{Port: cf.Server.Port, HTTPPort: httpPort, HTTPSPort: httpsPort, Address: cf.Server.Address, Daemonize: cf.Server.Daemonize, PIDFile: cf.Server.PIDFile, I2P: cf.Server.I2P}, nil
+	return &EarlyConfig{Port: cf.Server.Port, HTTPPort: httpPort, HTTPSPort: httpsPort, Address: cf.Server.Address, Daemonize: cf.Server.Daemonize, PIDFile: cf.Server.PIDFile, DNSKeyFile: cf.Server.TLS.LetsEncrypt.DNSCredentials[DNSUpdateTSIGFileKey], I2P: cf.Server.I2P}, nil
 }
 
 // normalizeServerPort lets the legacy integer-backed config model accept the
@@ -344,6 +345,10 @@ func mappingFromNode(node *yaml.Node, defaults map[string]any, file, prefix stri
 func configFieldType(prefix, key string) (reflect.Type, bool) {
 	t := reflect.TypeOf(ConfigFile{})
 	for _, part := range strings.Split(prefix, ".") {
+		if t.Kind() == reflect.Map && t.Key().Kind() == reflect.String {
+			t = t.Elem()
+			continue
+		}
 		var ok bool
 		t, ok = structFieldType(t, part)
 		if !ok {
@@ -356,6 +361,9 @@ func configFieldType(prefix, key string) (reflect.Type, bool) {
 func structFieldType(t reflect.Type, name string) (reflect.Type, bool) {
 	for t.Kind() == reflect.Pointer || t.Kind() == reflect.Slice || t.Kind() == reflect.Array {
 		t = t.Elem()
+	}
+	if t.Kind() == reflect.Map && t.Key().Kind() == reflect.String {
+		return t.Elem(), true
 	}
 	if t.Kind() != reflect.Struct {
 		return nil, false
@@ -427,7 +435,7 @@ func mergeSecretSources(dst, secrets map[string]any, sources map[string]string, 
 			}
 			continue
 		}
-		if allowed[k] || strings.Contains(prefix, ".webhooks") || strings.Contains(prefix, ".metrics.auth.tokens") {
+		if allowed[k] || prefix == "server.ssl.letsencrypt.dns_credentials" || strings.Contains(prefix, ".webhooks") || strings.Contains(prefix, ".metrics.auth.tokens") {
 			if _, exists := dst[k]; exists && sources[p] != "" {
 				log.Printf("DEBUG: config key %s overridden by %s (previously %s)", p, source, sources[p])
 			}

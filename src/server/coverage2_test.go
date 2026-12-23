@@ -124,6 +124,57 @@ func TestHandleSitemapUsesRequestHost(t *testing.T) {
 	}
 }
 
+func TestHandleSitemapSplitsAndFiltersByRobots(t *testing.T) {
+	s := newTestServer(t)
+	s.config.SEO.Sitemap.MaxURLs = 2
+	s.config.Web.Robots.Deny = []string{"/server/privacy"}
+	req := httptest.NewRequest(http.MethodGet, "/sitemap.xml", nil)
+	index := httptest.NewRecorder()
+	s.handleSitemap(index, req)
+	if !strings.Contains(index.Body.String(), "<sitemapindex") || !strings.Contains(index.Body.String(), "http://example.com/sitemap-1.xml") {
+		t.Fatalf("sitemap index did not list absolute child URLs: %s", index.Body.String())
+	}
+	if strings.Contains(index.Body.String(), "lastmod") {
+		t.Fatal("sitemap index must omit lastmod without authoritative timestamps")
+	}
+	childReq := httptest.NewRequest(http.MethodGet, "/sitemap-1.xml", nil)
+	child := httptest.NewRecorder()
+	s.handleSitemapChild(child, childReq)
+	if child.Code != http.StatusOK || strings.Count(child.Body.String(), "<url>") > 2 {
+		t.Fatalf("split sitemap status/count = %d/%d", child.Code, strings.Count(child.Body.String(), "<url>"))
+	}
+	if strings.Contains(child.Body.String(), "/server/privacy") || strings.Contains(child.Body.String(), "lastmod") {
+		t.Fatalf("child sitemap contains denied page or unsupported lastmod: %s", child.Body.String())
+	}
+	robots := httptest.NewRecorder()
+	s.handleRobotsTxt(robots, req)
+	if !strings.Contains(robots.Body.String(), "Disallow: /server/privacy") {
+		t.Fatalf("robots.txt did not emit the sitemap's deny rule: %s", robots.Body.String())
+	}
+	missing := httptest.NewRecorder()
+	s.handleSitemapChild(missing, httptest.NewRequest(http.MethodGet, "/sitemap-99.xml", nil))
+	if missing.Code != http.StatusNotFound {
+		t.Errorf("out-of-range child status = %d, want 404", missing.Code)
+	}
+	s.config.SEO.Sitemap.MaxURLs = 50000
+	unsplit := httptest.NewRecorder()
+	s.handleSitemapChild(unsplit, httptest.NewRequest(http.MethodGet, "/sitemap-1.xml", nil))
+	if unsplit.Code != http.StatusNotFound {
+		t.Errorf("unsplit child status = %d, want 404", unsplit.Code)
+	}
+}
+
+func TestSitemapImagesUseConfiguredPrimaryImage(t *testing.T) {
+	s := newTestServer(t)
+	s.config.SEO.Sitemap.IncludeImages = true
+	s.config.SEO.OGImage = "/assets/site.png"
+	rr := httptest.NewRecorder()
+	s.handleSitemap(rr, httptest.NewRequest(http.MethodGet, "/sitemap.xml", nil))
+	if !strings.Contains(rr.Body.String(), `xmlns:image="http://www.google.com/schemas/sitemap-image/1.1"`) || !strings.Contains(rr.Body.String(), "http://example.com/assets/site.png") {
+		t.Fatalf("sitemap omitted configured primary image: %s", rr.Body.String())
+	}
+}
+
 // TestHandleRobotsTxt verifies /robots.txt returns text/plain with expected content.
 func TestHandleRobotsTxt(t *testing.T) {
 	s := newTestServer(t)

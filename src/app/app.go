@@ -16,6 +16,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -392,9 +393,25 @@ func Run(ctx context.Context, cfg *config.ServerConfig, listeners ...net.Listene
 	if lgr != nil {
 		defer lgr.Close()
 	}
+	if lgr != nil && len(cfg.ConfigUpdatedKeys) > 0 {
+		keys := append([]string(nil), cfg.ConfigUpdatedKeys...)
+		sort.Strings(keys)
+		lgr.WriteAudit(logger.AuditEntry{Category: "config", Action: "config.updated", Source: "system", Details: "keys=" + strings.Join(keys, ","), Success: true})
+	}
 	dataDir := cfg.DataDir
 	if dataDir == "" {
 		dataDir = getDataDir(cfg.ConfigDir)
+	}
+	rollbackNotice, noticeErr := update.ReadRollbackNotice(dataDir)
+	if noticeErr != nil {
+		log.Printf("WARN: update rollback notification marker is invalid")
+	} else if rollbackNotice != nil {
+		if cfg.Notifications.Email.Events.UpdateFailed {
+			notifyUpdateFailure(cfg, rollbackNotice.AttemptedVersion, rollbackNotice.PreviousVersion, rollbackNotice.FailureStage, rollbackNotice.Reason)
+		}
+		if err := update.RemoveRollbackNotice(dataDir, rollbackNotice.AttemptedVersion); err != nil {
+			log.Printf("WARN: update rollback notification marker could not be removed")
+		}
 	}
 	executable, execErr := update.CurrentBinaryPath()
 	if execErr != nil {
@@ -1840,12 +1857,31 @@ func loadConfigWithPortSpec(configDir, mode, address, baseURL, portSpec string, 
 	// Load config from file or use defaults
 	// Read listener settings from the base and ordered drop-ins before loading
 	// credentials. The full loader below applies the same merged values.
-	if _, err := config.LoadEarlyConfig(configDir); err != nil {
+	early, err := config.LoadEarlyConfig(configDir)
+	if err != nil {
 		return nil, fmt.Errorf("loading early config: %w", err)
+	}
+	var dnsCredentialImport map[string]string
+	if early.DNSKeyFile != "" {
+		values, filePath, readErr := config.ReadDNSCredentialKeyFile(configDir, early.DNSKeyFile)
+		if readErr != nil {
+			log.Printf("ERROR: DNSUPDATE_TSIG_FILE %s reason=%s", filePath, readErr.Error())
+		} else {
+			dnsCredentialImport = values
+		}
 	}
 	cfg, err = config.LoadServerConfig(configDir)
 	if err != nil {
 		return nil, fmt.Errorf("loading config: %w", err)
+	}
+	if len(dnsCredentialImport) > 0 {
+		keys := config.ApplyDNSCredentialImport(cfg, dnsCredentialImport)
+		if len(keys) > 0 {
+			if err := config.PersistDNSCredentialImport(configDir, cfg, keys); err != nil {
+				return nil, fmt.Errorf("persist imported DNS credentials: %w", err)
+			}
+			cfg.ConfigUpdatedKeys = keys
+		}
 	}
 
 	// Apply platform-specific directory defaults when not set in config (AI.md PART 4).

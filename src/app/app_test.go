@@ -1093,6 +1093,58 @@ func TestLoadConfig_TempDir(t *testing.T) {
 	}
 }
 
+func TestLoadConfigImportsDNSKeyFileAtEachStart(t *testing.T) {
+	dir := t.TempDir()
+	sslDir := filepath.Join(dir, "ssl")
+	if err := os.Mkdir(sslDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(sslDir, "dns.key")
+	secret := base64.StdEncoding.EncodeToString([]byte("first-tsig-key"))
+	keyFile := "key \"acme.example.\" { algorithm hmac-sha256.; secret \"" + secret + "\"; };\n"
+	if err := os.WriteFile(keyPath, []byte(keyFile), 0600); err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(dir, "server.yml")
+	if err := os.WriteFile(configPath, []byte("server:\n  ssl:\n    letsencrypt:\n      dns_credentials:\n        DNSUPDATE_TSIG_FILE: dns.key\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	first, err := loadConfigWithPortSpec(dir, "production", "127.0.0.1", "/", "", false)
+	if err != nil {
+		t.Fatalf("load config with DNS key file: %v", err)
+	}
+	if first.TLS.LetsEncrypt.DNSCredentials["DNSUPDATE_TSIG_SECRET"] != secret || first.TLS.LetsEncrypt.DNSCredentials["DNSUPDATE_TSIG_KEY"] != "acme.example." {
+		t.Fatalf("first import = %#v", first.TLS.LetsEncrypt.DNSCredentials)
+	}
+	if len(first.ConfigUpdatedKeys) != 3 {
+		t.Fatalf("first config update keys = %#v, want three TSIG keys", first.ConfigUpdatedKeys)
+	}
+	stored, err := os.ReadFile(filepath.Join(dir, "secrets.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(stored), secret) || !strings.Contains(string(stored), "enc:v1:") {
+		t.Fatal("imported DNS secret was not encrypted in secrets.yml")
+	}
+	fileAfter, err := os.ReadFile(keyPath)
+	if err != nil || string(fileAfter) != keyFile {
+		t.Fatalf("DNS key file changed during import: %v", err)
+	}
+
+	secret = base64.StdEncoding.EncodeToString([]byte("rotated-tsig-key"))
+	keyFile = "key \"acme.example.\" { algorithm hmac-sha512.; secret \"" + secret + "\"; };\n"
+	if err := os.WriteFile(keyPath, []byte(keyFile), 0600); err != nil {
+		t.Fatal(err)
+	}
+	second, err := loadConfigWithPortSpec(dir, "production", "127.0.0.1", "/", "", false)
+	if err != nil {
+		t.Fatalf("load config after DNS key rotation: %v", err)
+	}
+	if second.TLS.LetsEncrypt.DNSCredentials["DNSUPDATE_TSIG_SECRET"] != secret || second.TLS.LetsEncrypt.DNSCredentials["DNSUPDATE_TSIG_ALGORITHM"] != "hmac-sha512." {
+		t.Fatalf("rotated import = %#v", second.TLS.LetsEncrypt.DNSCredentials)
+	}
+}
+
 // TestLoadConfig_PortOverride verifies that a non-zero port flag overrides the config value.
 func TestLoadConfig_PortOverride(t *testing.T) {
 	dir := t.TempDir()

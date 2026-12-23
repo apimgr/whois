@@ -63,8 +63,18 @@ operating system, container mode, or available services.
 | `server.user`, `server.group`, `server.config_dir`, `server.data_dir`, `server.log_dir`, `server.cache_dir`, `server.backup.dir` (`server.yml`) | Optional service identity and directory overrides. Empty paths use the platform-specific locations; user/group apply to supported bare-host service installs. CLI and environment directory overrides take precedence. Service installation prepares these directories for the service account, and uninstall removes them. |
 | `server.database` | `driver` (`sqlite`, `libsql`, or `turso`), `url`, `token` (credential), and `dir`. A URL selects the remote libsql/Turso connection; otherwise SQLite is used. |
 | `server.cache` | `type` (`none`, `memory`, `valkey`, or `redis`), `url`, `host`, `port`, `username`, `password` (credential), `db`, `tls`, `tls_skip_verify`, `tls_ca`, `tls_cert`, `tls_key`, `pool_size`, `min_idle`, `timeout`, `prefix`, `ttl`. URL takes precedence over individual connection fields. Referenced TLS files are stored in `{config_dir}/ssl/` and are included in backups. |
-| `server.ssl` | `enabled`, `domain`, `email`, `challenge` (`http-01`, `tls-alpn-01`, or `dns-01`), `min_version`, `staging`, `dns_provider`, `dns_credentials` (credential map). |
+| `server.ssl` | `enabled`, `domain`, `email`, `challenge` (`http-01`, `tls-alpn-01`, or `dns-01`), `min_version`, `staging`, and `dns_provider`. `letsencrypt.dns_credentials` holds ACME DNS provider credentials. |
 | `server.trusted_proxies` | `additional`: trusted IP addresses, CIDRs, or DNS names allowed to supply forwarded client/protocol headers. |
+
+For RFC 2136 DNS-01, set `DNSUPDATE_TSIG_FILE` in the
+`server.ssl.letsencrypt.dns_credentials` map. Relative paths are resolved under
+`{config_dir}/ssl/`; absolute paths are used as written. At startup the server
+reads a BIND `tsig-keygen` file or certbot `dns-rfc2136` credentials file once,
+imports its values into the encrypted DNS credential settings, and leaves the
+source file unchanged. File changes take effect on the next start. A missing,
+unreadable, or invalid file is logged and the existing settings remain active.
+When TSIG key and secret are set without an algorithm, RFC 2136 uses
+`hmac-sha256.`; MD5 is unsupported.
 
 ### Application settings (`server.yml` or `server.d/*.yml`)
 
@@ -72,12 +82,13 @@ operating system, container mode, or available services.
 |---------|---------------------|
 | `server.security` (`security.yml`) | `reports.retention_days`; `encryption_key` and `encryption_key_version` are credentials/state stored in `secrets.yml`, not in a configuration file. |
 | `server.branding` (`branding.yml`) | `title`, `tagline`, `description`, `theme`, `accent_color`, `logo`, `favicon`; `content.header`; `content.about`, `.privacy`, `.terms`, `.footer` each accept `format` and `body`. `web.ui.theme` and `web.ui.accent` are the shared UI overrides. |
-| `server.seo` (`branding.yml`) | `keywords`, `author`, `og_image`, `twitter_handle`, `title_separator`, `meta_tags`, `canonical`, `noindex`. |
+| `server.seo` (`branding.yml`) | `keywords`, `author`, `og_image`, `twitter_handle`, `title_separator`, `meta_tags`, `canonical`, `noindex`; `sitemap.max_urls` (default 50,000) and `sitemap.include_images` control sitemap splitting and primary-image entries. |
 | `server.pages` (`pages.yml`) | `help.content` and `help.mcp`; `contact.enabled`, `contact.captcha`, `contact.antispam.*`, `contact.captcha_site_key`, `contact.success_message`. About, privacy, and terms page content belongs to `server.branding.content`. `captcha_secret_key` is a credential stored in `secrets.yml`. Antispam fields are `honeypot`, `min_fill_seconds`, `max_age_seconds`, `per_ip`, `per_email`, `global`, `window`, `max_links`, `reject_markup`, `blocked_words`, and `blocked_email_domains`. |
 | `server.contact` (`contact.yml`) | `admin`, `security`, `abuse`, and `general` each have `email` and `webhooks`; webhook destinations are `telegram`, `discord`, `slack`, `mattermost`, `pushover`, `gotify`, and `generic`. `dpo.name` and `dpo.email` supply the public DPO page. Contact destinations and webhook URLs are private configuration. |
 | `server.privacy` (`privacy.yml`) | `data.sold`, `data.stored_on_server`, `data.sharing[]` (`condition`, `when`, `data`); `retention.period`, `retention.export_available`, `retention.deletion_available`; `consent.show_until_acknowledged`, `default_enabled`, `message`, `message_if_sold`, `policy.text`, `policy.url`, `buttons.decline`, `buttons.accept`, `position`, `show_preferences`, `preferences_text`; `cookies.essential`, `.preferences`, `.analytics` each have `enabled` and `description`, and analytics also has `description_suffix_not_sold` and `description_suffix_sold`; `third_party.services[]` has `name`, `purpose`, `data_sent`, and `policy_url`. Built-in privacy statements are project content, not config. `server.compliance.enabled` is stored in the privacy area and requires encrypted backups. |
 | `server.tracking` (`privacy.yml`) | `type` (`umami`, `simple`, `cloudflare`, or empty), `id`, and `url` configure optional site analytics. |
 | `web.headers.nel` (`web.yml`) | `enabled`, `max_age_seconds`, `include_subdomains`, and `sample_rate` configure Network Error Logging response headers. Defaults are enabled, 2,592,000 seconds, include subdomains, and sample rate `1.0`; reporting headers are emitted only when `server.fqdn` is set. |
+| `web.robots` (`web.yml`) | `allow[]` and `deny[]` generate the public crawler rules. Sitemap generation uses the same rules after excluding non-public and API routes. |
 | `server.csrf` (`web.yml`) | `enabled`, `token_length`, `cookie_name`, `header_name`, `secure` (`auto`, `true`, or `false`), and `exempt_paths`. CSRF is enabled by default for browser forms. |
 | `server.cors` (`web.yml`) | `allowed_origins`, `allow_credentials`, and `max_age`. Credentials are never combined with wildcard origins. |
 | `server.compression` (`web.yml`) | `enabled`, `level` (1–9), and MIME `types` control HTTP response compression. |

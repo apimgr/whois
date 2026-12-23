@@ -30,5 +30,8 @@
 ## QUICK REFERENCE
 Fingerprint AI.md, IDEA.md, SPEC.md and task trackers when read; check their fingerprints and spec-file status before each task and re-read only changed sections. Read scoped requirements, never edit AI.md, and regenerate all 13 summaries whenever AI.md is newer than the rule files. Finish each section before following references. Verify every named file, key, route, role, command, and failure sequence against its owner.
 
+
+AI.md sync: refreshed 2026-12-22; AI.md remains normative for complete requirements.
+
 ---
 For complete details, see AI.md PART 0, 1

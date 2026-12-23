@@ -56,7 +56,7 @@ func ResolvePendingUpdate(dataDir, runningVersion string, canRecover bool) (cand
 		}
 		return false, record, nil
 	}
-	candidate, err = ConsumeAttempt(pendingPath, runningVersion, runtime.GOOS)
+	candidate, err = ConsumeAttempt(pendingPath, dataDir, runningVersion, runtime.GOOS)
 	if err != nil {
 		return false, record, err
 	}
@@ -119,9 +119,9 @@ func StartCandidateWatchdog(dataDir, version string, window time.Duration) func(
 }
 
 // InstallStagedUpdate independently verifies and applies a staged release.
-// On Unix it replaces the process with the candidate; on Windows it returns
-// after asking SCM to restart the service or launching a candidate child.
-func InstallStagedUpdate(ctx context.Context, dataDir, runningVersion string, expectedUID uint32) (resultErr error) {
+// On Unix it replaces the process with the candidate; on Windows it supervises
+// the restarted service candidate until readiness or rollback completes.
+func InstallStagedUpdate(ctx context.Context, dataDir, runningVersion string, expectedUID uint32, hooks ...LifecycleHooks) (resultErr error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -214,7 +214,7 @@ func InstallStagedUpdate(ctx context.Context, dataDir, runningVersion string, ex
 			return fmt.Errorf("remove staged update artifact: %w", err)
 		}
 	}
-	return restartUpdatedCandidate(binaryPath, staged.Version)
+	return restartUpdatedCandidate(binaryPath, dataDir, staged.Version, hooks...)
 }
 
 func currentBinaryPath() (string, error) {
@@ -239,8 +239,10 @@ func CurrentBinaryPath() (string, error) {
 }
 
 func finalizePendingUpdate(binaryPath, dataDir, pendingPath string, record *PendingRecord) error {
-	if err := removeRegularIfPresent(readyMarkerPath(dataDir, record.AttemptedVersion)); err != nil {
-		return err
+	for _, path := range updateMarkerPaths(dataDir, record.AttemptedVersion) {
+		if err := removeRegularIfPresent(path); err != nil {
+			return err
+		}
 	}
 	if err := removeRegularIfPresent(binaryPath + ".previous"); err != nil {
 		return fmt.Errorf("remove finalized previous binary: %w", err)
@@ -272,8 +274,10 @@ func rollbackPendingUpdate(binaryPath, dataDir, pendingPath string, record *Pend
 	if err := removeFailedCandidate(binaryPath + ".failed"); err != nil {
 		return fmt.Errorf("remove failed candidate: %w", err)
 	}
-	if err := removeRegularIfPresent(readyMarkerPath(dataDir, record.AttemptedVersion)); err != nil {
-		return err
+	for _, path := range updateMarkerPaths(dataDir, record.AttemptedVersion) {
+		if err := removeRegularIfPresent(path); err != nil {
+			return err
+		}
 	}
 	if err := removeRegularIfPresent(previousPath); err != nil {
 		return fmt.Errorf("remove restored previous backup: %w", err)
@@ -294,8 +298,10 @@ func finalizePendingRollback(binaryPath, dataDir, pendingPath string, record *Pe
 	if err := removeFailedCandidate(binaryPath + ".failed"); err != nil {
 		return fmt.Errorf("remove failed candidate: %w", err)
 	}
-	if err := removeRegularIfPresent(readyMarkerPath(dataDir, record.AttemptedVersion)); err != nil {
-		return err
+	for _, path := range updateMarkerPaths(dataDir, record.AttemptedVersion) {
+		if err := removeRegularIfPresent(path); err != nil {
+			return err
+		}
 	}
 	if err := removeRegularIfPresent(binaryPath + ".previous"); err != nil {
 		return fmt.Errorf("remove rolled-back previous backup: %w", err)
@@ -309,9 +315,10 @@ func finalizePendingRollback(binaryPath, dataDir, pendingPath string, record *Pe
 	return RemovePendingRecord(pendingPath)
 }
 
-func readyMarkerPath(dataDir, version string) string {
-	path, _ := ReadyMarkerPath(dataDir, version)
-	return path
+func updateMarkerPaths(dataDir, version string) []string {
+	ready, _ := ReadyMarkerPath(dataDir, version)
+	attempt, _ := AttemptMarkerPath(dataDir, version)
+	return []string{ready, attempt, attempt + ".consumed"}
 }
 
 func removeOldPrevious(path string) error {

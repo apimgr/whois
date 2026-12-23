@@ -215,7 +215,7 @@ func syncInstalledBinary(path string) error {
 	return file.Sync()
 }
 
-func restartUpdatedCandidate(path, version string) error {
+func restartUpdatedCandidate(path, _ string, version string, _ ...LifecycleHooks) error {
 	env := os.Environ()
 	prefix := UpdateAttemptEnv + "="
 	filtered := make([]string, 0, len(env)+1)

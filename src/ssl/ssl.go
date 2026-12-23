@@ -12,21 +12,27 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"fmt"
+	"log"
 	"math/big"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/go-acme/lego/v4/certificate"
+	"github.com/go-acme/lego/v4/challenge"
 	"github.com/go-acme/lego/v4/challenge/http01"
 	"github.com/go-acme/lego/v4/challenge/tlsalpn01"
 	"github.com/go-acme/lego/v4/lego"
 	legodns "github.com/go-acme/lego/v4/providers/dns"
 	"github.com/go-acme/lego/v4/registration"
 )
+
+var dnsProviderEnvMu sync.Mutex
+var dnsProviderEnvName = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
 
 // CertManager handles SSL/TLS certificate management.
 type CertManager struct {
@@ -342,7 +348,7 @@ func (cm *CertManager) RequestNewCertificate() error {
 		// Use lego's provider factory — credentials come from environment variables
 		// named per the lego convention (e.g. CF_API_TOKEN for cloudflare).
 		// See https://go-acme.github.io/lego/dns/ for the full provider list.
-		dnsProvider, dnsErr := legodns.NewDNSChallengeProviderByName(cm.dnsProvider)
+		dnsProvider, dnsErr := newDNSChallengeProvider(cm.dnsProvider, cm.dnsCredentials)
 		if dnsErr != nil {
 			return fmt.Errorf("DNS-01 provider %q: %w", cm.dnsProvider, dnsErr)
 		}
@@ -449,9 +455,92 @@ func (cm *CertManager) SetDNSProvider(provider string, credentials map[string]st
 	}
 
 	cm.dnsProvider = provider
-	cm.dnsCredentials = credentials
+	cm.dnsCredentials = make(map[string]string, len(credentials))
+	for name, value := range credentials {
+		if name != "DNSUPDATE_TSIG_FILE" && name != "RFC2136_TSIG_FILE" {
+			cm.dnsCredentials[name] = value
+		}
+	}
+	if strings.EqualFold(provider, "rfc2136") || strings.EqualFold(provider, "dnsupdate") {
+		key := cm.dnsCredentials["DNSUPDATE_TSIG_KEY"]
+		secret := cm.dnsCredentials["DNSUPDATE_TSIG_SECRET"]
+		algorithmName := "DNSUPDATE_TSIG_ALGORITHM"
+		if key == "" {
+			key = cm.dnsCredentials["RFC2136_TSIG_KEY"]
+			secret = cm.dnsCredentials["RFC2136_TSIG_SECRET"]
+			algorithmName = "RFC2136_TSIG_ALGORITHM"
+		}
+		if key != "" && secret != "" && cm.dnsCredentials["DNSUPDATE_TSIG_ALGORITHM"] == "" && cm.dnsCredentials["RFC2136_TSIG_ALGORITHM"] == "" {
+			cm.dnsCredentials[algorithmName] = "hmac-sha256."
+		}
+		if key == "" && secret == "" {
+			log.Printf("WARN: rfc2136: unsigned update")
+		}
+	}
 
 	return nil
+}
+
+func (cm *CertManager) SetEmail(email string) {
+	cm.email = email
+}
+
+func (cm *CertManager) SetStaging(staging bool) {
+	cm.staging = staging
+}
+
+func (cm *CertManager) ValidateDNSProvider() error {
+	if cm.challengeType != "dns-01" {
+		return nil
+	}
+	if cm.dnsProvider == "" {
+		return fmt.Errorf("DNS-01 requires a configured provider")
+	}
+	if _, err := newDNSChallengeProvider(cm.dnsProvider, cm.dnsCredentials); err != nil {
+		return fmt.Errorf("DNS-01 provider %q: %w", cm.dnsProvider, err)
+	}
+	return nil
+}
+
+func (cm *CertManager) SetChallengePorts(httpPort, httpsPort int) {
+	if httpPort > 0 {
+		cm.httpPort = httpPort
+	}
+	if httpsPort > 0 {
+		cm.httpsPort = httpsPort
+	}
+}
+
+func newDNSChallengeProvider(name string, credentials map[string]string) (challenge.Provider, error) {
+	dnsProviderEnvMu.Lock()
+	defer dnsProviderEnvMu.Unlock()
+	previous := make(map[string]struct {
+		value string
+		set   bool
+	}, len(credentials))
+	defer func() {
+		for key, old := range previous {
+			if old.set {
+				_ = os.Setenv(key, old.value)
+			} else {
+				_ = os.Unsetenv(key)
+			}
+		}
+	}()
+	for key, value := range credentials {
+		if !dnsProviderEnvName.MatchString(key) || key == "DNSUPDATE_TSIG_FILE" {
+			return nil, fmt.Errorf("invalid DNS provider credential name %q", key)
+		}
+		old, exists := os.LookupEnv(key)
+		previous[key] = struct {
+			value string
+			set   bool
+		}{value: old, set: exists}
+		if err := os.Setenv(key, value); err != nil {
+			return nil, fmt.Errorf("set DNS provider credential %s: %w", key, err)
+		}
+	}
+	return legodns.NewDNSChallengeProviderByName(name)
 }
 
 // GetCertificateInfo returns information about the current certificate

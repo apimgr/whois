@@ -27,5 +27,8 @@
 ## QUICK REFERENCE
 Keep flags, help, completions, and docs synchronized; use shared constants and i18n registry. PORT accepts one port or the documented HTTP/HTTPS pair; Windows and containers do not use PID files; `--status` reports local health without a release-service request. Exit `75` means a staged update is waiting for restart.
 
+
+AI.md sync: refreshed 2026-12-22; AI.md remains normative for complete requirements.
+
 ---
 For complete details, see AI.md PART 7, 8, 32

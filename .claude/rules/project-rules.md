@@ -28,5 +28,8 @@
 ## QUICK REFERENCE
 Keep source, docs, tests, and configuration in their prescribed project paths; do not commit runtime data. Keep Go source packages singular, OS service management in `src/svcmgr/`, and signal handling in `src/signal/`; IDEA.md holds product intent, and AI.md holds implementation rules.
 
+
+AI.md sync: refreshed 2026-12-22; AI.md remains normative for complete requirements.
+
 ---
 For complete details, see AI.md PART 2, 3, 4

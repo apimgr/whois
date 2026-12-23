@@ -16,6 +16,8 @@ func setPrivateFileMode(file *os.File) error {
 
 func protectPendingRecord(string) error { return nil }
 
+func setServiceMarkerOwner(string) error { return nil }
+
 func setStagedBinaryMode(file *os.File) error {
 	return file.Chmod(0700)
 }

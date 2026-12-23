@@ -202,8 +202,17 @@ func TestAITemplateRoutesAreRegistered(t *testing.T) {
 		t.Fatal("AI.md must define template routes with explicit method and path columns")
 	}
 	for route := range routes {
-		if !registered[route] {
+		virtualSitemapChild := route.method == http.MethodGet && route.path == "/sitemap-{n}.xml"
+		if !registered[route] && !virtualSitemapChild {
 			t.Errorf("AI.md template route %s %s is not registered", route.method, route.path)
+		}
+		if virtualSitemapChild {
+			request := httptest.NewRequest(http.MethodGet, "/sitemap-1.xml", nil)
+			response := httptest.NewRecorder()
+			s.apiRouter.ServeHTTP(response, request)
+			if response.Code != http.StatusNotFound {
+				t.Errorf("unsplit sitemap child status = %d, want %d", response.Code, http.StatusNotFound)
+			}
 		}
 		if !strings.HasPrefix(route.path, "/api/") && route.path != "/mcp" {
 			continue

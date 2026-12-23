@@ -29,8 +29,22 @@ const (
 )
 
 var ErrRestartRequired = errors.New("restart required to apply staged update")
+var ErrUpdateRolledBack = errors.New("update candidate failed readiness and was rolled back")
+
+type LifecycleHooks struct {
+	Audit  func(action, version, details string, success bool)
+	Notify func(previousVersion, attemptedVersion, stage, reason string)
+}
+
+type RollbackNotice struct {
+	PreviousVersion  string `json:"previous_version"`
+	AttemptedVersion string `json:"attempted_version"`
+	FailureStage     string `json:"failure_stage"`
+	Reason           string `json:"reason"`
+}
 
 var versionComponentPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.+_-]{0,127}$`)
+var updateReasonPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 
 // PendingRecord protects a replacement until the new server reaches readiness.
 type PendingRecord struct {
@@ -147,8 +161,102 @@ func (record PendingRecord) validate() error {
 
 // ConsumeAttempt recognizes the one startup allowed to run the candidate.
 // Unix requires an exact internal environment marker and a matching pending record.
-// Windows atomically marks the pending attempt consumed before allowing startup.
-func ConsumeAttempt(pendingPath, runningVersion, platform string) (bool, error) {
+// Windows atomically consumes the version marker without changing the protected record.
+func AttemptMarkerPath(dataDir, version string) (string, error) {
+	if !validVersionComponent(version) {
+		return "", errors.New("invalid update version for attempt marker")
+	}
+	return filepath.Join(dataDir, "update", version+".attempt"), nil
+}
+
+func WriteAttemptMarker(dataDir, version string) error {
+	path, err := AttemptMarkerPath(dataDir, version)
+	if err != nil {
+		return err
+	}
+	if err := ensureUpdateDirectory(filepath.Dir(path)); err != nil {
+		return err
+	}
+	if err := writeAtomicPrivate(path, []byte(version+"\n")); err != nil {
+		return err
+	}
+	if err := setServiceMarkerOwner(path); err != nil {
+		_ = removeRegularIfPresent(path)
+		return fmt.Errorf("set Windows update attempt marker owner: %w", err)
+	}
+	return nil
+}
+
+func rollbackNoticePath(dataDir, version string) string {
+	return filepath.Join(dataDir, "update", version+".rolled_back")
+}
+
+func WriteRollbackNotice(dataDir string, notice RollbackNotice) error {
+	if !validVersionComponent(notice.AttemptedVersion) || !validVersionComponent(notice.PreviousVersion) || !updateReasonPattern.MatchString(notice.FailureStage) || !updateReasonPattern.MatchString(notice.Reason) {
+		return errors.New("invalid update rollback notice")
+	}
+	path := rollbackNoticePath(dataDir, notice.AttemptedVersion)
+	if err := ensureUpdateDirectory(filepath.Dir(path)); err != nil {
+		return err
+	}
+	data, err := json.Marshal(notice)
+	if err != nil {
+		return fmt.Errorf("encode update rollback notice: %w", err)
+	}
+	if err := writeAtomicPrivate(path, append(data, '\n')); err != nil {
+		return err
+	}
+	if err := setServiceMarkerOwner(path); err != nil {
+		_ = removeRegularIfPresent(path)
+		return fmt.Errorf("set Windows rollback notice owner: %w", err)
+	}
+	return nil
+}
+
+func ReadRollbackNotice(dataDir string) (*RollbackNotice, error) {
+	entries, err := os.ReadDir(filepath.Join(dataDir, "update"))
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read update rollback notices: %w", err)
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".rolled_back") {
+			continue
+		}
+		version := strings.TrimSuffix(name, ".rolled_back")
+		if !validVersionComponent(version) || !entry.Type().IsRegular() {
+			return nil, errors.New("update rollback notice is not a regular file")
+		}
+		path := rollbackNoticePath(dataDir, version)
+		file, err := openRegularNoFollow(path)
+		if err != nil {
+			return nil, fmt.Errorf("open update rollback notice: %w", err)
+		}
+		data, readErr := io.ReadAll(io.LimitReader(file, 4097))
+		closeErr := file.Close()
+		if readErr != nil || closeErr != nil {
+			return nil, errors.Join(readErr, closeErr)
+		}
+		if len(data) > 4096 {
+			return nil, errors.New("update rollback notice exceeds size limit")
+		}
+		var notice RollbackNotice
+		if err := json.Unmarshal(data, &notice); err != nil || notice.AttemptedVersion != version || !validVersionComponent(notice.PreviousVersion) || !updateReasonPattern.MatchString(notice.FailureStage) || !updateReasonPattern.MatchString(notice.Reason) {
+			return nil, errors.New("update rollback notice is invalid")
+		}
+		return &notice, nil
+	}
+	return nil, nil
+}
+
+func RemoveRollbackNotice(dataDir, version string) error {
+	return removeRegularIfPresent(rollbackNoticePath(dataDir, version))
+}
+
+func ConsumeAttempt(pendingPath, dataDir, runningVersion, platform string) (bool, error) {
 	if !validVersionComponent(runningVersion) {
 		return false, errors.New("running update version is invalid")
 	}
@@ -163,9 +271,28 @@ func ConsumeAttempt(pendingPath, runningVersion, platform string) (bool, error) 
 		if record.Attempt != runningVersion || record.AttemptConsumed {
 			return false, nil
 		}
-		record.AttemptConsumed = true
-		if err := WritePendingRecord(pendingPath, *record); err != nil {
-			return false, fmt.Errorf("consume Windows update attempt: %w", err)
+		marker, err := AttemptMarkerPath(dataDir, runningVersion)
+		if err != nil {
+			return false, err
+		}
+		consumed := marker + ".consumed"
+		if err := os.Rename(marker, consumed); err != nil {
+			if os.IsNotExist(err) {
+				return false, nil
+			}
+			return false, fmt.Errorf("consume Windows update attempt marker: %w", err)
+		}
+		file, err := openRegularNoFollow(consumed)
+		if err != nil {
+			return false, fmt.Errorf("open consumed Windows update attempt marker: %w", err)
+		}
+		content, readErr := io.ReadAll(io.LimitReader(file, 256))
+		closeErr := file.Close()
+		if readErr != nil || closeErr != nil {
+			return false, errors.Join(readErr, closeErr)
+		}
+		if strings.TrimSpace(string(content)) != runningVersion {
+			return false, errors.New("consumed Windows update attempt marker does not match candidate version")
 		}
 		return true, nil
 	}

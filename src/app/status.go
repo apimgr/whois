@@ -1526,10 +1526,21 @@ func performUpdate(binaryName string) error {
 		return fmt.Errorf("stage update: %w", err)
 	}
 	writeUpdateAudit(cfg, "update.staged", info.LatestVersion, "", true)
-	if err := update.InstallStagedUpdate(context.Background(), dataDir, Version, expectedUID); err != nil {
+	installErr := update.InstallStagedUpdate(context.Background(), dataDir, Version, expectedUID, update.LifecycleHooks{
+		Audit: func(action, version, details string, success bool) {
+			writeUpdateAudit(cfg, action, version, details, success)
+		},
+		Notify: func(previousVersion, attemptedVersion, stage, reason string) {
+			notifyUpdateFailure(cfg, attemptedVersion, previousVersion, stage, reason)
+		},
+	})
+	if installErr != nil {
+		if errors.Is(installErr, update.ErrRestartRequired) || errors.Is(installErr, update.ErrUpdateRolledBack) {
+			return installErr
+		}
 		writeUpdateAudit(cfg, "update.failed", info.LatestVersion, "failure_stage=install reason=protected_install_failed", false)
 		notifyUpdateFailure(cfg, info.LatestVersion, Version, "install", "protected_install_failed")
-		return err
+		return installErr
 	}
 	return update.ErrRestartRequired
 }

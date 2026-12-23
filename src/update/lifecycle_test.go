@@ -21,19 +21,51 @@ func TestPendingUpdateRecordAndAttemptLifecycle(t *testing.T) {
 	if err != nil || loaded.AttemptedVersion != record.AttemptedVersion {
 		t.Fatalf("read pending record = %#v, %v", loaded, err)
 	}
-	consumed, err := ConsumeAttempt(pendingPath, "1.1.0", "windows")
+	dataDir := t.TempDir()
+	if err := WriteAttemptMarker(dataDir, "1.1.0"); err != nil {
+		t.Fatal(err)
+	}
+	consumed, err := ConsumeAttempt(pendingPath, dataDir, "1.1.0", "windows")
 	if err != nil || !consumed {
 		t.Fatalf("first Windows attempt = %v, %v; want true", consumed, err)
 	}
-	consumed, err = ConsumeAttempt(pendingPath, "1.1.0", "windows")
+	consumed, err = ConsumeAttempt(pendingPath, dataDir, "1.1.0", "windows")
 	if err != nil || consumed {
 		t.Fatalf("repeated Windows attempt = %v, %v; want false", consumed, err)
+	}
+	loaded, err = ReadPendingRecord(pendingPath)
+	if err != nil || loaded.AttemptConsumed {
+		t.Fatalf("Windows attempt changed protected pending record: %#v, %v", loaded, err)
 	}
 	if err := RemovePendingRecord(pendingPath); err != nil {
 		t.Fatal(err)
 	}
 	if err := RemovePendingRecord(pendingPath); err != nil {
 		t.Fatalf("repeated pending record removal: %v", err)
+	}
+}
+
+func TestRollbackNoticeLifecycle(t *testing.T) {
+	dataDir := t.TempDir()
+	notice := RollbackNotice{
+		PreviousVersion:  "1.0.0",
+		AttemptedVersion: "1.1.0",
+		FailureStage:     "readiness",
+		Reason:           "candidate_did_not_become_ready",
+	}
+	if err := WriteRollbackNotice(dataDir, notice); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := ReadRollbackNotice(dataDir)
+	if err != nil || loaded == nil || *loaded != notice {
+		t.Fatalf("read rollback notice = %#v, %v; want %#v", loaded, err, notice)
+	}
+	if err := RemoveRollbackNotice(dataDir, notice.AttemptedVersion); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err = ReadRollbackNotice(dataDir)
+	if err != nil || loaded != nil {
+		t.Fatalf("rollback notice after consumption = %#v, %v; want nil", loaded, err)
 	}
 }
 

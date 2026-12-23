@@ -27,5 +27,9 @@
 ## QUICK REFERENCE
 Check each feature end-to-end: defaults → configuration → service → route/page → docs → tests. Keep security-report notification status tied to successful transport handoff, remote debug forwarding disabled by default, and update rollback notices one-use.
 
+
+AI.md sync: refreshed 2026-12-22; AI.md remains normative for complete requirements.
+DNS-01 RFC 2136 key-file import must apply at startup, preserve explicit nameserver settings, encrypt changed credential values, and emit one value-free `config.updated` event for changed keys.
+
 ---
 For complete details, see AI.md PART 17-22

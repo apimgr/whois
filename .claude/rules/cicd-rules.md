@@ -27,5 +27,8 @@
 ## QUICK REFERENCE
 Check provider workflows, branch/PR filters, release tags, permissions, secrets, and validation jobs. Keep OCI image paths lowercase and retain the version annotation on each pinned action's uses line. Verify post-push CI and resolve failures before reporting completion.
 
+
+AI.md sync: refreshed 2026-12-22; AI.md remains normative for complete requirements.
+
 ---
 For complete details, see AI.md PART 27

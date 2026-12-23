@@ -26,5 +26,8 @@
 ## QUICK REFERENCE
 Use documented Makefile targets for local development and project validation. Construct the OCI image path from the stable internal name and lowercase it before tagging; keep CI provider workflows independent of Makefile targets.
 
+
+AI.md sync: refreshed 2026-12-22; AI.md remains normative for complete requirements.
+
 ---
 For complete details, see AI.md PART 25

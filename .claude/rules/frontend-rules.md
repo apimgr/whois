@@ -30,5 +30,8 @@
 ## QUICK REFERENCE
 Review every page route, template, static asset, translation, and integration behavior. Keep install instructions and the event-triggered install action only on Help; consent and update notices share one bottom banner dock. Verify every new visible string in every embedded locale.
 
+
+AI.md sync: refreshed 2026-12-22; AI.md remains normative for complete requirements.
+
 ---
 For complete details, see AI.md PART 16

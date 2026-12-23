@@ -10,6 +10,8 @@ import (
 	"strings"
 	"unsafe"
 
+	"github.com/apimgr/whois/src/common/constants"
+	"github.com/apimgr/whois/src/svcmgr"
 	"golang.org/x/sys/windows"
 )
 
@@ -47,6 +49,49 @@ func protectPendingRecord(path string) error {
 		windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
 		nil, nil, dacl, nil); err != nil {
 		return fmt.Errorf("protect Windows update record: %w", err)
+	}
+	return nil
+}
+
+func setServiceMarkerOwner(path string) error {
+	manager, err := svcmgr.NewServiceManager(constants.InternalName, constants.InternalName+" service", "WHOIS lookup service")
+	if err != nil {
+		return fmt.Errorf("inspect Windows service for update marker: %w", err)
+	}
+	if !manager.IsInstalled() {
+		return nil
+	}
+	serviceSID, _, _, err := windows.LookupSID("", "NT SERVICE\\"+constants.InternalName)
+	if err != nil {
+		return fmt.Errorf("resolve Windows service account: %w", err)
+	}
+	var token windows.Token
+	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, &token); err != nil {
+		return fmt.Errorf("open update process token: %w", err)
+	}
+	defer func() { _ = token.Close() }()
+	privilegeName, err := windows.UTF16PtrFromString("SeRestorePrivilege")
+	if err != nil {
+		return err
+	}
+	var privilege windows.LUID
+	if err := windows.LookupPrivilegeValue(nil, privilegeName, &privilege); err != nil {
+		return fmt.Errorf("resolve Windows restore privilege: %w", err)
+	}
+	enabled := windows.Tokenprivileges{
+		PrivilegeCount: 1,
+		Privileges:     [1]windows.LUIDAndAttributes{{Luid: privilege, Attributes: windows.SE_PRIVILEGE_ENABLED}},
+	}
+	var previous windows.Tokenprivileges
+	if err := windows.AdjustTokenPrivileges(token, false, &enabled, uint32(unsafe.Sizeof(previous)), &previous, nil); err != nil {
+		return fmt.Errorf("enable Windows restore privilege: %w", err)
+	}
+	defer func() {
+		_ = windows.AdjustTokenPrivileges(token, false, &previous, uint32(unsafe.Sizeof(previous)), nil, nil)
+	}()
+	if err := windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT,
+		windows.OWNER_SECURITY_INFORMATION, serviceSID, nil, nil, nil); err != nil {
+		return fmt.Errorf("assign update marker to Windows service account: %w", err)
 	}
 	return nil
 }

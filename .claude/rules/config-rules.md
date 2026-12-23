@@ -32,5 +32,9 @@
 ## QUICK REFERENCE
 Trace defaults, file generation, loading, migration, and runtime use together. Migrate `yaml.d/` to `server.d/`, preserve drop-ins and operator edits, keep credentials in `secrets.yml`, validate `default_language` against enabled locales, and never log secret values during migration.
 
+
+AI.md sync: refreshed 2026-12-22; AI.md remains normative for complete requirements.
+When `server.ssl.letsencrypt.dns_credentials.DNSUPDATE_TSIG_FILE` is set, read only that path before privilege drop; import BIND or certbot RFC 2136 values at config load, encrypt credential values in `secrets.yml`, and retain the path in `server.yml`.
+
 ---
 For complete details, see AI.md PART 5, 6, 12

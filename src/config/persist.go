@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/apimgr/whois/src/security"
 	"gopkg.in/yaml.v3"
 )
 
@@ -84,6 +85,24 @@ func SetConfigValue(configDir, dottedPath string, value any) error {
 	if len(root.Content) == 0 {
 		root.Content = []*yaml.Node{{Kind: yaml.MappingNode, Tag: "!!map"}}
 	}
+	if isDNSCredentialPath(dottedPath) {
+		plain, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("DNS credential must be a string")
+		}
+		encodedKey, err := readEncryptionKey(filepath.Join(configDir, "secrets.yml"))
+		if err != nil {
+			return fmt.Errorf("read DNS credential encryption key: %w", err)
+		}
+		key, err := decodeEncryptionKey(encodedKey)
+		if err != nil {
+			return err
+		}
+		value, err = security.EncryptAESGCM(key, plain)
+		if err != nil {
+			return fmt.Errorf("encrypt DNS credential: %w", err)
+		}
+	}
 	encoded, err := yaml.Marshal(value)
 	if err != nil {
 		return err
@@ -103,12 +122,20 @@ func SetConfigValue(configDir, dottedPath string, value any) error {
 }
 
 func isSecretPath(path string) bool {
+	if isDNSCredentialPath(path) {
+		return true
+	}
 	for _, suffix := range []string{"server.token", "server.security.encryption_key", "server.security.encryption_key_version", "server.notifications.email.smtp.password", "server.cache.password", "server.database.token", "server.pages.contact.captcha_secret_key", "server.ssl.letsencrypt.dns_credentials", "data.cve.api_key", "server.backup.encryption_password"} {
 		if path == suffix {
 			return true
 		}
 	}
 	return strings.Contains(path, ".webhooks.") || strings.Contains(path, ".metrics.auth.tokens.") || strings.Contains(path, ".logs.remote.loki.auth.")
+}
+
+func isDNSCredentialPath(path string) bool {
+	prefix := "server.ssl.letsencrypt.dns_credentials."
+	return strings.HasPrefix(path, prefix) && strings.TrimPrefix(path, prefix) != DNSUpdateTSIGFileKey
 }
 
 func setYAMLNodePath(node *yaml.Node, path []string, value *yaml.Node) error {
@@ -176,6 +203,9 @@ func marshalServerConfig(c *ServerConfig) ([]byte, map[string]any, error) {
 		return nil, nil, err
 	}
 	secrets := extractSecrets(doc)
+	if err := encryptDNSCredentialSecretMap(secrets, c.Security.EncryptionKey); err != nil {
+		return nil, nil, err
+	}
 	stripSecrets(doc)
 	if c.HTTPPort > 0 && c.HTTPSPort > 0 {
 		server, _ := doc["server"].(map[string]any)
@@ -211,6 +241,9 @@ func writeConfigSecrets(path string, c *ServerConfig) error {
 		return err
 	}
 	secrets := extractSecrets(full)
+	if err := encryptDNSCredentialSecretMap(secrets, c.Security.EncryptionKey); err != nil {
+		return err
+	}
 	if len(secrets) == 0 {
 		return nil
 	}
@@ -239,6 +272,22 @@ func extractSecrets(node map[string]any) map[string]any {
 			p := k
 			if prefix != "" {
 				p = prefix + "." + k
+			}
+			if p == "server.ssl.letsencrypt.dns_credentials" {
+				credentials, ok := v.(map[string]any)
+				if !ok {
+					continue
+				}
+				secrets := make(map[string]any)
+				for name, value := range credentials {
+					if name != DNSUpdateTSIGFileKey {
+						secrets[name] = value
+					}
+				}
+				if len(secrets) > 0 {
+					dst[k] = secrets
+				}
+				continue
 			}
 			if m, ok := v.(map[string]any); ok {
 				child := map[string]any{}
@@ -379,9 +428,32 @@ func migrateConfigLayout(configDir string) error {
 		}
 	}
 	if len(secrets) > 0 {
-		return writeSecretMap(filepath.Join(configDir, "secrets.yml"), secrets)
+		secretPath := filepath.Join(configDir, "secrets.yml")
+		if encodedKey, err := readEncryptionKey(secretPath); err == nil && encodedKey != "" {
+			if err := encryptDNSCredentialSecretMap(secrets, encodedKey); err != nil {
+				return err
+			}
+		} else if encodedKey := nestedString(secrets, "server", "security", "encryption_key"); encodedKey != "" {
+			if err := encryptDNSCredentialSecretMap(secrets, encodedKey); err != nil {
+				return err
+			}
+		}
+		return writeSecretMap(secretPath, secrets)
 	}
 	return nil
+}
+
+func nestedString(root map[string]any, path ...string) string {
+	var current any = root
+	for _, key := range path {
+		mapping, ok := current.(map[string]any)
+		if !ok {
+			return ""
+		}
+		current = mapping[key]
+	}
+	value, _ := current.(string)
+	return value
 }
 
 func stripSecrets(node map[string]any) {
@@ -389,6 +461,19 @@ func stripSecrets(node map[string]any) {
 	var walk func(map[string]any, string)
 	walk = func(m map[string]any, prefix string) {
 		for k, v := range m {
+			if prefix == "server.ssl.letsencrypt" && k == "dns_credentials" {
+				if credentials, ok := v.(map[string]any); ok {
+					for name := range credentials {
+						if name != DNSUpdateTSIGFileKey {
+							delete(credentials, name)
+						}
+					}
+					if len(credentials) == 0 {
+						delete(m, k)
+					}
+				}
+				continue
+			}
 			if child, ok := v.(map[string]any); ok {
 				walk(child, prefix+"."+k)
 				if len(child) == 0 {
@@ -413,8 +498,8 @@ func writeSecretMap(path string, secrets map[string]any) error {
 	} else if !os.IsNotExist(e) {
 		return e
 	}
-	mergeConfigMaps(secrets, old)
-	b, e := yaml.Marshal(secrets)
+	mergeConfigMaps(old, secrets)
+	b, e := yaml.Marshal(old)
 	if e != nil {
 		return e
 	}

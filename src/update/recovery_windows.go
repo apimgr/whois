@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"time"
 
 	"github.com/apimgr/whois/src/common/constants"
 	"github.com/apimgr/whois/src/svcmgr"
@@ -217,24 +217,92 @@ func syncInstalledBinary(path string) error {
 	return file.Sync()
 }
 
-func restartUpdatedCandidate(path, version string) error {
+func restartUpdatedCandidate(path, dataDir, version string, hooks ...LifecycleHooks) error {
 	manager, err := svcmgr.NewServiceManager(constants.InternalName, constants.InternalName+" service", "WHOIS lookup service")
 	if err != nil {
 		return err
 	}
+	pendingPath := PendingRecordPath(path)
+	record, err := ReadPendingRecord(pendingPath)
+	if err != nil {
+		return fmt.Errorf("read Windows pending update before restart: %w", err)
+	}
+	if record.Attempt != version {
+		return errors.New("Windows pending update version does not match candidate")
+	}
+	for _, marker := range updateMarkerPaths(dataDir, version) {
+		if err := removeRegularIfPresent(marker); err != nil {
+			return fmt.Errorf("clear stale Windows update marker: %w", err)
+		}
+	}
 	if manager.IsInstalled() {
+		if err := WriteAttemptMarker(dataDir, version); err != nil {
+			return fmt.Errorf("write Windows update attempt marker: %w", err)
+		}
 		if err := manager.Restart(); err != nil {
+			marker, _ := AttemptMarkerPath(dataDir, version)
+			_ = removeRegularIfPresent(marker)
 			return fmt.Errorf("restart Windows service for staged update: %w", err)
 		}
-		return ErrRestartRequired
+		deadline := time.Now().Add(90 * time.Second)
+		for time.Now().Before(deadline) {
+			ready, readyErr := ReadReadyMarker(dataDir, version)
+			if readyErr != nil {
+				return fmt.Errorf("read Windows candidate readiness: %w", readyErr)
+			}
+			if ready {
+				if len(hooks) > 0 && hooks[0].Audit != nil {
+					hooks[0].Audit("update.installed", version, "previous_version="+record.PreviousVersion, true)
+				}
+				if err := finalizePendingUpdate(path, dataDir, pendingPath, record); err != nil {
+					return fmt.Errorf("finalize Windows update: %w", err)
+				}
+				return ErrRestartRequired
+			}
+			time.Sleep(250 * time.Millisecond)
+		}
+		if err := manager.Stop(); err != nil {
+			return fmt.Errorf("stop unhealthy Windows update candidate: %w", err)
+		}
+		const failureStage = "readiness"
+		const reason = "candidate_did_not_become_ready"
+		if len(hooks) > 0 && hooks[0].Audit != nil {
+			hooks[0].Audit("update.rollback_started", version, "previous_version="+record.PreviousVersion+" failure_stage="+failureStage+" reason="+reason, true)
+		}
+		if err := restorePreviousBinary(path+".previous", path); err != nil {
+			if len(hooks) > 0 && hooks[0].Audit != nil {
+				hooks[0].Audit("update.rollback_failed", version, "previous_version="+record.PreviousVersion+" failure_stage=rollback reason=restore_failed", false)
+			}
+			if len(hooks) > 0 && hooks[0].Notify != nil {
+				hooks[0].Notify(record.PreviousVersion, version, "rollback", "restore_failed")
+			}
+			return fmt.Errorf("restore previous Windows server binary: %w", err)
+		}
+		if err := removeRegularIfPresent(path + ".previous"); err != nil {
+			return fmt.Errorf("remove restored Windows update backup: %w", err)
+		}
+		if err := RemovePendingRecord(pendingPath); err != nil {
+			return fmt.Errorf("remove rolled back Windows update record: %w", err)
+		}
+		for _, marker := range updateMarkerPaths(dataDir, version) {
+			if err := removeRegularIfPresent(marker); err != nil {
+				return fmt.Errorf("remove Windows update marker: %w", err)
+			}
+		}
+		if len(hooks) > 0 && hooks[0].Audit != nil {
+			hooks[0].Audit("update.rolled_back", record.PreviousVersion, "attempted_version="+version+" failure_stage="+failureStage+" reason="+reason, true)
+		}
+		if err := WriteRollbackNotice(dataDir, RollbackNotice{PreviousVersion: record.PreviousVersion, AttemptedVersion: version, FailureStage: failureStage, Reason: reason}); err != nil {
+			return fmt.Errorf("write Windows rollback notification marker: %w", err)
+		}
+		if err := manager.Start(); err != nil {
+			_ = RemoveRollbackNotice(dataDir, version)
+			return fmt.Errorf("restart Windows service after rollback: %w", err)
+		}
+		return ErrUpdateRolledBack
 	}
-	command := exec.Command(path, os.Args[1:]...)
-	command.Env = append(os.Environ(), UpdateAttemptEnv+"="+version)
-	command.Stdout = os.Stdout
-	command.Stderr = os.Stderr
-	command.Stdin = os.Stdin
-	if err := command.Start(); err != nil {
-		return fmt.Errorf("start updated binary: %w", err)
+	if err := WriteAttemptMarker(dataDir, version); err != nil {
+		return fmt.Errorf("write per-user Windows update attempt marker: %w", err)
 	}
 	return ErrRestartRequired
 }

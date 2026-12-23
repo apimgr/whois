@@ -28,5 +28,9 @@
 ## QUICK REFERENCE
 Trace request validation, rate/security controls, cache/database access, and response handling. Use the configured default language after unsupported negotiation; keep remote debug forwarding opt-in per sink, audit anchors aligned to the configured filename, and every secret migration value out of logs.
 
+
+AI.md sync: refreshed 2026-12-22; AI.md remains normative for complete requirements.
+For RFC 2136 DNS-01 credentials, support BIND `tsig-keygen` and certbot files, default key-plus-secret credentials to SHA-256, reject MD5, never pass the file path to lego, and scope provider environment variables to construction.
+
 ---
 For complete details, see AI.md PART 9, 10, 11, 31
