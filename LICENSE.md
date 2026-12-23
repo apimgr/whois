@@ -50,8 +50,11 @@ This software includes the following third-party libraries:
 | golang.org/x/term | v0.48.0 | BSD-3-Clause | 2009 The Go Authors |
 | golang.org/x/text | v0.44.0 | BSD-3-Clause | 2009 The Go Authors |
 | gopkg.in/yaml.v3 | v3.0.1 | MIT/Apache-2.0 | 2006-2011 Kirill Simonov |
+| modernc.org/mathutil | v1.7.1 | BSD-3-Clause | 2014 The mathutil Authors |
 | modernc.org/sqlite | v1.51.0 | MIT/BSD | 2017 The modernc.org Authors |
 | swagger-ui-dist | v5.33.2 | Apache-2.0 | 2020-2021 SmartBear Software Inc. |
+
+BSD-3-Clause: neither the names of the copyright holders nor the names of their contributors may be used to endorse or promote products derived from this software without specific prior written permission.
 
 Full license texts: https://spdx.org/licenses/
 
