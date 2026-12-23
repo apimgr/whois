@@ -62,9 +62,7 @@ public URL.
 | POST | `https://caswhois.apimgr.dev/api/v1/server/schedulers/run` | Operator | Trigger a scheduler task |
 | GET | `https://caswhois.apimgr.dev/api/v1/server/backups` | Operator | Backup status |
 | POST | `https://caswhois.apimgr.dev/api/v1/server/backups/run` | Operator | Trigger a backup |
-| POST | `https://caswhois.apimgr.dev/api/v1/server/reports/csp` | Public | Receive legacy CSP reports (`application/csp-report`) |
-| POST | `https://caswhois.apimgr.dev/api/v1/server/reports/nel` | Public | Receive NEL reports (`application/reports+json`) |
-| POST | `https://caswhois.apimgr.dev/api/v1/server/reports/default` | Public | Receive modern browser reports (`application/reports+json`) |
+| POST | `https://caswhois.apimgr.dev/api/v1/server/reports/{name}` | Public | Receive browser reports named `csp`, `nel`, `default`, `deprecation`, `intervention`, `crash`, or `error`; `csp` accepts `application/csp-report` or `application/reports+json`, `error` accepts `application/json`, and the others accept `application/reports+json` |
 | GET | `https://caswhois.apimgr.dev/api/v1/cli/binaries/{filename}` | Public by default | Download an operator-provisioned CLI update |
 | POST | `https://caswhois.apimgr.dev/api/v1/server/mcp` | Owner or operator | MCP Streamable HTTP endpoint; aliases: `/api/mcp`, `/mcp` |
 | GET | `https://caswhois.apimgr.dev/api/v1/server/about` | Public | About-page content |

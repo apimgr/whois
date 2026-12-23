@@ -17,16 +17,21 @@
 
 ## Browser interface
 
-The home page (`/`) and lookup form (`/whois`) are server rendered. Public
-information pages include `/about`, `/docs`, `/server/privacy`,
-`/server/contact`, `/server/help`, `/server/terms`, `/server/dpo`, and
-`/server/security`. The noindex `/server/contact` form is reached from the
-security page and supports abuse, DMCA, privacy, and security reports. The
-application also serves `/server/docs/swagger` and
-`/server/docs/graphql`, and provides owner-token management and language,
-theme, consent, and privacy preferences under `/server/preferences`. It has no
-account login or admin settings panel; operator settings remain in `server.yml`
-and optional `server.d/` drop-ins, with credentials in `secrets.yml`.
+The home page (`/`), lookup form (`/whois`), and owner search (`/whois/search`)
+are server rendered. Public information pages include `/server/about` (also
+`/about`), `/server/docs` (also `/docs`), `/server/privacy`, `/server/help`,
+`/server/help/mcp`, `/server/terms`, `/server/dpo`, and `/server/healthz`.
+Security pages are `/server/security`, `/server/security/policy`,
+`/server/security/thanks`, and the one-time report status route
+`/server/security/report/{tracking_id}`. The noindex `/server/contact` form is
+reached from the security page and supports abuse, DMCA, privacy, and security
+reports. Interactive API documentation is available at `/server/docs/swagger`
+and `/server/docs/graphql`. The public `/server/preferences` hub provides
+appearance, language, consent, and privacy controls, with token management at
+`/server/preferences/tokens` and preference synchronization under
+`/server/preferences/sync`. There is no account login or admin settings panel;
+operator settings remain in `server.yml` and optional `server.d/` drop-ins,
+with credentials in `secrets.yml`.
 
 ## Quick Start
 
