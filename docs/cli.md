@@ -30,7 +30,7 @@ The main server binary. All flags are optional; defaults are loaded from `server
 | `--baseurl PATH` | string | — | URL path prefix served by the application |
 | `--service CMD` | string | — | Service action: install, uninstall, disable, start, stop, restart, reload, status |
 | `--maintenance CMD` | string | — | Maintenance action (see below) |
-| `--update CMD` | string | — | Update action: `check`, `yes`, or `branch stable|beta|daily` |
+| `--update CMD` | string | — | Update action: `check`, `yes`, or `branch stable|beta|devel` (`daily`, `rolling`, `dev`, and `development` are aliases for `devel`) |
 
 The same server operations are available as positional commands: `serve`, `version`, `migrate`, `client`, `install`, `uninstall`, `start`, `stop`, `restart`, `status`, `update`, and `scheduler`. Run `caswhois <command> --help` where supported for command-specific usage.
 
@@ -113,7 +113,7 @@ caswhois --update <cmd>
 |---------|-------------|
 | `check` | Check for a newer release on GitHub |
 | `yes` | Download and replace the binary in-place |
-| `branch NAME` | Switch update channel: `stable`, `beta`, or `daily` |
+| `branch NAME` | Switch update channel: `stable`, `beta`, or `devel`; `daily`, `rolling`, `dev`, and `development` are accepted aliases for `devel` |
 | `help` | Show update subcommand help |
 
 The updater verifies the replacement and keeps the previous binary until the

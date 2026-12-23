@@ -77,13 +77,12 @@ The server and CLI ship the same eight complete interface languages: Arabic (`ar
 
 **Quick Start:**
 ```bash
-# Create a project-scoped deployment directory
-mkdir -p "${TMPDIR:-/tmp}/apimgr"
-DEPLOY_DIR=$(mktemp -d "${TMPDIR:-/tmp}/apimgr/caswhois-XXXXXX")
-cd "$DEPLOY_DIR"
+# Create a persistent deployment directory outside the source checkout
+mkdir -p "$HOME/caswhois"
+cd "$HOME/caswhois"
 
 # Download docker-compose.yml
-curl -q -LSsf -O https://raw.githubusercontent.com/apimgr/whois/main/docker/docker-compose.yml
+curl -q -LSsf -o docker-compose.yml https://raw.githubusercontent.com/apimgr/whois/main/docker/docker-compose.yml
 
 # Start the service
 docker compose up -d
@@ -96,9 +95,12 @@ Use the local URL and port printed at startup. The first-run port is selected fr
 
 **Production Setup:**
 ```bash
-# Clone repository
-git clone https://github.com/apimgr/whois.git
-cd whois/docker
+# Create a persistent deployment directory outside the source checkout
+mkdir -p "$HOME/caswhois"
+cd "$HOME/caswhois"
+
+# Download the production Compose file
+curl -q -LSsf -o docker-compose.yml https://raw.githubusercontent.com/apimgr/whois/main/docker/docker-compose.yml
 
 # Edit docker-compose.yml (set timezone, ports, etc.)
 nano docker-compose.yml
