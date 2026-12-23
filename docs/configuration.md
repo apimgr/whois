@@ -92,16 +92,16 @@ When TSIG key and secret are set without an algorithm, RFC 2136 uses
 | `url_detection` (`server.yml` or a drop-in) | `learning`, `min_samples` (1–1000), `sample_window` (1 minute–24 hours), `log_changes`, and `live_reload` control trusted-proxy domain learning. |
 | `debug` (`server.yml` or a drop-in) | `pprof`, `log_queries`, `log_cache`, `log_bodies`, `max_body_log_size`, `block_profile_rate`, `mutex_profile_fraction`, and `runtime_endpoints` control diagnostics while debug mode is active. |
 | `third_party.maps` (`server.yml` or a drop-in) | `enabled` defaults to false; `provider` is `openstreetmap` or `custom`, with `tile_url`, `attribution`, `proxy`, and `geocoder_url` settings. |
-| `web.headers.nel` (`web.yml`) | `enabled`, `max_age_seconds`, `include_subdomains`, and `sample_rate` configure Network Error Logging response headers. Defaults are enabled, 2,592,000 seconds, include subdomains, and sample rate `1.0`; reporting headers are emitted only when `server.fqdn` is set. |
-| `web.robots` (`web.yml`) | `allow[]` and `deny[]` generate the public crawler rules. Sitemap generation uses the same rules after excluding non-public and API routes. |
-| `web.csrf` (`web.yml`) | `enabled`, `token_length`, `cookie_name`, `header_name`, `secure` (`auto`, `true`, or `false`), and `exempt_paths`. CSRF is enabled by default for browser forms. |
-| `web.cors` (`web.yml`) | `allowed_origins`, `allow_credentials`, and `max_age`. Credentials are never combined with wildcard origins. |
-| `compression` (`web.yml`) | `enabled`, `level` (1–9), and MIME `types` control HTTP response compression. |
-| `healthz` (`web.yml`) | `root.enabled` controls the optional `/healthz` alias; `/server/healthz` remains available. |
-| `i18n` (`web.yml`) | `default_language` and `available_languages`; supported languages must include the required locale set and the default must be enabled. |
-| `web.security` (`web.yml`) | `report_url`, `expires`, and Markdown `policy` control the public vulnerability reporting links and policy. |
-| `web.footer` (`web.yml`) | `custom_html`: empty uses the standard footer, whitespace disables the optional branding row, and non-empty content is sanitized before rendering. |
-| `web.announcements` (`web.yml`) | `enabled` and `messages[]`; each message has `id`, `type`, `title`, `message`, `start`, `end`, and `dismissible`. Times are ISO 8601; an empty bound is unbounded. |
+| `web.headers.nel` (`server.yml` or a drop-in) | `enabled`, `max_age_seconds`, `include_subdomains`, and `sample_rate` configure Network Error Logging response headers. Defaults are enabled, 2,592,000 seconds, include subdomains, and sample rate `1.0`; reporting headers are emitted only when `server.fqdn` is set. |
+| `web.robots` (`server.yml` or a drop-in) | `allow[]` and `deny[]` generate the public crawler rules. Sitemap generation uses the same rules after excluding non-public and API routes. |
+| `web.csrf` (`server.yml` or a drop-in) | `enabled`, `token_length`, `cookie_name`, `header_name`, `secure` (`auto`, `true`, or `false`), and `exempt_paths`. CSRF is enabled by default for browser forms. |
+| `web.cors` (`server.yml` or a drop-in) | `*` allows all origins; `fqdn`, `remote`, explicit origins, or a comma-separated mix creates an allow-list. Empty disables CORS headers. List policies also include `DOMAIN` and trusted-proxy-learned origins, and allow credentials only for exact origin matches. |
+| `compression` (`server.yml` or a drop-in) | `enabled`, `level` (1–9), and MIME `types` control HTTP response compression. |
+| `healthz` (`server.yml` or a drop-in) | `root.enabled` controls the optional `/healthz` alias; `/server/healthz` remains available. |
+| `i18n` (`server.yml` or a drop-in) | `default_language` and `available_languages`; supported languages must include the required locale set and the default must be enabled. |
+| `web.security` (`server.yml` or a drop-in) | `report_url`, `expires`, and Markdown `policy` control the public vulnerability reporting links and policy. |
+| `web.footer` (`server.yml` or a drop-in) | `custom_html`: empty uses the standard footer, whitespace disables the optional branding row, and non-empty content is sanitized before rendering. |
+| `web.announcements` (`server.yml` or a drop-in) | `enabled` and `messages[]`; each message has `id`, `type`, `title`, `message`, `start`, `end`, and `dismissible`. Times are ISO 8601; an empty bound is unbounded. |
 | `limit` (`server.yml` or a drop-in) | `read`, `write`, `health`, `strict`, and `auth_failures` each have `requests` and `window`; `global_burst` sets the per-client aggregate ceiling. Limits are always active. |
 | `token` (`server.yml` or a drop-in) | `max_linked`, `cookie_max_age`, and `idle_purge_days` set owner-token limits and lifecycle. |
 | `geoip` (`server.yml` or a drop-in) | `deny_countries`, `allow_countries`, `unknown_behavior`, `tor_behavior`, `content_restrictions`, and `presets` configure GeoIP policy. Database availability and location are managed by the service. |

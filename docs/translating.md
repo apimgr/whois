@@ -25,7 +25,7 @@ caswhois ships the same complete interface languages in the server and CLI. Loca
 ## Contribution workflow
 
 1. For an existing language, edit only its locale file unless the change also introduces or updates English source strings. When English keys change, update all eight locale files in the same change.
-2. For a new language, copy the structure of `en.json`, translate every key, fill its `meta` fields, register its native name, direction, and CLDR plural categories in `src/common/i18n/i18n.go`, add the code to `i18n.available_languages` in the generated `web.yml`, and update the README language list and this table. The build-time validator must see exactly the same language set in the registry and locale files.
+2. For a new language, copy the structure of `en.json`, translate every key, fill its `meta` fields, register its native name, direction, and CLDR plural categories in `src/common/i18n/i18n.go`, add the code to `i18n.available_languages` in `server.yml`, and update the README language list and this table. The build-time validator must see exactly the same language set in the registry and locale files.
 3. Check the JSON syntax, placeholders, plural categories, key parity, and metadata. Keep optional `meta.translators` entries to contributors who have chosen to be credited.
 4. Review the server and CLI in that language at 320, 768, and 1280 pixel widths. Check for clipping and awkward wrapping; check the mirrored layout for Arabic. Long unspaced text must wrap, and a new script that the system font stack may not cover needs an appropriate font-stack entry.
 5. Run `make test` to execute the locale validator and project checks inside the Docker toolchain. Do not run Go tools directly on the host.
