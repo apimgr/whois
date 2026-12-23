@@ -157,13 +157,13 @@ curl -q -LSsf -X POST https://caswhois.apimgr.dev/api/v1/server/mcp \
   --data '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}'
 ```
 
-Metrics are available when `server.metrics.enabled` is true. Prometheus is
+Metrics are available when `metrics.enabled` is true. Prometheus is
 served from `/server/metrics` and `/server/metrics/prometheus`; Grafana and Loki
 use `/server/metrics/grafana` and `/server/metrics/loki`. The same handlers are
 available under `/api/v1/server/metrics[/{service}]`, `/api/metrics[/{service}]`,
 and the enabled root aliases `/metrics[/{service}]`. Each service has its own
 Bearer token in `secrets.yml`; query-string tokens are rejected. The only
-unauthenticated option is `server.metrics.auth.allow_unauthenticated: true`,
+unauthenticated option is `metrics.auth.allow_unauthenticated: true`,
 which is permitted only on a firewalled internal network. Rate-limit counters
 use bounded `limit` and `status` labels; they never expose client IP addresses
 or token values.

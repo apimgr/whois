@@ -45,7 +45,7 @@ Metrics are served at `/server/metrics` and `/metrics` when enabled. Each
 service has a separate bearer token in `secrets.yml`: `prometheus`, `grafana`,
 or `loki`. Set Prometheus's `authorization.credentials` from the Prometheus
 token; never put tokens in query strings or logs. The only unauthenticated
-option is `server.metrics.auth.allow_unauthenticated: true`, and it is allowed
+option is `metrics.auth.allow_unauthenticated: true`, and it is allowed
 only behind a firewall that limits access to a trusted internal network.
 
 ## Well-known and crawler endpoints
@@ -83,17 +83,17 @@ The server attempts to start a Tor hidden service when the local `tor` binary
 is available; missing Tor or a startup failure does not stop the HTTP server.
 Health output reports `features.tor.status` as `starting`, `healthy`, or
 `unavailable` while enabled, and reports `checks.tor` as `ok` or `degraded`.
-Outbound WHOIS-over-Tor behavior is controlled by `server.tor.use_network`.
+Outbound WHOIS-over-Tor behavior is controlled by `tor.use_network`.
 The MCP endpoint is available at `/api/v1/server/mcp` (with `/api/mcp` and
 `/mcp` aliases). See [API Reference](api.md#model-context-protocol) and
 `/server/help/mcp` for setup and tool details.
 
 ## I2P eepsite
 
-I2P eepsite support is available through SAMv3. Enable `server.i2p.enabled`
-to serve the same HTTP pages over I2P; set `server.i2p.expose` to publish its
+I2P eepsite support is available through SAMv3. Enable `i2p.enabled`
+to serve the same HTTP pages over I2P; set `i2p.expose` to publish its
 `.b32.i2p` address in autodiscovery. The router must expose its SAM endpoint at
-`server.i2p.sam_address` (default `127.0.0.1:7656`). The eepsite uses a
+`i2p.sam_address` (default `127.0.0.1:7656`). The eepsite uses a
 separate loopback listener and persistent destination data under `data_dir`.
 
 ## Bulk lookup

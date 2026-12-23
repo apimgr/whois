@@ -212,7 +212,7 @@ UI; the operator edits the files and the server hot-reloads supported changes.
 Defaults are built in; see the configuration guide for precedence and restart requirements. See
 [Configuration](https://apimgr-caswhois.readthedocs.io/en/latest/configuration/)
 for precedence, drop-ins, and reload behavior. For RFC 2136 DNS-01, place the
-`DNSUPDATE_TSIG_FILE` path in `server.ssl.letsencrypt.dns_credentials`; the
+`DNSUPDATE_TSIG_FILE` path in `ssl.letsencrypt.dns_credentials`; the
 server imports BIND or certbot credentials at startup and encrypts the values
 in `secrets.yml`.
 
@@ -339,7 +339,7 @@ Keep all metrics routes behind a trusted-network firewall.
 # Create a backup in the configured backup directory
 caswhois --maintenance backup
 
-# Encrypt backups by setting server.backup.encryption_password in secrets.yml
+# Encrypt backups by setting backup.encryption.password in secrets.yml
 # Verify the newest full backup
 caswhois --maintenance backup test
 # Or verify a named archive: caswhois --maintenance backup test /path/to/archive.tar.gz
