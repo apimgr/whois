@@ -34,7 +34,7 @@ maintainer_email:  casjay@yahoo.com
 - Rate-limited anonymous access; unlimited for server-token holders
 - Bulk lookup (POST, server-token required)
 - Owner/registrant reverse search — `GET /whois/search?owner=...`; searches the persistent local database by registrant name, org, or email; no external API key required; quality grows with usage
-- External reverse WHOIS seeding (optional) — supported providers: securitytrails, whoxy, viewdns; when an owner search returns no local results, optionally query the configured provider AND import its results into the local database via background WHOIS lookups, permanently enriching the dataset; provider key stored in browser localStorage (web), cli.yml (CLI), or server.yml (operator default); server never persists user-supplied per-request keys
+- External reverse WHOIS seeding (optional) — supported providers: securitytrails, whoxy, viewdns; when an owner search returns no local results, optionally query the configured provider AND import its results into the local database via background WHOIS lookups, permanently enriching the dataset; provider key stored in browser localStorage (web), cli.yml (CLI), or secrets.yml (operator default); server never persists user-supplied per-request keys
 - GeoIP enrichment (ASN, Country, City) from MaxMind GeoLite2
 - Tor hidden service support (optional, auto-enabled if Tor detected)
 - Prometheus-compatible metrics endpoint
@@ -45,6 +45,19 @@ maintainer_email:  casjay@yahoo.com
 - TLS via Let's Encrypt (HTTP-01, TLS-ALPN-01, DNS-01)
 - CLI client (caswhois-cli) with TUI, setup wizard, auto-update
 - Shell completions (bash, zsh, fish, powershell)
+
+### Reverse WHOIS server defaults
+
+These project-specific server configuration keys support optional external
+owner-search seeding. They are stored at the top level of `server.yml` or a
+`server.d/` drop-in, except `reverse_whois.api_key`, which is a server-level
+credential stored only in `secrets.yml`.
+
+| Key | Type and allowed values | Default | Validation | Consumer | Reload |
+|-----|-------------------------|---------|------------|----------|--------|
+| `reverse_whois.provider` | String: `securitytrails`, `whoxy`, `viewdns`, or empty | Empty | Unsupported values are ignored with one warning and the lower layer applies | External provider selection after local owner search returns no records | Hot reload |
+| `reverse_whois.api_key` | String credential | Empty | Kept secret; never logged; request-supplied keys are not persisted | Operator default key for the selected external provider | Hot reload |
+| `reverse_whois.max_results` | Integer greater than zero | `100` | Invalid values are ignored with one warning and the lower layer applies | Caps provider results queued for local WHOIS seeding | Hot reload |
 
 **RDAP support (RFC 7480-7485):**
 
