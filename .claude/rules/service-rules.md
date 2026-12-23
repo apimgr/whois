@@ -9,6 +9,7 @@
 ## CRITICAL - ALWAYS DO
 - Follow privilege escalation safeguards.
 - Support required service managers and lifecycle commands.
+- On Windows, let the elevated updater supervise candidate readiness and rollback; the service only consumes its one-shot markers.
 
 ## KEY DECISIONS (pre-answered)
 | Question | Answer | Spec Reference |
@@ -23,7 +24,7 @@
 | Privileged action | Operation requiring elevated permissions |
 
 ## QUICK REFERENCE
-Validate command arguments, permissions, exit status, and service state. Keep OS lifecycle code in `src/svcmgr/`, keep signals in `src/signal/`, and skip PID-file handling on Windows and in containers.
+Validate command arguments, permissions, exit status, and service state. Keep OS lifecycle code in `src/svcmgr/`, signals in `src/signal/`, skip PID-file handling on Windows and in containers, and wait for SCM state transitions before reporting success.
 
 ---
 For complete details, see AI.md PART 23, 24

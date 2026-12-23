@@ -11,6 +11,7 @@
 - Apply security controls and structured logging.
 - Implement required Tor behavior and specified I2P defaults.
 - Persist non-secret server state in the `server_state` table; never put it in configuration or schema-version rows.
+- Use SHA-256 for Gravatar identifiers; the only legacy SHA-1/MD5 exception is operator-selected DNS TSIG for peers with no newer algorithm.
 
 ## KEY DECISIONS (pre-answered)
 | Question | Answer | Spec Reference |
@@ -25,7 +26,7 @@
 | Operator token | Credential authorizing protected operations |
 
 ## QUICK REFERENCE
-Trace request validation, rate/security controls, cache/database access, and response handling. Use the configured default language after unsupported negotiation; keep remote debug forwarding opt-in per sink and audit anchors aligned to the configured filename.
+Trace request validation, rate/security controls, cache/database access, and response handling. Use the configured default language after unsupported negotiation; keep remote debug forwarding opt-in per sink, audit anchors aligned to the configured filename, and every secret migration value out of logs.
 
 ---
 For complete details, see AI.md PART 9, 10, 11, 31

@@ -10,6 +10,7 @@
 - Apply provider-specific triggers and skip conventions.
 - Keep release tag patterns limited to documented stable/beta forms.
 - Filter markdown-only branch events where the provider supports path filters; keep tag and scheduled runs unaffected.
+- Keep CI permissions least-privilege and pin third-party actions to full immutable commit SHAs.
 
 ## KEY DECISIONS (pre-answered)
 | Question | Answer | Spec Reference |
@@ -24,7 +25,7 @@
 | Beta tag | Tag matching the documented beta pattern |
 
 ## QUICK REFERENCE
-Check provider workflows, branch/PR filters, release tags, permissions, secrets, and validation jobs. Keep OCI image paths lowercase and retain the version annotation on each pinned action's uses line.
+Check provider workflows, branch/PR filters, release tags, permissions, secrets, and validation jobs. Keep OCI image paths lowercase and retain the version annotation on each pinned action's uses line. Verify post-push CI and resolve failures before reporting completion.
 
 ---
 For complete details, see AI.md PART 27

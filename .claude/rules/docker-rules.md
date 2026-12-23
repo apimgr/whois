@@ -9,6 +9,7 @@
 ## CRITICAL - ALWAYS DO
 - Keep Docker images reproducible, minimal, and aligned with supported platforms.
 - Follow runtime user, health, and entrypoint requirements.
+- Use the maintained Go toolchain image and disable VCS stamping in Docker builds.
 
 ## KEY DECISIONS (pre-answered)
 | Question | Answer | Spec Reference |
@@ -23,7 +24,7 @@
 | Runtime artifact | Container data created while running |
 
 ## QUICK REFERENCE
-Review build context, stages, platforms, runtime permissions, health checks, and cleanup. Lowercase registry repository paths; keep runtime data and test artifacts in project-scoped temporary storage.
+Review build context, stages, platforms, runtime permissions, health checks, and cleanup. Lowercase registry repository paths; keep runtime data and test artifacts in project-scoped temporary storage and never bake credentials into an image layer.
 
 ---
 For complete details, see AI.md PART 26

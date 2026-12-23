@@ -10,6 +10,7 @@
 - Implement each feature as specified, including configuration, UI/API, docs, and tests.
 - Preserve scheduler, GeoIP, metrics, backup, and update safety requirements.
 - Keep privacy and terms pages synchronized with consent, retention, TLS, and localized operator content.
+- For update failures, preserve the required audit ordering, one-use recovery markers, and readiness deadline before notifying the operator.
 
 ## KEY DECISIONS (pre-answered)
 | Question | Answer | Spec Reference |
@@ -24,7 +25,7 @@
 | Backup | Recoverable copy of configured application data |
 
 ## QUICK REFERENCE
-Check each feature end-to-end: defaults → configuration → service → route/page → docs → tests. Keep security-report notification status tied to successful transport handoff and remote debug forwarding explicitly disabled by default.
+Check each feature end-to-end: defaults → configuration → service → route/page → docs → tests. Keep security-report notification status tied to successful transport handoff, remote debug forwarding disabled by default, and update rollback notices one-use.
 
 ---
 For complete details, see AI.md PART 17-22

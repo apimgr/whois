@@ -15,6 +15,7 @@
 - Resolve mode in this order: CLI `--mode`, `MODE`, `server.mode`, then `production`.
 - Resolve debug in this order: explicit CLI `--debug`, non-empty `DEBUG` (true or false), debug mode default, then false. Never persist the per-run debug flag in `server.yml`.
 - Use `SafePath` for identifier paths, `SafeResourcePath` for relative files, and `SafeDirPath` for directory overrides.
+- Migrate the legacy shared `server.security.webhook_secret` to every IDEA.md-declared provider secret that lacks one, then remove the legacy key from its source after backing it up.
 
 ## KEY DECISIONS (pre-answered)
 | Question | Answer | Spec Reference |
@@ -29,7 +30,7 @@
 | Secret | Sensitive configuration value |
 
 ## QUICK REFERENCE
-Trace defaults, file generation, loading, migration, and runtime use together. Migrate `yaml.d/` to `server.d/`, preserve drop-ins and operator edits, keep credentials in `secrets.yml`, and validate `default_language` against enabled locales.
+Trace defaults, file generation, loading, migration, and runtime use together. Migrate `yaml.d/` to `server.d/`, preserve drop-ins and operator edits, keep credentials in `secrets.yml`, validate `default_language` against enabled locales, and never log secret values during migration.
 
 ---
 For complete details, see AI.md PART 5, 6, 12

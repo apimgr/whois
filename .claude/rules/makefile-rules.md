@@ -9,6 +9,7 @@
 - Keep local development targets aligned with project commands.
 - Keep Docker-backed build and validation targets available.
 - Ensure `make test` runs both the toolchain gate and the Docker-only basic binary tier.
+- Keep one bounded container per Makefile validation phase and place caches and test artifacts under the project temp root.
 
 ## KEY DECISIONS (pre-answered)
 | Question | Answer | Spec Reference |
@@ -23,7 +24,7 @@
 | Container target | Task executed in Docker |
 
 ## QUICK REFERENCE
-Use documented Makefile targets for local development and project validation. Construct the OCI image path from the stable internal name and lowercase it before tagging.
+Use documented Makefile targets for local development and project validation. Construct the OCI image path from the stable internal name and lowercase it before tagging; keep CI provider workflows independent of Makefile targets.
 
 ---
 For complete details, see AI.md PART 25

@@ -13,6 +13,7 @@
 - Translate legal page bodies as well as their headings and controls.
 - Keep the shared header on one non-wrapping row at every width; the mobile menu control stays in the navigation zone, while its checkbox, drawer and scrim stay outside the header.
 - Use only classes listed in the AI.md component catalog, and use the cataloged primary/secondary button variants in the cookie banner.
+- Keep HTML language and direction tied to the resolved request locale; never hardcode English document metadata.
 
 ## KEY DECISIONS (pre-answered)
 | Question | Answer | Spec Reference |
@@ -27,7 +28,7 @@
 | A11Y | Accessibility requirements |
 
 ## QUICK REFERENCE
-Review every page route, template, static asset, translation, and integration behavior. Keep install instructions and the event-triggered install action only on Help; consent and update notices share one bottom banner dock.
+Review every page route, template, static asset, translation, and integration behavior. Keep install instructions and the event-triggered install action only on Help; consent and update notices share one bottom banner dock. Verify every new visible string in every embedded locale.
 
 ---
 For complete details, see AI.md PART 16

@@ -10,6 +10,7 @@
 - Keep server and client CLI behavior aligned with spec.
 - Document flags, defaults, and supported languages.
 - Derive supported-language help output from the shared i18n registry.
+- Count `server.retry` as retries after the first attempt; never retry a non-idempotent POST.
 
 ## KEY DECISIONS (pre-answered)
 | Question | Answer | Spec Reference |
@@ -24,7 +25,7 @@
 | Client binary | WHOIS query CLI executable |
 
 ## QUICK REFERENCE
-Keep flags, help, completions, and docs synchronized; use shared constants and i18n registry. PORT accepts one port or the documented HTTP/HTTPS pair; Windows and containers do not use PID files, and --status reports local health without a release-service request.
+Keep flags, help, completions, and docs synchronized; use shared constants and i18n registry. PORT accepts one port or the documented HTTP/HTTPS pair; Windows and containers do not use PID files; `--status` reports local health without a release-service request. Exit `75` means a staged update is waiting for restart.
 
 ---
 For complete details, see AI.md PART 7, 8, 32
