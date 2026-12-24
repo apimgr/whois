@@ -2366,6 +2366,12 @@
                         "scheduler"
                       ]
                     },
+                    "degraded_reasons": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
                     "features": {
                       "type": "object",
                       "properties": {

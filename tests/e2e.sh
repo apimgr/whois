@@ -15,8 +15,9 @@ CHROME_NAME="${PROJECT_NAME}-chromium-${RUN_ID}"
 RUNNER_NAME="${PROJECT_NAME}-e2e-${RUN_ID}"
 NETWORK_NAME="${PROJECT_NAME}-e2e-net-${RUN_ID}"
 PORT="${E2E_PORT:-$((64000 + RANDOM % 1000))}"
-TEMP_ROOT="${TMPDIR:-/tmp}/${PROJECT_ORG}"
 ARTIFACT_DIR=""
+PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}"
+BIN_DIR=""
 DOCKER_MEM="${DOCKER_MEM:-4g}"
 DOCKER_CPUS="${DOCKER_CPUS:-2}"
 DOCKER_CPU_SHARES="${DOCKER_CPU_SHARES:-256}"
@@ -44,15 +45,28 @@ if [ "$PORT" -lt 64000 ] || [ "$PORT" -gt 64999 ]; then
   exit 2
 fi
 
-mkdir -p "$TEMP_ROOT"
-ARTIFACT_DIR="$(mktemp -d "$TEMP_ROOT/${INTERNAL_NAME}-e2e-XXXXXX")"
+mkdir -p "$PROJECT_TMP_DIR/runs" "$PROJECT_TMP_DIR/go/mod" "$PROJECT_TMP_DIR/go/build"
+ARTIFACT_DIR="$(mktemp -d "$PROJECT_TMP_DIR/runs/${INTERNAL_NAME}-e2e-XXXXXX")"
 chmod 0700 "$ARTIFACT_DIR"
-mkdir -p "$ARTIFACT_DIR/config" "$ARTIFACT_DIR/data" "$ARTIFACT_DIR/log" "$ARTIFACT_DIR/artifacts"
+BIN_DIR="$ARTIFACT_DIR/bin"
+GO_CACHE="${GO_CACHE:-$PROJECT_TMP_DIR/go/mod}"
+GO_BUILD="${GO_BUILD:-$PROJECT_TMP_DIR/go/build}"
+mkdir -p "$BIN_DIR" "$ARTIFACT_DIR/config" "$ARTIFACT_DIR/data" "$ARTIFACT_DIR/log" "$ARTIFACT_DIR/artifacts" "$GO_CACHE" "$GO_BUILD"
 chmod 0700 "$ARTIFACT_DIR/config" "$ARTIFACT_DIR/data" "$ARTIFACT_DIR/log" "$ARTIFACT_DIR/artifacts"
 
 cd "$PROJECT_DIR"
-echo "Building server and CLI binaries for E2E..."
-make BINDIR="$ARTIFACT_DIR/binaries" RELDIR="$ARTIFACT_DIR/releases" PLATFORMS=linux/amd64 build
+echo "Building local-platform server and CLI binaries for E2E..."
+# INTERNAL_NAME is expanded by sh inside the toolchain container.
+# shellcheck disable=SC2016
+timeout -k 30 "$DOCKER_TIMEOUT" docker run --rm --no-healthcheck \
+  --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+  --memory="$DOCKER_MEM" --cpus="$DOCKER_CPUS" --cpu-shares="$DOCKER_CPU_SHARES" \
+  -v "$PROJECT_DIR:/app" -v "$ARTIFACT_DIR:/e2e" \
+  -v "$GO_CACHE:/usr/local/share/go/pkg/mod" -v "$GO_BUILD:/usr/local/share/go/cache" \
+  -w /app -e CGO_ENABLED=0 -e 'GOFLAGS=-mod=mod -buildvcs=false' -e INTERNAL_NAME="$INTERNAL_NAME" \
+  casjaysdev/go:latest sh -c 'go build -buildvcs=false -gcflags "all=-N -l" -o "/e2e/bin/$INTERNAL_NAME" ./src && \
+    if [ -d src/client ]; then go build -buildvcs=false -gcflags "all=-N -l" -o "/e2e/bin/$INTERNAL_NAME-cli" ./src/client; fi && \
+    go test -tags e2e -run "^$" ./tests/e2e/...'
 
 echo "Starting headless Chromium sidecar..."
 timeout -k 30 "$DOCKER_TIMEOUT" docker network create --internal "$NETWORK_NAME" >/dev/null
@@ -73,9 +87,9 @@ if timeout -k 30 "$DOCKER_TIMEOUT" docker run --no-healthcheck --network "$NETWO
   --memory="$DOCKER_MEM" --cpus="$DOCKER_CPUS" --cpu-shares="$DOCKER_CPU_SHARES" \
   -v "$PROJECT_DIR:/app" \
   -v "$ARTIFACT_DIR:/e2e" \
-  -v "$ARTIFACT_DIR/binaries:/binaries:ro" \
-  -v "$HOME/go/pkg/mod:/usr/local/share/go/pkg/mod" \
-  -v "$HOME/.cache/go-build/${PROJECT_NAME}:/usr/local/share/go/cache" \
+  -v "$BIN_DIR:/binaries:ro" \
+  -v "$GO_CACHE:/usr/local/share/go/pkg/mod" \
+  -v "$GO_BUILD:/usr/local/share/go/cache" \
   -w /app -e CGO_ENABLED=0 -e GOFLAGS='-buildvcs=false -mod=mod' \
   -e INTERNAL_NAME="$INTERNAL_NAME" \
   -e DOMAIN="$RUNNER_NAME" \
@@ -89,7 +103,7 @@ if timeout -k 30 "$DOCKER_TIMEOUT" docker run --no-healthcheck --network "$NETWO
   casjaysdev/go:latest bash -euc '
         printf "%s\n" "container-started" > /e2e/runner-stage.log
         SERVER="/binaries/$INTERNAL_NAME"
-        printf "%s\n" "server:" "  config_dir: /e2e/config" "  data_dir: /e2e/data" "  log_dir: /e2e/log" "  fqdn: $E2E_FQDN" "  port: $E2E_PORT" "  database:" "    dir: /e2e/data/db/sqlite" "  geoip:" "    enabled: false" "  ssl:" "    enabled: true" "  rate_limit:" "    read:" "      requests: 10000" "      window: 60" "    write:" "      requests: 1000" "      window: 60" "    health:" "      requests: 1000" "      window: 60" "    strict:" "      requests: 100" "      window: 900" "    auth_failures:" "      requests: 100" "      window: 900" "    global_burst: 12000" > /e2e/config/server.yml
+        printf "%s\n" "server:" "  config_dir: /e2e/config" "  data_dir: /e2e/data" "  log_dir: /e2e/log" "  fqdn: $E2E_FQDN" "  port: $E2E_PORT" "  database:" "    dir: /e2e/data/db/sqlite" "  geoip:" "    enabled: false" "  ssl:" "    enabled: true" "  rate_limit:" "    read:" "      requests: 10000" "      window: 60" "    write:" "      requests: 1000" "      window: 60" "    health:" "      requests: 1000" "      window: 60" "    strict:" "      requests: 100" "      window: 900" "    auth_failures:" "      requests: 100" "      window: 900" "    global_burst: 12000" "web:" "  csrf:" "    enabled: true" > /e2e/config/server.yml
         printf "%s\n" "config-written" >> /e2e/runner-stage.log
         mkdir -p "/e2e/config/ssl/local/$E2E_FQDN"
         openssl req -x509 -newkey rsa:2048 -nodes -keyout "/e2e/config/ssl/local/$E2E_FQDN/key.pem" -out "/e2e/config/ssl/local/$E2E_FQDN/cert.pem" -days 2 -subj "/CN=$E2E_FQDN" -addext "basicConstraints=critical,CA:TRUE" -addext "subjectAltName=DNS:$E2E_FQDN" >/dev/null 2>&1

@@ -48,7 +48,7 @@
       form.elements.theme.value=next;
       try{
         var response=await fetch(form.getAttribute('action'),{method:'POST',body:new FormData(form),credentials:'same-origin'});
-        if(response.redirected){window.location.assign(response.url);return;}
+        if(response.redirected&&new URL(response.url).searchParams.has('consent_required')){window.location.assign(response.url);return;}
         if(!response.ok)throw new Error(String(response.status));
         root.classList.remove.apply(root.classList,themes.map(function(theme){return 'theme-'+theme;}));
         root.classList.add('theme-'+next);
@@ -89,7 +89,7 @@
     var toast=document.createElement('div');toast.className='toast toast-'+type;toast.setAttribute('role','alert');toast.setAttribute('aria-live','polite');
     var icon=document.createElement('span');icon.className='toast-icon';icon.textContent={success:'✓',error:'✗',warning:'⚠',info:'ℹ'}[type];
     var text=document.createElement('span');text.className='toast-message';text.textContent=String(message);
-    var close=document.createElement('button');close.type='button';close.className='toast-close';close.setAttribute('aria-label','Dismiss');close.textContent='×';
+    var close=document.createElement('button');close.type='button';close.className='toast-close';close.setAttribute('aria-label',document.body.dataset.toastDismiss||'Dismiss');close.textContent='×';
     var id=String(++sequence);toast.dataset.toastId=id;toast.append(icon,text,close);
     close.addEventListener('click',function(){dismissToast(id);});toast.addEventListener('click',function(){dismissToast(id);});
     var wait=type==='error'?0:(type==='warning'?warningDuration:duration);
@@ -115,13 +115,13 @@ function copyToClipboard(value){
   field.select();
   var copied=document.execCommand('copy');
   field.remove();
-  return copied?Promise.resolve():Promise.reject(new Error('Clipboard unavailable'));
+  return copied?Promise.resolve():Promise.reject(new Error(document.body.dataset.copyError||'Clipboard unavailable'));
 }
 
 function showCopySuccess(button){
   var icon=button.querySelector('.copy-icon');
   var label=button.querySelector('.copy-text');
-  var copied=button.dataset.copiedLabel||'Copied!';
+  var copied=button.dataset.copiedLabel||document.body.dataset.copySuccess||'Copied!';
   var restore=[];
   if(icon){restore.push([icon,icon.textContent]);icon.textContent='✓';}
   if(label){restore.push([label,label.textContent]);label.textContent=copied;}
@@ -184,7 +184,7 @@ document.addEventListener('click',function(event){
     document.getElementById('r-type').textContent=data.type||'';
     document.getElementById('r-server').textContent=data.server||'';
     document.getElementById('r-ts').textContent=data.timestamp||'';
-    document.getElementById('r-raw').textContent=data.raw||'(no data returned)';
+    document.getElementById('r-raw').textContent=data.raw||document.body.dataset.noData||'(no data returned)';
     resultArea.hidden=false;
   }
 

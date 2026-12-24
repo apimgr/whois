@@ -22,7 +22,8 @@ func NewSQLite(ctx context.Context, cfg *DatabaseConfig) (*DB, error) {
 	}
 
 	database := &DB{
-		Driver: "sqlite",
+		Driver:            "sqlite",
+		initialAppSecrets: cfg.InitialAppSecrets,
 	}
 
 	// Open an independent single-connection writer and pooled read-only handle.
@@ -127,14 +128,17 @@ func SnapshotSQLite(ctx context.Context, sourcePath, destinationPath string) err
 
 // ensureSchema creates all tables if they don't exist (idempotent)
 func (db *DB) ensureSchema(ctx context.Context) error {
-	if err := db.migrateLegacyAPITokens(ctx); err != nil {
-		return err
-	}
-	if err := db.migrateWhoisRecords(ctx); err != nil {
-		return err
-	}
-	if err := db.migrateSchedulerSchema(ctx); err != nil {
-		return err
+	remoteSQL := isRemoteSQLDriver(db.Driver)
+	if !remoteSQL {
+		if err := db.migrateLegacyAPITokens(ctx); err != nil {
+			return err
+		}
+		if err := db.migrateWhoisRecords(ctx); err != nil {
+			return err
+		}
+		if err := db.migrateSchedulerSchema(ctx); err != nil {
+			return err
+		}
 	}
 	statements := []string{
 		// Persistent non-secret application state (AI.md PART 10).
@@ -398,6 +402,9 @@ func (db *DB) ensureSchema(ctx context.Context) error {
 		`CREATE INDEX IF NOT EXISTS idx_api_tokens_active ON api_tokens(revoked_at) WHERE revoked_at IS NULL`,
 		`CREATE INDEX IF NOT EXISTS idx_backups_created ON backups(created_at)`,
 	}
+	if remoteSQL {
+		return db.ensureRemoteSchema(ctx, statements)
+	}
 
 	for _, stmt := range statements {
 		if err := db.ExecWrite(ctx, stmt); err != nil {
@@ -502,6 +509,9 @@ func (db *DB) migrateSchedulerSchema(ctx context.Context) error {
 }
 
 func (db *DB) schemaColumns(ctx context.Context, table string) (map[string]bool, error) {
+	if isRemoteSQLDriver(db.Driver) {
+		return db.remoteColumns(ctx, table)
+	}
 	rows, err := db.Read().QueryContext(ctx, `PRAGMA table_info(`+quoteIdentifier(table)+`)`)
 	if err != nil {
 		return nil, fmt.Errorf("inspect %s columns: %w", table, err)
@@ -668,6 +678,16 @@ func (db *DB) migrateWhoisRecords(ctx context.Context) error {
 
 func (db *DB) initializeAppSecrets(ctx context.Context) error {
 	return db.Write(ctx, func(tx *sql.Tx) error {
+		for name, value := range db.initialAppSecrets {
+			if name == "" || value == "" {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx,
+				`INSERT INTO app_secrets (name, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(name) DO NOTHING`,
+				name, value, time.Now().UTC().Format(time.RFC3339)); err != nil {
+				return fmt.Errorf("import legacy %s: %w", name, err)
+			}
+		}
 		for _, name := range []string{"installation_secret", "cookie_signing_key", "csrf_token_secret"} {
 			var exists int
 			err := tx.QueryRowContext(ctx, `SELECT 1 FROM app_secrets WHERE name = ?`, name).Scan(&exists)
@@ -678,13 +698,14 @@ func (db *DB) initializeAppSecrets(ctx context.Context) error {
 				return fmt.Errorf("check %s: %w", name, err)
 			}
 
-			value := make([]byte, 32)
-			if _, err := rand.Read(value); err != nil {
+			randomValue := make([]byte, 32)
+			if _, err := rand.Read(randomValue); err != nil {
 				return fmt.Errorf("generate %s: %w", name, err)
 			}
+			value := base64.StdEncoding.EncodeToString(randomValue)
 			_, err = tx.ExecContext(ctx,
 				`INSERT INTO app_secrets (name, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(name) DO NOTHING`,
-				name, base64.StdEncoding.EncodeToString(value), time.Now().UTC().Format(time.RFC3339),
+				name, value, time.Now().UTC().Format(time.RFC3339),
 			)
 			if err != nil {
 				return fmt.Errorf("store %s: %w", name, err)

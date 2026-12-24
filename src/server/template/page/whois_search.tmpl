@@ -1,0 +1,49 @@
+{{define "page_head"}}
+<meta name="description" content="{{t .Lang "help.feature_owner_search_desc"}}">
+<title>{{t .Lang "help.feature_owner_search_title"}} — {{.AppName}}</title>
+{{end}}
+
+{{define "page_content"}}
+<main id="main-content" class="site-main container container-md">
+  <header class="page-header">
+    <h1 class="page-title">{{t .Lang "help.feature_owner_search_title"}}</h1>
+    <p class="page-lead">{{t .Lang "help.feature_owner_search_desc"}}</p>
+  </header>
+  <section class="section-card" aria-labelledby="owner-search-heading">
+    <h2 id="owner-search-heading">{{t .Lang "common.search"}}</h2>
+    <form method="get" action="{{path "/whois/search"}}" class="stack">
+      <label for="owner-query">{{t .Lang "whois.query_label"}}</label>
+      <input id="owner-query" name="owner" type="search" value="{{.Owner}}" maxlength="255" required>
+      <button class="btn btn-primary" type="submit">{{t .Lang "common.search"}}</button>
+    </form>
+  </section>
+  {{if .Searched}}
+  <section class="section-card" aria-labelledby="owner-results-heading">
+    <h2 id="owner-results-heading">{{t .Lang "common.details"}}</h2>
+    {{if .Results}}
+    <div class="table-wrapper">
+      <table class="data-table">
+        <thead><tr><th scope="col">{{t .Lang "whois.result_query"}}</th><th scope="col">{{t .Lang "whois.result_server"}}</th></tr></thead>
+        <tbody>
+          {{range .Results}}
+          <tr>
+            <td><a href="{{path "/whois"}}?q={{.Domain}}">{{.Domain}}</a></td>
+            <td>{{.Source}}</td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{else}}
+    <p class="empty-state" role="status">{{t .Lang "common.no_data_returned"}}</p>
+    {{end}}
+    <p role="status">{{.Total}} · {{.Page}} / {{.Pages}}</p>
+  </section>
+  {{end}}
+</main>
+{{end}}
+
+{{define "page_scripts"}}
+{{end}}
+
+{{template "public.tmpl" .}}

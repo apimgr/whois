@@ -199,6 +199,7 @@ func TestMCPRejectsUnsupportedProtocolBeforeHeaderMismatch(t *testing.T) {
 }
 
 func TestMCPHelpAPIUsesLiveToolsAndRequestURL(t *testing.T) {
+	t.Setenv("DOMAIN", "whois.example.test")
 	s := newTestServer(t)
 	req := httptest.NewRequest(http.MethodGet, "https://whois.example.test/api/v1/server/help/mcp", nil)
 	rec := httptest.NewRecorder()
@@ -246,6 +247,7 @@ func TestMCPHelpAPIUsesLiveToolsAndRequestURL(t *testing.T) {
 }
 
 func TestMCPHelpPageCopiesRenderedConnectionSnippets(t *testing.T) {
+	t.Setenv("DOMAIN", "whois.example.test")
 	s := newTestServer(t)
 	req := httptest.NewRequest(http.MethodGet, "http://whois.example.test/server/help/mcp", nil)
 	rec := httptest.NewRecorder()

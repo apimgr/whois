@@ -90,6 +90,37 @@ func TestExportAndRestoreAppSecrets(t *testing.T) {
 	}
 }
 
+func TestInitializeAppSecretsImportsLegacyValuesIdempotently(t *testing.T) {
+	dir := t.TempDir()
+	initial := map[string]string{
+		"installation_secret":                "legacy-base64-value",
+		"installation_secret_previous_until": "2030-01-02T03:04:05Z",
+	}
+	open := func(values map[string]string) *DB {
+		database, err := New(context.Background(), &DatabaseConfig{Driver: "sqlite", Path: dir, Pool: DefaultPoolConfig(), InitialAppSecrets: values})
+		if err != nil {
+			t.Fatalf("open database: %v", err)
+		}
+		t.Cleanup(func() { _ = database.Close() })
+		return database
+	}
+	first := open(initial)
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	second := open(map[string]string{"installation_secret": "replacement-must-not-win"})
+	got, err := second.ExportAppSecrets(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["installation_secret"] != initial["installation_secret"] {
+		t.Fatalf("existing imported secret changed after restart: %q", got["installation_secret"])
+	}
+	if got["installation_secret_previous_until"] != initial["installation_secret_previous_until"] {
+		t.Fatalf("legacy expiration was not imported: %q", got["installation_secret_previous_until"])
+	}
+}
+
 func TestCopySQLiteTablePreservesValues(t *testing.T) {
 	ctx := context.Background()
 	source, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "source.db"))
@@ -182,9 +213,16 @@ func TestNormalizeDriver(t *testing.T) {
 		{"turso", "libsql"},
 		{"LibSQL", "libsql"},
 		{"  Turso  ", "libsql"},
-		// Unknown drivers are returned lowercased
 		{"postgres", "postgres"},
+		{"pgsql", "postgres"},
+		{"postgresql", "postgres"},
+		{"POSTGRESQL", "postgres"},
 		{"mysql", "mysql"},
+		{"mariadb", "mysql"},
+		{"mssql", "mssql"},
+		{"sqlserver", "mssql"},
+		// Unknown drivers are returned lowercased
+		{"new-driver", "new-driver"},
 		{"MYSQL", "mysql"},
 		{"", ""},
 	}

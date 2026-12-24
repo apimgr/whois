@@ -1273,6 +1273,9 @@ func TestLoadConfig_ExistingConfig(t *testing.T) {
 	if cfg.Port != 64321 {
 		t.Errorf("loadConfig() port = %d, want 64321 from server.yml", cfg.Port)
 	}
+	if !cfg.CSRF.Enabled {
+		t.Error("loadConfig() disabled CSRF when the minimal config omitted the setting")
+	}
 }
 
 // TestLoadConfig_InvalidMode verifies that an invalid mode in an existing server.yml

@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -eo pipefail
 
+PROJECT_DIR="$(git rev-parse --show-toplevel)"
+cd "$PROJECT_DIR"
+
 # Check if incus is available
 if ! command -v incus &>/dev/null; then
   echo "ERROR: incus not found. Install incus or use tests/docker.sh" >&2
@@ -55,41 +58,25 @@ __cleanup() {
 }
 trap __cleanup EXIT INT TERM
 
-TEMP_PARENT="${TMPDIR:-/tmp}/$PROJECT_ORG"
-mkdir -p "$TEMP_PARENT"
-BUILD_ROOT="$(mktemp -d "$TEMP_PARENT/$INTERNAL_NAME-XXXXXX")"
+PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}"
+mkdir -p "$PROJECT_TMP_DIR/runs"
+BUILD_ROOT="$(mktemp -d "$PROJECT_TMP_DIR/runs/${INTERNAL_NAME}-XXXXXX")"
 chmod 0700 "$BUILD_ROOT"
-BIN_DIR="$BUILD_ROOT/binaries"
-RELEASE_DIR="$BUILD_ROOT/releases"
+BIN_DIR="$BUILD_ROOT/bin"
+GO_CACHE="${GO_CACHE:-$PROJECT_TMP_DIR/go/mod}"
+GO_BUILD="${GO_BUILD:-$PROJECT_TMP_DIR/go/build}"
+mkdir -p "$BIN_DIR" "$GO_CACHE" "$GO_BUILD"
 
-# Build — use Makefile if present (standard for all bootstrapped projects)
-# Output always lands in $BIN_DIR
-if [ -f "Makefile" ]; then
-  echo "Building with make build..."
-  make build BINDIR="$BIN_DIR" RELDIR="$RELEASE_DIR"
-else
-  # No Makefile yet — fallback to direct docker run
-  echo "Building in Docker (no Makefile)..."
-  GO_CACHE="${GO_CACHE:-$HOME/go/pkg/mod}"
-  GO_BUILD="${GO_BUILD:-$HOME/.cache/go-build/${PROJECT_NAME}}"
-  mkdir -p "$GO_CACHE" "$GO_BUILD" "$BIN_DIR"
-  docker run --rm \
-    --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
-    -v "$PWD:/app" \
-    -v "$GO_CACHE:/usr/local/share/go/pkg/mod" \
-    -v "$GO_BUILD:/usr/local/share/go/cache" \
-    -w /app -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false \
-    casjaysdev/go:latest go build -buildvcs=false -trimpath -ldflags "-s -w" -o "/app/${BIN_DIR}/${PROJECT_NAME}" ./src
-  if [ -d "src/client" ]; then
-    docker run --rm \
-      --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
-      -v "$PWD:/app" \
-      -v "$GO_CACHE:/usr/local/share/go/pkg/mod" \
-      -v "$GO_BUILD:/usr/local/share/go/cache" \
-      -w /app -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false \
-      casjaysdev/go:latest go build -buildvcs=false -trimpath -ldflags "-s -w" -o "/app/${BIN_DIR}/${PROJECT_NAME}-cli" ./src/client
-  fi
-fi
+echo "Building local-platform server and CLI binaries in the toolchain container..."
+# INTERNAL_NAME is expanded by sh inside the toolchain container.
+# shellcheck disable=SC2016
+timeout -k 30 "$INCUS_RUN_TIMEOUT" docker run --rm --no-healthcheck \
+  --name "${PROJECT_NAME}-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8)" \
+  -v "$PROJECT_DIR:/app" -v "$BUILD_ROOT:/run" \
+  -v "$GO_CACHE:/usr/local/share/go/pkg/mod" -v "$GO_BUILD:/usr/local/share/go/cache" \
+  -w /app -e CGO_ENABLED=0 -e 'GOFLAGS=-mod=mod -buildvcs=false' -e INTERNAL_NAME="$INTERNAL_NAME" \
+  casjaysdev/go:latest sh -c 'go build -buildvcs=false -gcflags "all=-N -l" -o "/run/bin/$INTERNAL_NAME" ./src && \
+    if [ -d src/client ]; then go build -buildvcs=false -gcflags "all=-N -l" -o "/run/bin/$INTERNAL_NAME-cli" ./src/client; fi'
 
 REMOTE_LIB=$(
   cat <<'REMOTE_LIB_EOF'
@@ -259,10 +246,10 @@ if [ -f /usr/local/bin/${PROJECT_NAME}-cli ]; then
 
     echo '--- CLI Full Functionality Tests ---'
     if [ -n "${OPERATOR_TOKEN:-}" ]; then
-        ${PROJECT_NAME}-cli --server http://localhost:$(__port) --token "$OPERATOR_TOKEN" status || __fail "CLI status"
+        ${PROJECT_NAME}-cli --server http://localhost:$(__port) --token "$OPERATOR_TOKEN" --status || __fail "CLI status"
         # Project-specific CLI commands go here (IDEA.md)
     else
-        ${PROJECT_NAME}-cli --server http://localhost:$(__port) status || echo 'CLI status (no token) failed or not applicable'
+        ${PROJECT_NAME}-cli --server http://localhost:$(__port) --status || echo 'CLI status (no token) failed or not applicable'
     fi
 else
     echo 'client not installed - skipping'
@@ -483,10 +470,10 @@ __run_mode() {
   fi
 
   echo "=== [$init] Copying binaries to container ==="
-  incus file push "${BIN_DIR}/${PROJECT_NAME}" "$container/usr/local/bin/"
+  incus file push "${BIN_DIR}/${INTERNAL_NAME}" "$container/usr/local/bin/"
   __iexec "$INCUS_OP_TIMEOUT" "$container" chmod +x "/usr/local/bin/${PROJECT_NAME}"
-  if [ -f "${BIN_DIR}/${PROJECT_NAME}-cli" ]; then
-    incus file push "${BIN_DIR}/${PROJECT_NAME}-cli" "$container/usr/local/bin/"
+  if [ -f "${BIN_DIR}/${INTERNAL_NAME}-cli" ]; then
+    incus file push "${BIN_DIR}/${INTERNAL_NAME}-cli" "$container/usr/local/bin/"
     __iexec "$INCUS_OP_TIMEOUT" "$container" chmod +x "/usr/local/bin/${PROJECT_NAME}-cli"
   fi
 

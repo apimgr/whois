@@ -184,6 +184,10 @@ func (s *Server) csrfRequired(r *http.Request) bool {
 	if !s.config.CSRF.Enabled {
 		return false
 	}
+	apiBase := strings.TrimSuffix(s.config.APIBasePath(), "/")
+	if r.URL.Path == "/api" || strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == apiBase || strings.HasPrefix(r.URL.Path, apiBase+"/") {
+		return false
+	}
 	switch r.Method {
 	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
 	default:
@@ -235,13 +239,41 @@ func (s *Server) csrfValid(r *http.Request) bool {
 // with the canonical 403 CSRF_FAILED error body.
 func (s *Server) requireCSRF(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if s.csrfRequired(r) && !s.csrfValid(r) {
-			if s.logger != nil {
-				s.logger.Warn("security.csrf_failure", "path", r.URL.Path, "remote_addr", r.RemoteAddr, "reason", "token_mismatch_or_missing")
-			}
-			SendError(w, ErrCSRFFailed, "CSRF token validation failed")
+		required := s.csrfRequired(r)
+		if required && !s.csrfValid(r) {
+			s.rejectCSRF(w, r)
 			return
 		}
 		next(w, r)
 	}
+}
+
+func (s *Server) rejectCSRF(w http.ResponseWriter, r *http.Request) {
+	if s.logger != nil {
+		reason := "token_mismatch"
+		cookieName := s.config.CSRF.CookieName
+		if cookieName == "" {
+			cookieName = "csrf_token"
+		}
+		cookie, cookieErr := r.Cookie(cookieName)
+		if cookieErr != nil || cookie.Value == "" {
+			reason = "cookie_missing"
+		} else {
+			headerName := s.config.CSRF.HeaderName
+			if headerName == "" {
+				headerName = "X-CSRF-Token"
+			}
+			submitted := r.Header.Get(headerName)
+			if submitted == "" {
+				submitted = r.FormValue("csrf_token")
+			}
+			if submitted == "" {
+				reason = "submitted_token_missing"
+			} else if subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(submitted)) == 1 && !s.validCSRFToken(r.Context(), submitted) {
+				reason = "token_signature_invalid"
+			}
+		}
+		s.logger.Warn("security.csrf_failure", "path", r.URL.Path, "remote_addr", r.RemoteAddr, "reason", reason)
+	}
+	SendError(w, ErrCSRFFailed, "CSRF token validation failed")
 }

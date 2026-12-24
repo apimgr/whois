@@ -27,7 +27,7 @@ func TestPersistCheckHandlesOptionalAndAvailableResults(t *testing.T) {
 	if len(store.args) != 5 || store.args[0] != string(ChannelBeta) || store.args[2] != "1.0.0" || store.args[3] != 0 {
 		t.Fatalf("persisted unavailable update state = %#v", store.args)
 	}
-	if err := PersistCheck(context.Background(), store, ChannelDaily, &UpdateInfo{CurrentVersion: "1.0.0", LatestVersion: "2.0.0", Available: true}); err != nil {
+	if err := PersistCheck(context.Background(), store, ChannelDevel, &UpdateInfo{CurrentVersion: "1.0.0", LatestVersion: "2.0.0", Available: true}); err != nil {
 		t.Fatal(err)
 	}
 	if store.args[2] != "2.0.0" || store.args[3] != 1 {

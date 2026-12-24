@@ -35,7 +35,42 @@ func TestSecurityPagesAndAPIAreAvailable(t *testing.T) {
 	}
 }
 
+func TestLocaleJSONRouteIsNotRegistered(t *testing.T) {
+	s := newTestServer(t)
+	req := httptest.NewRequest(http.MethodGet, "/locales/en.json", nil)
+	recorder := httptest.NewRecorder()
+	s.setupRoutes().ServeHTTP(recorder, req)
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("GET /locales/en.json status = %d, want 404", recorder.Code)
+	}
+}
+
+func TestDebugComponentsPageUsesLocalizedGalleryCopy(t *testing.T) {
+	s := newTestServer(t)
+	s.config.Debug = true
+	s.config.ServerToken = "adm_gallery_test_token"
+	request := httptest.NewRequest(http.MethodGet, "/debug/components?lang=es", nil)
+	request.Header.Set("Authorization", "Bearer "+s.config.ServerToken)
+	recorder := httptest.NewRecorder()
+	s.languageMiddleware(s.setupRoutes()).ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("GET /debug/components status = %d: %s", recorder.Code, recorder.Body.String())
+	}
+	body := recorder.Body.String()
+	for _, translated := range []string{"Galería de componentes", "Botones", "Campos y grupos de formulario", "Descartar"} {
+		if !strings.Contains(body, translated) {
+			t.Errorf("Spanish component gallery is missing %q", translated)
+		}
+	}
+	for _, untranslated := range []string{">Component Gallery<", ">Buttons<", "aria-label=\"Dismiss success toast\""} {
+		if strings.Contains(body, untranslated) {
+			t.Errorf("Spanish component gallery contains untranslated copy %q", untranslated)
+		}
+	}
+}
+
 func TestSecurityAPIListsConfiguredDisclosureChannels(t *testing.T) {
+	t.Setenv("DOMAIN", "whois.example.test")
 	s := newTestServer(t)
 	s.config.Pages.Contact.Enabled = false
 	s.config.Contact.Security.Email = "security@example.test"
@@ -102,7 +137,7 @@ func TestRegisteredServerPagesUseSharedShell(t *testing.T) {
 		t.Fatalf("seed public security report status page: %v", err)
 	}
 	paths := []string{
-		"/", "/server/about", "/server/docs", "/server/docs/swagger",
+		"/", "/whois", "/whois/search?owner=Example+Org", "/server/about", "/server/docs", "/server/docs/swagger",
 		"/server/docs/graphql", "/server/privacy", "/server/contact", "/server/contact?type=privacy", "/server/preferences",
 		"/server/help", "/server/terms",
 		"/server/dpo", "/server/security", "/server/security/policy", "/server/security/thanks", "/server/healthz",
@@ -393,10 +428,55 @@ func assertRenderedPageConformance(t *testing.T, path, body string) {
 	if strings.HasPrefix(path, "/server/") {
 		assertSectionCardConformance(t, path, doc)
 	}
+	assertInstallActionConformance(t, path, doc)
 	if strings.HasPrefix(path, "/server/contact?") {
 		assertHoneypotConformance(t, path, doc)
 	}
 	assertHeaderConformance(t, path, doc)
+}
+
+func assertInstallActionConformance(t *testing.T, path string, doc *htmlparse.Node) {
+	t.Helper()
+	isHelp := path == "/server/help"
+	installCards := 0
+	installActions := 0
+	var inspect func(*htmlparse.Node, bool)
+	inspect = func(node *htmlparse.Node, insideInstallCard bool) {
+		if node.Type == htmlparse.ElementNode {
+			id, _ := htmlAttribute(node, "id")
+			classes, _ := htmlAttribute(node, "class")
+			if id == "install" {
+				installCards++
+				insideInstallCard = true
+				if node.Data != "section" || !strings.Contains(" "+strings.Join(strings.Fields(classes), " ")+" ", " section-card ") {
+					t.Errorf("%s install content is not in the dedicated section card", path)
+				}
+			}
+			if _, ok := htmlAttribute(node, "data-install-action"); ok {
+				installActions++
+				if !insideInstallCard {
+					t.Errorf("%s has an install action outside the Help install card", path)
+				}
+			}
+		}
+		if node.Type == htmlparse.TextNode && strings.Contains(strings.ToLower(node.Data), "install") && !insideInstallCard {
+			t.Errorf("%s has install wording outside the Help install card", path)
+		}
+		for child := node.FirstChild; child != nil; child = child.NextSibling {
+			inspect(child, insideInstallCard)
+		}
+	}
+	inspect(doc, false)
+	wantCards, wantActions := 0, 0
+	if isHelp {
+		wantCards, wantActions = 1, 1
+	}
+	if installCards != wantCards {
+		t.Errorf("%s has %d install cards; want %d", path, installCards, wantCards)
+	}
+	if installActions != wantActions {
+		t.Errorf("%s has %d install actions; want %d", path, installActions, wantActions)
+	}
 }
 
 func assertHoneypotConformance(t *testing.T, path string, doc *htmlparse.Node) {

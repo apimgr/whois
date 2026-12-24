@@ -31,3 +31,26 @@ func TestCSRFTokenUsesHMACSecretAndGraceKey(t *testing.T) {
 		t.Fatal("valid grace-period CSRF token was not preserved")
 	}
 }
+
+func TestRequireCSRFRejectsMissingBrowserToken(t *testing.T) {
+	s := newTestServer(t)
+	handler := s.requireCSRF(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	request := httptest.NewRequest(http.MethodPost, "/server/preferences", nil)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusForbidden {
+		t.Fatalf("POST without a CSRF token = %d, want %d", response.Code, http.StatusForbidden)
+	}
+}
+
+func TestCSRFRequiredExcludesAPIPaths(t *testing.T) {
+	s := newTestServer(t)
+	for _, path := range []string{"/api", "/api/healthz", "/api/v1/server/preferences"} {
+		request := httptest.NewRequest(http.MethodPost, path, nil)
+		if s.csrfRequired(request) {
+			t.Errorf("POST %s requires frontend CSRF validation", path)
+		}
+	}
+}

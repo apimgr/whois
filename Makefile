@@ -20,8 +20,10 @@ BUILD_EPOCH := $(shell date -u +%s)
 BUILD_DATE := $(shell date -u -d @$(BUILD_EPOCH) +%Y-%m-%dT%H:%M:%SZ)
 OFFICIAL_SITE := $(shell if [ -s site.txt ]; then cat site.txt; else printf '%s' "$(OFFICIAL_SITE)"; fi)
 
-BINDIR := binaries
-RELDIR := releases
+PROJECT_TMP_ROOT := $(if $(strip $(TMPDIR)),$(TMPDIR),$(HOME)/.local/tmp)
+PROJECT_TMP_DIR ?= $(PROJECT_TMP_ROOT)/$(PROJECT_ORG)/$(INTERNAL_NAME)
+BINDIR ?= $(PROJECT_TMP_DIR)/go/bin
+RELDIR ?= $(PROJECT_TMP_DIR)/go/release
 GO_CACHE ?= $(HOME)/go/pkg/mod
 GO_BUILD ?= $(HOME)/.cache/go-build/$(PROJECT_NAME)
 REGISTRY ?= ghcr.io/$(PROJECT_ORG)/$(INTERNAL_NAME)
@@ -30,14 +32,19 @@ DOCKER_MEM ?= 4g
 DOCKER_CPUS ?= 2
 DOCKER_CPU_SHARES ?= 256
 DOCKER_TIMEOUT ?= 3600
+DOCKER_NETWORK ?=
 INCUS_MODE ?= all
 LDFLAGS := -s -w -X 'main.Version=$(VERSION)' -X 'main.CommitID=$(COMMIT_ID)' -X 'main.BuildEpoch=$(BUILD_EPOCH)' -X 'main.OfficialSite=$(OFFICIAL_SITE)'
 GO_DOCKER_RUN := timeout -k 30 $(DOCKER_TIMEOUT) docker run --rm --no-healthcheck \
 	--name $(PROJECT_NAME)-$$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n' | cut -c1-8) \
+	$(if $(strip $(DOCKER_NETWORK)),--network $(DOCKER_NETWORK),) \
 	--memory=$(DOCKER_MEM) --cpus=$(DOCKER_CPUS) --cpu-shares=$(DOCKER_CPU_SHARES) \
 	-v "$(PWD)":/app -v "$(abspath $(BINDIR))":/output -v "$(GO_CACHE)":/usr/local/share/go/pkg/mod \
 	-v "$(GO_BUILD)":/usr/local/share/go/cache -w /app \
-	-e CGO_ENABLED=0 -e "GOFLAGS=-buildvcs=false -mod=mod"
+	-e CGO_ENABLED=0 -e "GOFLAGS=-buildvcs=false -mod=mod" \
+	-e "APIMGR_TEST_LIBSQL_URL=$(APIMGR_TEST_LIBSQL_URL)" -e "APIMGR_TEST_LIBSQL_TOKEN=$(APIMGR_TEST_LIBSQL_TOKEN)" \
+	-e "APIMGR_TEST_POSTGRES_URL=$(APIMGR_TEST_POSTGRES_URL)" -e "APIMGR_TEST_MYSQL_URL=$(APIMGR_TEST_MYSQL_URL)" \
+	-e "APIMGR_TEST_MSSQL_URL=$(APIMGR_TEST_MSSQL_URL)"
 GO_DOCKER := $(GO_DOCKER_RUN) casjaysdev/go:latest
 GRAPHQL_SCHEMA_RUN ?= $(GO_DOCKER) go run ./src/tools/graphql-schema
 

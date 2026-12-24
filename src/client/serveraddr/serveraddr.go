@@ -84,6 +84,7 @@ func check(ctx context.Context, raw string, client *http.Client) (normalized str
 	if err != nil {
 		return "", fmt.Errorf("create autodiscovery request: %w", err)
 	}
+	req.Header.Set("Accept", "application/json")
 	response, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("autodiscovery request failed: %w", err)

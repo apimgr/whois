@@ -42,6 +42,7 @@ func TestHandleSecurityTxt(t *testing.T) {
 
 // TestHandleSecurityTxtWithFQDN verifies the contact email uses configured FQDN.
 func TestHandleSecurityTxtWithFQDN(t *testing.T) {
+	t.Setenv("DOMAIN", "example.com")
 	s := newTestServer(t)
 	s.config.FQDN = "example.com"
 	req := httptest.NewRequest(http.MethodGet, "/.well-known/security.txt", nil)
@@ -56,6 +57,7 @@ func TestHandleSecurityTxtWithFQDN(t *testing.T) {
 }
 
 func TestHandleSecurityTxtPublishesDisclosureChannels(t *testing.T) {
+	t.Setenv("DOMAIN", "whois.example.test")
 	s := newTestServer(t)
 	s.config.FQDN = "whois.example.test"
 	s.config.TLS.Enabled = true
@@ -112,6 +114,7 @@ func TestHandleSitemap(t *testing.T) {
 
 // TestHandleSitemapUsesRequestHost verifies sitemap URLs use the request host.
 func TestHandleSitemapUsesRequestHost(t *testing.T) {
+	t.Setenv("DOMAIN", "example.com")
 	s := newTestServer(t)
 	req := httptest.NewRequest(http.MethodGet, "/sitemap.xml", nil)
 	rr := httptest.NewRecorder()
@@ -125,6 +128,7 @@ func TestHandleSitemapUsesRequestHost(t *testing.T) {
 }
 
 func TestHandleSitemapSplitsAndFiltersByRobots(t *testing.T) {
+	t.Setenv("DOMAIN", "example.com")
 	s := newTestServer(t)
 	s.config.SEO.Sitemap.MaxURLs = 2
 	s.config.Web.Robots.Deny = []string{"/server/privacy"}
@@ -165,6 +169,7 @@ func TestHandleSitemapSplitsAndFiltersByRobots(t *testing.T) {
 }
 
 func TestSitemapImagesUseConfiguredPrimaryImage(t *testing.T) {
+	t.Setenv("DOMAIN", "example.com")
 	s := newTestServer(t)
 	s.config.SEO.Sitemap.IncludeImages = true
 	s.config.SEO.OGImage = "/assets/site.png"
@@ -201,6 +206,7 @@ func TestHandleRobotsTxt(t *testing.T) {
 
 // TestHandleRobotsTxtUsesRequestHost verifies the Sitemap directive uses the request host.
 func TestHandleRobotsTxtUsesRequestHost(t *testing.T) {
+	t.Setenv("DOMAIN", "example.com")
 	s := newTestServer(t)
 	req := httptest.NewRequest(http.MethodGet, "/robots.txt", nil)
 	rr := httptest.NewRecorder()
@@ -242,6 +248,7 @@ func TestHandleLLMsTxt(t *testing.T) {
 
 // TestHandleLLMsTxtUsesRequestHost verifies llms.txt uses the request host.
 func TestHandleLLMsTxtUsesRequestHost(t *testing.T) {
+	t.Setenv("DOMAIN", "example.com")
 	s := newTestServer(t)
 	req := httptest.NewRequest(http.MethodGet, "/llms.txt", nil)
 	rr := httptest.NewRecorder()
@@ -403,7 +410,7 @@ func TestHandleMetricsWithTokenValidAuth(t *testing.T) {
 	}
 }
 
-// --- cli_binary.go: handleCLIBinaryDownload, handleLocaleJSON ---
+// --- cli_binary.go: handleCLIBinaryDownload ---
 
 // TestHandleCLIBinaryDownloadMethodNotAllowed verifies POST returns 405.
 func TestHandleCLIBinaryDownloadMethodNotAllowed(t *testing.T) {
@@ -458,55 +465,6 @@ func TestHandleCLIBinaryDownloadHEAD(t *testing.T) {
 	// Should be 404 since the file doesn't exist, but not 405
 	if rr.Code == http.StatusMethodNotAllowed {
 		t.Error("HEAD method should be allowed")
-	}
-}
-
-// TestHandleLocaleJSONSupportedLang verifies /locales/en.json returns JSON.
-func TestHandleLocaleJSONSupportedLang(t *testing.T) {
-	s := newTestServer(t)
-	req := httptest.NewRequest(http.MethodGet, "/locales/en.json", nil)
-	rr := httptest.NewRecorder()
-	s.handleLocaleJSON(rr, req)
-	if rr.Code != http.StatusOK {
-		t.Errorf("status = %d, want 200 for /locales/en.json", rr.Code)
-	}
-	ct := rr.Header().Get("Content-Type")
-	if !strings.Contains(ct, "application/json") {
-		t.Errorf("Content-Type = %q, want application/json", ct)
-	}
-}
-
-// TestHandleLocaleJSONUnsupportedLangFallsBackToEn verifies unsupported lang falls back to en.
-func TestHandleLocaleJSONUnsupportedLangFallsBackToEn(t *testing.T) {
-	s := newTestServer(t)
-	req := httptest.NewRequest(http.MethodGet, "/locales/xx.json", nil)
-	rr := httptest.NewRecorder()
-	s.handleLocaleJSON(rr, req)
-	// Should return 200 (falls back to en, not 404 or 400)
-	if rr.Code != http.StatusOK {
-		t.Errorf("status = %d, want 200 (fallback to en for unsupported lang)", rr.Code)
-	}
-}
-
-// TestHandleLocaleJSONMethodNotAllowed verifies POST returns 405.
-func TestHandleLocaleJSONMethodNotAllowed(t *testing.T) {
-	s := newTestServer(t)
-	req := httptest.NewRequest(http.MethodPost, "/locales/en.json", nil)
-	rr := httptest.NewRecorder()
-	s.handleLocaleJSON(rr, req)
-	if rr.Code != http.StatusMethodNotAllowed {
-		t.Errorf("status = %d, want 405", rr.Code)
-	}
-}
-
-// TestHandleLocaleJSONHEAD verifies HEAD is allowed.
-func TestHandleLocaleJSONHEAD(t *testing.T) {
-	s := newTestServer(t)
-	req := httptest.NewRequest(http.MethodHead, "/locales/en.json", nil)
-	rr := httptest.NewRecorder()
-	s.handleLocaleJSON(rr, req)
-	if rr.Code == http.StatusMethodNotAllowed {
-		t.Error("HEAD method should be allowed for locale JSON")
 	}
 }
 

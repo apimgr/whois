@@ -431,21 +431,21 @@ func TestCORSMiddlewareDisabled(t *testing.T) {
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
-	h := CORSMiddleware(config.CORSConfig{AllowedOrigins: []string{""}}, nil)(next)
+	h := CORSMiddleware(config.CORSConfig{AllowedOrigins: []string{""}})(next)
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/test", nil)
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, req)
 	if rr.Header().Get("Access-Control-Allow-Origin") != "" {
-		t.Error("CORS headers set when allowed_origins = [\"\"]")
+		t.Error("CORS headers set when web.cors is empty")
 	}
 }
 
-// TestCORSMiddlewareWildcard verifies "*" allowed_origins allows all origins.
+// TestCORSMiddlewareWildcard verifies web.cors="*" allows all origins.
 func TestCORSMiddlewareWildcard(t *testing.T) {
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
-	h := CORSMiddleware(config.CORSConfig{AllowedOrigins: []string{"*"}}, nil)(next)
+	h := CORSMiddleware(config.CORSConfig{AllowedOrigins: []string{"*"}})(next)
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/test", nil)
 	req.Header.Set("Origin", "https://example.com")
 	rr := httptest.NewRecorder()
@@ -461,8 +461,8 @@ func TestCORSMiddlewareSpecificOriginMatch(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	})
 	origin := "https://app.example.com"
-	cfg := config.CORSConfig{AllowedOrigins: []string{origin}, AllowCredentials: true}
-	h := CORSMiddleware(cfg, nil)(next)
+	cfg := config.CORSConfig{AllowedOrigins: []string{origin}}
+	h := CORSMiddleware(cfg)(next)
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/test", nil)
 	req.Header.Set("Origin", origin)
 	rr := httptest.NewRecorder()
@@ -480,9 +480,10 @@ func TestCORSMiddlewarePreflight(t *testing.T) {
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Error("next should not be called on OPTIONS preflight")
 	})
-	h := CORSMiddleware(config.CORSConfig{AllowedOrigins: []string{"*"}}, nil)(next)
+	h := CORSMiddleware(config.CORSConfig{AllowedOrigins: []string{"*"}}, corsPolicyResolver{routeMethods: func(*http.Request) []string { return []string{http.MethodGet} }})(next)
 	req := httptest.NewRequest(http.MethodOptions, "/api/v1/test", nil)
 	req.Header.Set("Origin", "https://example.com")
+	req.Header.Set("Access-Control-Request-Method", http.MethodGet)
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, req)
 	if rr.Code != http.StatusNoContent {
@@ -490,14 +491,14 @@ func TestCORSMiddlewarePreflight(t *testing.T) {
 	}
 }
 
-// TestCORSMiddlewareNonAPIPathSkipped verifies non-API paths don't get CORS headers.
-func TestCORSMiddlewareNonAPIPathSkipped(t *testing.T) {
+// TestCORSMiddlewareAppliesToEveryRoute verifies the same CORS policy applies to pages.
+func TestCORSMiddlewareAppliesToEveryRoute(t *testing.T) {
 	called := false
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		called = true
 		w.WriteHeader(http.StatusOK)
 	})
-	h := CORSMiddleware(config.CORSConfig{AllowedOrigins: []string{"*"}}, nil)(next)
+	h := CORSMiddleware(config.CORSConfig{AllowedOrigins: []string{"*"}})(next)
 	req := httptest.NewRequest(http.MethodGet, "/about", nil)
 	req.Header.Set("Origin", "https://example.com")
 	rr := httptest.NewRecorder()
@@ -505,8 +506,43 @@ func TestCORSMiddlewareNonAPIPathSkipped(t *testing.T) {
 	if !called {
 		t.Error("next not called for non-API path")
 	}
-	if rr.Header().Get("Access-Control-Allow-Origin") != "" {
-		t.Error("CORS headers set on non-API path")
+	if rr.Header().Get("Access-Control-Allow-Origin") != "*" {
+		t.Error("CORS headers missing on page route")
+	}
+}
+
+func TestCORSMiddlewarePreflightUnknownRouteHasNoCORSHeaders(t *testing.T) {
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) })
+	resolver := corsPolicyResolver{routeMethods: func(*http.Request) []string { return nil }}
+	h := CORSMiddleware(config.CORSConfig{AllowedOrigins: []string{"*"}}, resolver)(next)
+	req := httptest.NewRequest(http.MethodOptions, "/missing", nil)
+	req.Header.Set("Origin", "https://example.com")
+	req.Header.Set("Access-Control-Request-Method", http.MethodGet)
+	recorder := httptest.NewRecorder()
+	h.ServeHTTP(recorder, req)
+	if recorder.Code != http.StatusNotFound || recorder.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Fatalf("unknown route response = %d, allow-origin = %q", recorder.Code, recorder.Header().Get("Access-Control-Allow-Origin"))
+	}
+}
+
+func TestCORSMiddlewareRemoteOriginPreservesPort(t *testing.T) {
+	t.Setenv("DOMAIN", "")
+	origin := "https://learned.example.com:8443"
+	h := CORSMiddleware(config.CORSConfig{AllowedOrigins: []string{"remote"}}, corsPolicyResolver{
+		learnedOrigin: func() []string { return []string{origin} },
+	})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
+	for _, test := range []struct {
+		origin string
+		allow  bool
+	}{{origin, true}, {"https://learned.example.com", false}} {
+		req := httptest.NewRequest(http.MethodGet, "/page", nil)
+		req.Header.Set("Origin", test.origin)
+		recorder := httptest.NewRecorder()
+		h.ServeHTTP(recorder, req)
+		got := recorder.Header().Get("Access-Control-Allow-Origin")
+		if (got != "") != test.allow {
+			t.Errorf("origin %q allowed header = %q, want allow=%t", test.origin, got, test.allow)
+		}
 	}
 }
 

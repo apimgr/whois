@@ -315,8 +315,13 @@ func decodeEncryptionKey(encoded string) ([]byte, error) {
 }
 
 func encryptDNSCredentialSecretMap(root map[string]any, encodedKey string) error {
-	server := ensureMap(root["server"])
-	ssl := ensureMap(server["ssl"])
+	base := root
+	if _, hasCanonicalTLS := root["ssl"]; !hasCanonicalTLS {
+		if nested := ensureMap(root["server"]); len(nested) > 0 {
+			base = nested
+		}
+	}
+	ssl := ensureMap(base["ssl"])
 	letsencrypt := ensureMap(ssl["letsencrypt"])
 	credentials := ensureMap(letsencrypt["dns_credentials"])
 	if len(credentials) == 0 {
@@ -346,5 +351,7 @@ func encryptDNSCredentialSecretMap(root map[string]any, encodedKey string) error
 	} else {
 		letsencrypt["dns_credentials"] = credentials
 	}
+	ssl["letsencrypt"] = letsencrypt
+	base["ssl"] = ssl
 	return nil
 }

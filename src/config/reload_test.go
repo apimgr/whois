@@ -11,10 +11,28 @@ func TestFlattenConfigContainsExpectedKeys(t *testing.T) {
 	cfg := Default()
 	flat := flattenConfig(cfg)
 
-	for _, key := range []string{"address", "port", "ssl.enabled", "database.driver", "rate_limit.global_burst"} {
+	for _, key := range []string{"address", "port", "ssl.enabled", "database.driver", "rate_limit.global_burst", "data.cve.source", "url_detection.learning", "debug.pprof", "third_party.maps.enabled"} {
 		if _, ok := flat[key]; !ok {
 			t.Errorf("flattenConfig() missing expected key %q", key)
 		}
+	}
+}
+
+func TestURLDetectionSettingsHotReloadAndNotifyRuntime(t *testing.T) {
+	current := Default()
+	incoming := Default()
+	incoming.URLDetection.MinSamples = 9
+	incoming.URLDetection.SampleWindow = "15m"
+	called := false
+	manager := &ConfigManager{current: current, URLDetectionHook: func(got URLDetectionConfig) {
+		called = true
+		if got != incoming.URLDetection {
+			t.Errorf("URL detection hook config=%+v want %+v", got, incoming.URLDetection)
+		}
+	}}
+	manager.applyConfigChanges(incoming)
+	if !called || current.URLDetection.MinSamples != 9 || current.URLDetection.SampleWindow != "15m" || manager.PendingRestart() {
+		t.Fatal("URL detection settings did not hot reload and notify runtime")
 	}
 }
 

@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/apimgr/whois/src/common/i18n"
 	caslogger "github.com/apimgr/whois/src/logger"
 )
 
@@ -67,35 +66,4 @@ func (s *Server) handleCLIBinaryDownload(w http.ResponseWriter, r *http.Request)
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, name))
 	w.Header().Set("Content-Length", fmt.Sprintf("%d", info.Size()))
 	http.ServeFile(w, r, binPath)
-}
-
-// handleLocaleJSON serves the embedded locale JSON file for the requested language.
-// Route: GET /locales/{lang}.json
-// Used by the web UI JavaScript to load translations at runtime.
-// Falls back to English for unsupported or missing languages.
-func (s *Server) handleLocaleJSON(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		SendError(w, ErrMethodNotAllowed, "method not allowed")
-		return
-	}
-
-	// Extract language code from path: /locales/en.json → "en"
-	name := strings.TrimPrefix(r.URL.Path, "/locales/")
-	lang := strings.TrimSuffix(name, ".json")
-
-	// Validate — only serve supported language codes
-	if !i18n.IsSupported(lang) {
-		lang = "en"
-	}
-
-	data, err := i18n.LocaleJSON(lang)
-	if err != nil {
-		SendError(w, ErrServerError, "locale unavailable")
-		return
-	}
-
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("Cache-Control", "public, max-age=3600")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(data)
 }

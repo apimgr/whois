@@ -35,7 +35,8 @@ type HealthResponse struct {
 	// PendingRestart is true when a restart is needed to apply a config change.
 	PendingRestart bool `json:"pending_restart,omitempty"`
 	// RestartReason lists settings that changed and require a restart.
-	RestartReason []string `json:"restart_reason,omitempty"`
+	RestartReason   []string `json:"restart_reason,omitempty"`
+	DegradedReasons []string `json:"degraded_reasons,omitempty"`
 	// Maintenance is present only while status is maintenance.
 	Maintenance *MaintenanceInfo `json:"maintenance,omitempty"`
 
@@ -261,7 +262,7 @@ func IsMaintenanceReadOnlyPath(cfg *config.ServerConfig, requestPath string) boo
 			return false
 		}
 	}
-	if strings.HasPrefix(requestPath, "/static/") || strings.HasPrefix(requestPath, "/locales/") {
+	if strings.HasPrefix(requestPath, "/static/") {
 		return true
 	}
 	if requestPath == "/" || requestPath == "/manifest.json" || requestPath == "/sw.js" || requestPath == "/offline-strings.json" || requestPath == "/sitemap.xml" || requestPath == "/robots.txt" || requestPath == "/llms.txt" || requestPath == "/api/autodiscover" || requestPath == "/api/swagger" {
@@ -345,6 +346,12 @@ func (s *Server) renderHealthFrontendText(w http.ResponseWriter, r *http.Request
 	_, _ = fmt.Fprintf(w, "%s:    %s\n", translateKey(lang, "health.status"), statusLabel)
 	if response.Reason != "" {
 		_, _ = fmt.Fprintf(w, "%s:   %s\n", translateKey(lang, "health.reason"), response.Reason)
+	}
+	if len(response.DegradedReasons) > 0 {
+		_, _ = fmt.Fprintf(w, "%s:\n", translateKey(lang, "health.degraded_reasons_title"))
+		for _, degradedReason := range response.DegradedReasons {
+			_, _ = fmt.Fprintf(w, "- %s\n", translateKey(lang, "health.degraded_reasons."+degradedReason))
+		}
 	}
 	if response.Maintenance != nil {
 		_, _ = fmt.Fprintf(w, "%s: %s\n", translateKey(lang, "health.maintenance"), response.Maintenance.Message)
@@ -512,6 +519,31 @@ func (s *Server) buildHealthResponse() HealthResponse {
 		}
 		reason = "server_token_invalid"
 	}
+	var degradedReasons []string
+	if s.config.SecretsUnreadable {
+		degradedReasons = append(degradedReasons, "secrets_unreadable")
+	}
+	if s.config.ServerTokenInvalid {
+		degradedReasons = append(degradedReasons, "server_token_invalid")
+	}
+	if s.config.ConfigMigrationFailed {
+		degradedReasons = append(degradedReasons, "config_migration_failed")
+		if status == "healthy" {
+			status = "degraded"
+		}
+		if reason == "" {
+			reason = "config_migration_failed"
+		}
+	}
+	if s.config.ConfigConflict {
+		degradedReasons = append(degradedReasons, "config_conflict")
+		if status == "healthy" {
+			status = "degraded"
+		}
+		if reason == "" {
+			reason = "config_conflict"
+		}
+	}
 	var maintenanceInfo *MaintenanceInfo
 	if maintenanceReason, message, active := s.database.MaintenanceStatus(); active {
 		status = "maintenance"
@@ -538,13 +570,14 @@ func (s *Server) buildHealthResponse() HealthResponse {
 			Tagline:     tagline,
 			Description: description,
 		},
-		Status:         status,
-		Reason:         reason,
-		Maintenance:    maintenanceInfo,
-		PendingRestart: pendingRestart,
-		RestartReason:  restartReason,
-		Version:        Version,
-		GoVersion:      runtime.Version(),
+		Status:          status,
+		Reason:          reason,
+		Maintenance:     maintenanceInfo,
+		PendingRestart:  pendingRestart,
+		RestartReason:   restartReason,
+		DegradedReasons: degradedReasons,
+		Version:         Version,
+		GoVersion:       runtime.Version(),
 		Build: BuildInfo{
 			Commit: CommitID,
 			Date:   BuildDate,

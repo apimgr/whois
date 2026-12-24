@@ -21,7 +21,9 @@ func NewLibSQL(ctx context.Context, cfg *DatabaseConfig) (*DB, error) {
 	}
 
 	database := &DB{
-		Driver: "libsql",
+		Driver:                  "libsql",
+		initialAppSecrets:       cfg.InitialAppSecrets,
+		skipGeneratedAppSecrets: cfg.SkipGeneratedAppSecrets,
 	}
 
 	connectorOptions := make([]libsql.Option, 0, 1)

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/apimgr/whois/src/common/tempdir"
+	"github.com/apimgr/whois/src/config"
 )
 
 // UpdateChannel represents update channel type
@@ -25,8 +26,22 @@ type UpdateChannel string
 const (
 	ChannelStable UpdateChannel = "stable"
 	ChannelBeta   UpdateChannel = "beta"
-	ChannelDaily  UpdateChannel = "daily"
+	ChannelDevel  UpdateChannel = "devel"
 )
+
+// NormalizeChannel maps the supported rolling-channel aliases to devel.
+func NormalizeChannel(channel UpdateChannel) (UpdateChannel, bool) {
+	switch strings.ToLower(strings.TrimSpace(string(channel))) {
+	case "stable":
+		return ChannelStable, true
+	case "beta":
+		return ChannelBeta, true
+	case "devel", "daily", "rolling", "dev", "development":
+		return ChannelDevel, true
+	default:
+		return "", false
+	}
+}
 
 // Release represents a GitHub release
 type Release struct {
@@ -211,6 +226,12 @@ func PerformCLIUpdate(serverURL, currentVersion string) error {
 // CheckForUpdates checks GitHub for available updates (server self-update).
 // Per AI.md PART 22 specification.
 func CheckForUpdates(currentVersion string, channel UpdateChannel) (*UpdateInfo, error) {
+	canonical, ok := NormalizeChannel(channel)
+	if !ok {
+		return nil, fmt.Errorf("invalid update channel: %s", channel)
+	}
+	channel = canonical
+
 	// Get latest release from GitHub API
 	release, err := getLatestRelease(channel)
 	if err != nil {
@@ -284,65 +305,20 @@ func InstallUpdate(info *UpdateInfo) error {
 
 // SetUpdateChannel sets the update channel and persists to config
 func SetUpdateChannel(channel UpdateChannel, configPath string) error {
-	// Validate channel
-	switch channel {
-	case ChannelStable, ChannelBeta, ChannelDaily:
-		// Valid
-	default:
-		return fmt.Errorf("invalid channel: %s (must be: stable, beta, or daily)", channel)
+	canonical, ok := NormalizeChannel(channel)
+	if !ok {
+		return fmt.Errorf("invalid channel: %s (must be: stable, beta, or devel)", channel)
 	}
-
-	// Read existing config
-	configFile := filepath.Join(configPath, "server.yml")
-	data, err := os.ReadFile(configFile)
-	if err != nil {
-		return fmt.Errorf("read config: %w", err)
-	}
-
-	// Locate the "branch:" line nested under the top-level "update:" block
-	// (AI.md PART 22 schema: server.update.branch) and replace its value.
-	lines := strings.Split(string(data), "\n")
-	found := false
-	inUpdateBlock := false
-	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		indent := len(line) - len(strings.TrimLeft(line, " \t"))
-		if trimmed == "update:" && indent == 0 {
-			inUpdateBlock = true
-			continue
-		}
-		if inUpdateBlock {
-			if indent == 0 && trimmed != "" {
-				// Left the update: block without finding branch: — insert it.
-				branchLine := fmt.Sprintf("  branch: %s", string(channel))
-				lines = append(lines[:i], append([]string{branchLine}, lines[i:]...)...)
-				found = true
-				break
-			}
-			if strings.HasPrefix(trimmed, "branch:") {
-				lines[i] = fmt.Sprintf("  branch: %s", string(channel))
-				found = true
-				break
-			}
-		}
-	}
-
-	// If no update: block exists at all, append one.
-	if !found {
-		lines = append(lines, "update:", fmt.Sprintf("  branch: %s", string(channel)))
-	}
-
-	// Write back
-	newData := strings.Join(lines, "\n")
-	if err := os.WriteFile(configFile, []byte(newData), 0644); err != nil {
-		return fmt.Errorf("write config: %w", err)
-	}
-
-	return nil
+	return config.SetConfigValue(configPath, "update.branch", string(canonical))
 }
 
 // getLatestRelease fetches latest release from GitHub API
 func getLatestRelease(channel UpdateChannel) (*Release, error) {
+	canonical, ok := NormalizeChannel(channel)
+	if !ok {
+		return nil, fmt.Errorf("invalid update channel: %s", channel)
+	}
+	channel = canonical
 	// GitHub API endpoint
 	apiURL := "https://api.github.com/repos/apimgr/whois/releases"
 
@@ -351,7 +327,7 @@ func getLatestRelease(channel UpdateChannel) (*Release, error) {
 	case ChannelStable:
 		// /latest returns the most recent non-prerelease release.
 		apiURL += "/latest"
-	case ChannelBeta, ChannelDaily:
+	case ChannelBeta, ChannelDevel:
 		// Fetch the most recent release (including prereleases) and filter below.
 		apiURL += "?per_page=1"
 	}
@@ -472,6 +448,12 @@ func IsEligibleForAutoUpdate(publishedAt time.Time, deferDays int) bool {
 // PART 22. Unlike CheckForUpdates (used by manual --update check/yes, which
 // always sees the true latest release), this respects deferDays.
 func CheckForUpdatesScheduled(currentVersion string, channel UpdateChannel, deferDays int) (*UpdateInfo, error) {
+	canonical, ok := NormalizeChannel(channel)
+	if !ok {
+		return nil, fmt.Errorf("invalid update channel: %s", channel)
+	}
+	channel = canonical
+
 	releases, err := getRecentReleases(channel)
 	if err != nil {
 		return nil, fmt.Errorf("get recent releases: %w", err)
@@ -520,6 +502,12 @@ func CheckForUpdatesScheduled(currentVersion string, channel UpdateChannel, defe
 // newest first, so callers can find the newest release that is both newer
 // than the running version and past the defer_days eligibility window.
 func getRecentReleases(channel UpdateChannel) ([]Release, error) {
+	canonical, ok := NormalizeChannel(channel)
+	if !ok {
+		return nil, fmt.Errorf("invalid update channel: %s", channel)
+	}
+	channel = canonical
+
 	apiURL := "https://api.github.com/repos/apimgr/whois/releases?per_page=20"
 
 	client := &http.Client{Timeout: 30 * time.Second}

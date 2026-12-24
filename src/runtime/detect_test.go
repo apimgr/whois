@@ -229,6 +229,16 @@ func TestGetAllDomains(t *testing.T) {
 			domainEnv: "a.example.com,   ,b.example.com",
 			want:      []string{"a.example.com", "b.example.com"},
 		},
+		{
+			name:      "entries normalized and duplicates collapsed",
+			domainEnv: "https://MyApp.com/path?x=1,myapp.com.,app.example.com:8443",
+			want:      []string{"myapp.com", "app.example.com"},
+		},
+		{
+			name:      "invalid scheme and userinfo are skipped",
+			domainEnv: "ftp://bad.example.com,user@evil.example.com",
+			want:      nil,
+		},
 	}
 
 	for _, tc := range cases {
@@ -250,6 +260,17 @@ func TestGetAllDomains(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestNormalizeDomainEntry(t *testing.T) {
+	for _, test := range []struct {
+		entry string
+		want  string
+	}{{"https://MyApp.com:443/path?x=1#top", "myapp.com"}, {"example.com.", "example.com"}, {"ftp://example.com", ""}, {"user@example.com", ""}} {
+		if got := NormalizeDomainEntry(test.entry); got != test.want {
+			t.Errorf("NormalizeDomainEntry(%q) = %q, want %q", test.entry, got, test.want)
+		}
 	}
 }
 

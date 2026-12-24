@@ -24,9 +24,11 @@ type DB struct {
 	// Driver is the normalized driver name ("sqlite" or "libsql").
 	Driver string
 	// closeHook is an optional close override used in tests to inject close errors.
-	closeHook    func() error
-	writeMetrics WriteMetrics
-	anomaly      atomic.Pointer[databaseAnomalyState]
+	closeHook               func() error
+	writeMetrics            WriteMetrics
+	anomaly                 atomic.Pointer[databaseAnomalyState]
+	initialAppSecrets       map[string]string
+	skipGeneratedAppSecrets bool
 }
 
 // WriteMetrics receives SQLite writer contention observations without coupling
@@ -44,7 +46,8 @@ func (db *DB) SetWriteMetrics(metrics WriteMetrics) {
 // AppSecret returns a generated secret decoded from the server database.
 func (db *DB) AppSecret(ctx context.Context, name string) ([]byte, error) {
 	var encoded string
-	if err := db.Read().QueryRowContext(ctx, `SELECT value FROM app_secrets WHERE name = ?`, name).Scan(&encoded); err != nil {
+	secretTable := QuoteDatabaseIdentifier(db.Driver, DatabaseObjectName(db.Driver, "app_secrets"))
+	if err := db.Read().QueryRowContext(ctx, `SELECT value FROM `+secretTable+` WHERE name = ?`, name).Scan(&encoded); err != nil {
 		return nil, fmt.Errorf("read application secret %q: %w", name, err)
 	}
 	secret, err := base64.StdEncoding.DecodeString(encoded)
@@ -59,7 +62,8 @@ func (db *DB) ExportAppSecrets(ctx context.Context) (map[string]string, error) {
 	if db == nil || db.Read() == nil {
 		return nil, errors.New("database read handle is unavailable")
 	}
-	rows, err := db.Read().QueryContext(ctx, `SELECT name, value FROM app_secrets ORDER BY name`)
+	secretTable := QuoteDatabaseIdentifier(db.Driver, DatabaseObjectName(db.Driver, "app_secrets"))
+	rows, err := db.Read().QueryContext(ctx, `SELECT name, value FROM `+secretTable+` ORDER BY name`)
 	if err != nil {
 		return nil, fmt.Errorf("query application secrets: %w", err)
 	}
@@ -82,15 +86,15 @@ func (db *DB) ExportAppSecrets(ctx context.Context) (map[string]string, error) {
 func (db *DB) RestoreAppSecretsIfEmpty(ctx context.Context, secrets map[string]string) error {
 	return db.Write(ctx, func(tx *sql.Tx) error {
 		var count int
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM app_secrets`).Scan(&count); err != nil {
+		secretTable := QuoteDatabaseIdentifier(db.Driver, DatabaseObjectName(db.Driver, "app_secrets"))
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+secretTable).Scan(&count); err != nil {
 			return err
 		}
 		if count != 0 {
 			return nil
 		}
-		now := time.Now().UTC().Format(time.RFC3339)
 		for _, name := range sortedSecretNames(secrets) {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO app_secrets(name,value,updated_at) VALUES(?,?,?) ON CONFLICT(name) DO NOTHING`, name, secrets[name], now); err != nil {
+			if err := insertRemoteSecretIfMissing(ctx, tx, db.Driver, name, secrets[name]); err != nil {
 				return err
 			}
 		}
@@ -102,7 +106,7 @@ func (db *DB) RestoreAppSecretsIfEmpty(ctx context.Context, secrets map[string]s
 // The schema is created by the normal remote startup path before this runs.
 func (db *DB) SeedFromSQLite(ctx context.Context, sourcePath string) error {
 	const seedMarker = "__apimgr_restore_seed_pending"
-	if db == nil || db.Driver != "libsql" || db.writeDB == nil {
+	if db == nil || !isRemoteSQLDriver(db.Driver) || db.writeDB == nil {
 		return errors.New("remote database write handle is unavailable")
 	}
 	absPath, err := filepath.Abs(sourcePath)
@@ -152,7 +156,7 @@ func (db *DB) SeedFromSQLite(ctx context.Context, sourcePath string) error {
 			continue
 		}
 		var count int
-		if err := db.Read().QueryRowContext(ctx, `SELECT COUNT(*) FROM `+quoteIdentifier(DatabaseObjectName(db.Driver, table))).Scan(&count); err != nil {
+		if err := db.Read().QueryRowContext(ctx, `SELECT COUNT(*) FROM `+QuoteDatabaseIdentifier(db.Driver, DatabaseObjectName(db.Driver, table))).Scan(&count); err != nil {
 			return fmt.Errorf("check remote table %s: %w", table, err)
 		}
 		if count != 0 {
@@ -165,7 +169,7 @@ func (db *DB) SeedFromSQLite(ctx context.Context, sourcePath string) error {
 		}
 		for _, table := range []string{"app_secrets", "config_meta"} {
 			if containsSeedTable(tables, table) {
-				if _, err := tx.ExecContext(ctx, `DELETE FROM `+quoteIdentifier(DatabaseObjectName(db.Driver, table))); err != nil {
+				if _, err := tx.ExecContext(ctx, `DELETE FROM `+QuoteDatabaseIdentifier(db.Driver, DatabaseObjectName(db.Driver, table))); err != nil {
 					return fmt.Errorf("clear initialized remote table %s: %w", table, err)
 				}
 			}
@@ -198,7 +202,7 @@ func (db *DB) rollbackSQLiteSeed(ctx context.Context, tables []string) error {
 	for index := len(tables) - 1; index >= 0; index-- {
 		table := tables[index]
 		if err := db.Write(ctx, func(tx *sql.Tx) error {
-			_, err := tx.ExecContext(ctx, `DELETE FROM `+quoteIdentifier(DatabaseObjectName(db.Driver, table)))
+			_, err := tx.ExecContext(ctx, `DELETE FROM `+QuoteDatabaseIdentifier(db.Driver, DatabaseObjectName(db.Driver, table)))
 			return err
 		}); err != nil {
 			failures = append(failures, fmt.Errorf("clear partially seeded table %s: %w", table, err))
@@ -218,13 +222,15 @@ func copySQLiteTable(ctx context.Context, source *sql.DB, target *DB, driverName
 		return err
 	}
 	quotedColumns := make([]string, len(columns))
+	remoteColumns := make([]string, len(columns))
 	placeholders := make([]string, len(columns))
 	for i, column := range columns {
 		quotedColumns[i] = quoteIdentifier(column)
+		remoteColumns[i] = QuoteDatabaseIdentifier(driverName, column)
 		placeholders[i] = "?"
 	}
 	selectColumns := strings.Join(quotedColumns, ",")
-	query := `INSERT INTO ` + quoteIdentifier(DatabaseObjectName(driverName, table)) + ` (` + strings.Join(quotedColumns, ",") + `) VALUES (` + strings.Join(placeholders, ",") + `)`
+	query := `INSERT INTO ` + QuoteDatabaseIdentifier(driverName, DatabaseObjectName(driverName, table)) + ` (` + strings.Join(remoteColumns, ",") + `) VALUES (` + strings.Join(placeholders, ",") + `)`
 	first, err := source.QueryContext(ctx, `SELECT `+selectColumns+` FROM `+quotedSource+` ORDER BY rowid LIMIT ? OFFSET 0`, batchSize)
 	if err != nil {
 		return fmt.Errorf("read SQLite table %s: %w", table, err)
@@ -328,23 +334,30 @@ func sortedSecretNames(secrets map[string]string) []string {
 	return names
 }
 
-// DatabaseConfig holds database configuration. Only SQLite/libsql are
-// supported (PART 10) — Name is used for libsql/Turso remote database names.
+// DatabaseConfig holds normalized database connection settings (AI.md PART 10).
 type DatabaseConfig struct {
-	// Driver is "sqlite" or "libsql" (normalized via NormalizeDriver).
-	Driver string
+	// Driver is normalized to sqlite, libsql, postgres, mysql, or mssql.
+	Driver   string
+	Host     string
+	Port     string
+	Username string
+	Password string
+	SSLMode  string
+	SSLCA    string
+	SSLCert  string
+	SSLKey   string
 	// Name is the remote database name for libsql/Turso connections.
 	Name string
 	// Path is the directory containing SQLite files (server.db).
 	Path string
-	// URL is the libsql/Turso remote connection string
-	// (libsql://host or https://host). Credentials are passed separately. Required for the
-	// libsql driver — libSQL has no embedded/local mode (PART 10).
+	// URL is the driver-specific URL or native connection string.
 	URL string
 	// Token is the Turso auth token passed through the libSQL connector.
 	Token string
 	// Pool holds connection-pool tuning.
-	Pool PoolConfig
+	Pool                    PoolConfig
+	InitialAppSecrets       map[string]string
+	SkipGeneratedAppSecrets bool
 }
 
 // PoolConfig holds connection pool settings.
@@ -389,8 +402,26 @@ func New(ctx context.Context, cfg *DatabaseConfig) (*DB, error) {
 		return NewSQLite(ctx, cfg)
 	case "libsql":
 		return NewLibSQL(ctx, cfg)
+	case "postgres":
+		connector, err := newPostgresConnectorWithConfig(cfg.URL, cfg)
+		if err != nil {
+			return nil, err
+		}
+		return openRemoteSQL(ctx, cfg, connector)
+	case "mysql":
+		connector, err := newMySQLConnectorWithConfig(cfg.URL, cfg)
+		if err != nil {
+			return nil, err
+		}
+		return openRemoteSQL(ctx, cfg, connector)
+	case "mssql":
+		connector, err := newMSSQLConnectorWithConfig(cfg.URL, cfg)
+		if err != nil {
+			return nil, err
+		}
+		return openRemoteSQL(ctx, cfg, connector)
 	default:
-		return nil, fmt.Errorf("unsupported database driver: %s (only sqlite and libsql are supported)", cfg.Driver)
+		return nil, fmt.Errorf("unsupported database driver: %s", cfg.Driver)
 	}
 }
 
@@ -402,6 +433,12 @@ func NormalizeDriver(driver string) string {
 		return "sqlite"
 	case "libsql", "turso":
 		return "libsql"
+	case "postgres", "pgsql", "postgresql":
+		return "postgres"
+	case "mysql", "mariadb":
+		return "mysql"
+	case "mssql", "sqlserver":
+		return "mssql"
 	default:
 		return driver
 	}

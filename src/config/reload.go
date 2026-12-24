@@ -30,16 +30,17 @@ var restartRequiredSettings = []string{
 // pending-restart. Configuration is file-only — no runtime mutation API
 // (AI.md PART 5/6/12).
 type ConfigManager struct {
-	configDir       string
-	configPath      string
-	lastFileModTime time.Time
-	lastState       uint64
-	current         *ServerConfig
-	pendingRestart  bool
-	restartSettings []string
-	I2PConfigHook   func(I2PConfig)
-	TorConfigHook   func(TorConfig)
-	mu              sync.RWMutex
+	configDir        string
+	configPath       string
+	lastFileModTime  time.Time
+	lastState        uint64
+	current          *ServerConfig
+	pendingRestart   bool
+	restartSettings  []string
+	I2PConfigHook    func(I2PConfig)
+	TorConfigHook    func(TorConfig)
+	URLDetectionHook func(URLDetectionConfig)
+	mu               sync.RWMutex
 }
 
 // NewConfigManager creates a manager that watches configDir/server.yml and
@@ -145,6 +146,9 @@ func (m *ConfigManager) applyConfigChanges(newConfig *ServerConfig) {
 		if hasTorChange(hotReloadable) && m.TorConfigHook != nil {
 			m.TorConfigHook(newConfig.Tor)
 		}
+		if hasURLDetectionChange(hotReloadable) && m.URLDetectionHook != nil {
+			m.URLDetectionHook(newConfig.URLDetection)
+		}
 	}
 
 	if len(needsRestart) > 0 {
@@ -168,6 +172,15 @@ func hasTorChange(settings []string) bool {
 func hasI2PChange(settings []string) bool {
 	for _, setting := range settings {
 		if strings.HasPrefix(setting, "i2p.") {
+			return true
+		}
+	}
+	return false
+}
+
+func hasURLDetectionChange(settings []string) bool {
+	for _, setting := range settings {
+		if strings.HasPrefix(setting, "url_detection.") {
 			return true
 		}
 	}

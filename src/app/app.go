@@ -192,7 +192,7 @@ func runCLIContext(ctx context.Context, args []string) int {
 	fs.StringVar(&shellCmd, "shell", "", "Shell integration (completions|init|--help) [SHELL]")
 	fs.StringVar(&serviceCmd, "service", "", "Service management (--install|--uninstall|--disable|start|stop|restart|reload|status|--help)")
 	fs.StringVar(&maintenanceCmd, "maintenance", "", "Maintenance operations (backup|restore|update|mode|setup|pgp|token|data|compliance|--help)")
-	fs.StringVar(&updateCmd, "update", "", "Update operations (check|yes|branch {stable|beta|daily}|--help)")
+	fs.StringVar(&updateCmd, "update", "", "Update operations (check|yes|branch {stable|beta|devel}|--help)")
 
 	if err := fs.Parse(args); err != nil {
 		fmt.Fprintf(os.Stderr, "Run '%s --help' for usage.\n", binaryName)
@@ -1598,7 +1598,7 @@ func printHelp(binaryName string) {
 	fmt.Printf("      --maintenance CMD             Maintenance operations (backup|restore|update|mode|setup|pgp|token|data|compliance|tor|--help)\n")
 	fmt.Printf("      --yes                         Confirm destructive maintenance operations\n\n")
 	fmt.Printf("Update:\n")
-	fmt.Printf("      --update [CMD]                Check/perform updates (check|yes|branch {stable|beta|daily}|--help)\n\n")
+	fmt.Printf("      --update [CMD]                Check/perform updates (check|yes|branch {stable|beta|devel}|--help)\n\n")
 	fmt.Printf("Run '%s <command> --help' for detailed help on any command.\n", binaryName)
 }
 
@@ -2006,42 +2006,48 @@ func parsePortSpec(spec string) (httpPort, httpsPort, primary int, err error) {
 }
 
 func initDatabase(cfg *config.ServerConfig) (*db.DB, error) {
+	return initDatabaseWithRestoreOptions(cfg, false)
+}
+
+func initDatabaseForRestore(cfg *config.ServerConfig) (*db.DB, error) {
+	return initDatabaseWithRestoreOptions(cfg, true)
+}
+
+func initDatabaseWithRestoreOptions(cfg *config.ServerConfig, skipGeneratedAppSecrets bool) (*db.DB, error) {
 	// Get database configuration
 	driver, url, path := cfg.GetDatabaseConfig()
 
 	log.Printf("Initializing database (driver: %s)", driver)
+	databaseTLSPath := func(name string) string {
+		if name == "" {
+			return ""
+		}
+		return filepath.Join(cfg.ConfigDir, "ssl", filepath.Clean(name))
+	}
 
 	// Create database config
 	dbCfg := &db.DatabaseConfig{
-		Driver: driver,
-		Path:   path,
-		Pool:   db.DefaultPoolConfig(),
+		Driver:                  driver,
+		Path:                    path,
+		Host:                    cfg.Database.Host,
+		Port:                    cfg.Database.Port,
+		Name:                    cfg.Database.Name,
+		Username:                cfg.Database.Username,
+		Password:                cfg.Database.Password,
+		SSLMode:                 cfg.Database.SSLMode,
+		SSLCA:                   databaseTLSPath(cfg.Database.SSLCA),
+		SSLCert:                 databaseTLSPath(cfg.Database.SSLCert),
+		SSLKey:                  databaseTLSPath(cfg.Database.SSLKey),
+		Pool:                    db.DefaultPoolConfig(),
+		InitialAppSecrets:       cfg.LegacyAppSecrets,
+		SkipGeneratedAppSecrets: skipGeneratedAppSecrets,
 	}
 
-	// Parse connection string for libsql/Turso remote databases.
+	// Pass remote connection strings through without exposing their components.
 	if url != "" {
 		dbCfg.URL = url
 		dbCfg.Token = cfg.Database.Token
-
-		// Default database name when the URL does not specify one.
-		dbCfg.Name = constants.InternalName
-
-		// Extract database name from URL if present.
-		if strings.Contains(url, "/") {
-			parts := strings.Split(url, "/")
-			if len(parts) > 0 {
-				dbName := parts[len(parts)-1]
-				// Remove query parameters if any
-				if idx := strings.Index(dbName, "?"); idx > 0 {
-					dbName = dbName[:idx]
-				}
-				if dbName != "" {
-					dbCfg.Name = dbName
-				}
-			}
-		}
-
-		log.Printf("Using remote database: %s (database: %s)", driver, dbCfg.Name)
+		log.Printf("Using remote database: %s", driver)
 	} else {
 		// Ensure SQLite directory exists
 		if err := os.MkdirAll(path, 0755); err != nil {
@@ -2055,6 +2061,11 @@ func initDatabase(cfg *config.ServerConfig) (*db.DB, error) {
 	database, err := db.New(ctx, dbCfg)
 	if err != nil {
 		return nil, fmt.Errorf("initialize database: %w", err)
+	}
+	if len(cfg.LegacyAppSecrets) > 0 {
+		if err := config.RemoveLegacyAppSecrets(cfg.ConfigDir); err != nil {
+			log.Printf("ERROR: imported legacy app_secrets values but could not remove their configuration keys: %v", err)
+		}
 	}
 
 	log.Printf("Database initialized successfully")

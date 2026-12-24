@@ -355,7 +355,7 @@ func securityReportUpdate(cfg *config.ServerConfig, database *db.DB, args []stri
 				credit = creditName.String
 			}
 			if credit != "" {
-				if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO security_thanks(tracking_id,credit,severity,disclosed_on) VALUES(?,?,?,?)", id, credit, severity, time.Now().UTC().Format("2006-01-02")); err != nil {
+				if _, err := tx.ExecContext(ctx, `INSERT INTO security_thanks(tracking_id,credit,severity,disclosed_on) VALUES(?,?,?,?) ON CONFLICT(tracking_id) DO NOTHING`, id, credit, severity, time.Now().UTC().Format("2006-01-02")); err != nil {
 					return err
 				}
 			}

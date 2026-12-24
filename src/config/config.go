@@ -25,8 +25,9 @@ const DefaultAPIVersion = "v1"
 var secretsFileErrors sync.Map
 var invalidServerTokenLogged sync.Once
 var databaseConfigWarnings sync.Map
+var cfgMigrationFailed sync.Map
 
-// LogFileConfig holds per-log-file settings from server.yml (AI.md PART 11).
+// LogFileConfig is the runtime representation of one canonical log.* entry.
 type LogFileConfig struct {
 	// Enabled controls whether this log file is written (false = discard).
 	Enabled  bool   `yaml:"enabled"`
@@ -42,7 +43,7 @@ type LogFileConfig struct {
 	Compress bool `yaml:"compress"`
 }
 
-// LogsConfig mirrors the server.logs block in server.yml (AI.md PART 11).
+// LogsConfig holds runtime settings mapped from the canonical log group.
 type LogsConfig struct {
 	// Level is the global log level: debug, info, warn, error.
 	Level    string           `yaml:"level"`
@@ -223,7 +224,7 @@ type ContactRoleConfig struct {
 	Webhooks ContactWebhooksConfig `yaml:"webhooks"`
 }
 
-// TrackingConfig holds analytics tracking settings (AI.md PART 12 — server.tracking.*).
+// TrackingConfig holds analytics tracking settings (AI.md PART 12 — tracking.*).
 type TrackingConfig struct {
 	// Type selects the analytics provider: "umami", "simple", "cloudflare", or "" (none).
 	Type string `yaml:"type"`
@@ -264,6 +265,7 @@ type LimitsConfig struct {
 // WebConfig holds top-level web-layer settings (AI.md PART 16).
 // In server.yml this lives under the top-level web: key (sibling to server:).
 type WebConfig struct {
+	CORS    string           `yaml:"cors"`
 	UI      UIConfig         `yaml:"ui"`
 	Headers WebHeadersConfig `yaml:"headers"`
 	Robots  WebRobotsConfig  `yaml:"robots"`
@@ -303,18 +305,9 @@ type WebSecurityConfig struct {
 	Policy    string `yaml:"policy"`
 }
 
-// CORSConfig holds cross-origin resource sharing settings
-// (AI.md PART 16 — CORS, server.cors.*).
+// CORSConfig stores the parsed runtime web.cors policy.
 type CORSConfig struct {
-	// AllowedOrigins: ["*"] = allow all (default); [""] = disable CORS
-	// headers entirely; otherwise an explicit origin list.
-	AllowedOrigins []string `yaml:"allowed_origins"`
-	// AllowCredentials is honored only when AllowedOrigins is an explicit
-	// list — never sent alongside "*" (AI.md PART 16 — CORS Allow-list
-	// Resolution Order).
-	AllowCredentials bool `yaml:"allow_credentials"`
-	// MaxAge is the Access-Control-Max-Age value in seconds.
-	MaxAge int `yaml:"max_age"`
+	AllowedOrigins []string `yaml:"-"`
 }
 
 // FooterConfig holds footer customization settings (AI.md PART 16 — web.footer.*).
@@ -345,13 +338,69 @@ type AnnouncementMessage struct {
 	Dismissible bool `yaml:"dismissible"`
 }
 
-// ConfigFile is the top-level structure of server.yml (AI.md PART 5).
-// server: holds all server settings; web: is a sibling section.
+// ConfigFile bridges canonical top-level YAML groups to runtime settings.
+// Server contains process identity; Extra preserves groups without runtime fields.
 type ConfigFile struct {
-	Server ServerConfig  `yaml:"server"`
-	Web    WebConfig     `yaml:"web"`
-	CLI    CLIConfig     `yaml:"cli"`
-	Output *OutputConfig `yaml:"output,omitempty"`
+	Server ServerConfig   `yaml:"server"`
+	Web    WebConfig      `yaml:"web"`
+	CLI    CLIConfig      `yaml:"cli"`
+	Update UpdateConfig   `yaml:"update"`
+	Output *OutputConfig  `yaml:"output,omitempty"`
+	Extra  map[string]any `yaml:"-"`
+}
+
+// DataConfig controls downloaded vulnerability datasets (AI.md PART 5).
+type DataConfig struct {
+	CVE   CVEConfig   `yaml:"cve"`
+	Trivy TrivyConfig `yaml:"trivy"`
+}
+
+// CVEConfig configures the NVD vulnerability feed.
+type CVEConfig struct {
+	Source string `yaml:"source"`
+	APIKey string `yaml:"api_key"`
+}
+
+// TrivyConfig configures the optional Trivy database.
+type TrivyConfig struct {
+	Enabled bool   `yaml:"enabled"`
+	Source  string `yaml:"source"`
+}
+
+// URLDetectionConfig controls trusted-proxy URL learning.
+type URLDetectionConfig struct {
+	Learning     bool   `yaml:"learning"`
+	MinSamples   int    `yaml:"min_samples"`
+	SampleWindow string `yaml:"sample_window"`
+	LogChanges   bool   `yaml:"log_changes"`
+	LiveReload   bool   `yaml:"live_reload"`
+}
+
+// DebugConfig controls diagnostics that are available only in debug mode.
+type DebugConfig struct {
+	Pprof                bool   `yaml:"pprof"`
+	LogQueries           bool   `yaml:"log_queries"`
+	LogCache             bool   `yaml:"log_cache"`
+	LogBodies            bool   `yaml:"log_bodies"`
+	MaxBodyLogSize       string `yaml:"max_body_log_size"`
+	BlockProfileRate     int    `yaml:"block_profile_rate"`
+	MutexProfileFraction int    `yaml:"mutex_profile_fraction"`
+	RuntimeEndpoints     bool   `yaml:"runtime_endpoints"`
+}
+
+// ThirdPartyMapsConfig configures map tile and geocoder integration.
+type ThirdPartyMapsConfig struct {
+	Enabled     bool   `yaml:"enabled"`
+	Provider    string `yaml:"provider"`
+	TileURL     string `yaml:"tile_url"`
+	Attribution string `yaml:"attribution"`
+	Proxy       bool   `yaml:"proxy"`
+	GeocoderURL string `yaml:"geocoder_url"`
+}
+
+// ThirdPartySettingsConfig holds server-level third-party integrations.
+type ThirdPartySettingsConfig struct {
+	Maps ThirdPartyMapsConfig `yaml:"maps"`
 }
 
 type CLIConfig struct {
@@ -432,7 +481,7 @@ type BackupRetentionConfig struct {
 	MaxTotalSize string `yaml:"max_total_size"`
 }
 
-// BackupConfig holds backup settings (AI.md PART 21 — server.backup.*).
+// BackupConfig holds backup settings (AI.md PART 21 — backup.*).
 type BackupConfig struct {
 	// Dir is the backup directory (defaults to {data_dir}/backups per PART 4).
 	Dir        string                 `yaml:"dir"`
@@ -454,9 +503,9 @@ type ComplianceConfig struct {
 	Enabled bool `yaml:"enabled"`
 }
 
-// UpdateConfig holds self-update settings (AI.md PART 22 — server.update.*).
+// UpdateConfig holds self-update settings (AI.md PART 22 — update.*).
 type UpdateConfig struct {
-	// Branch selects the release channel: stable, beta, or daily.
+	// Branch selects the release channel: stable, beta, or devel.
 	Branch string `yaml:"branch"`
 	// AutoInstall runs the full update flow from the update_check scheduler
 	// task when an eligible release is found. Default OFF: the task only
@@ -499,14 +548,14 @@ type MaintenanceNotifyConfig struct {
 	OnExit bool `yaml:"on_exit"`
 }
 
-// MaintenanceConfig holds maintenance-mode settings (AI.md PART 5 — server.maintenance.*).
+// MaintenanceConfig holds maintenance-mode settings (AI.md PART 5 — maintenance.*).
 type MaintenanceConfig struct {
 	SelfHealing MaintenanceSelfHealingConfig `yaml:"self_healing"`
 	Cleanup     MaintenanceCleanupConfig     `yaml:"cleanup"`
 	Notify      MaintenanceNotifyConfig      `yaml:"notify"`
 }
 
-// TorConfig holds Tor hidden service settings (AI.md PART 31 — server.tor.*).
+// TorConfig holds Tor hidden service settings (AI.md PART 31 — tor.*).
 type TorConfig struct {
 	Expose     bool   `yaml:"expose"`
 	Binary     string `yaml:"binary"`
@@ -548,7 +597,7 @@ type I2PConfig struct {
 }
 
 // PrivacyConfig holds privacy/consent settings for GDPR/CCPA compliance,
-// including the cookie consent banner (AI.md PART 12 — server.privacy.*).
+// including the cookie consent banner (AI.md PART 12 — privacy.*).
 type PrivacyConfig struct {
 	Data       DataPolicy       `yaml:"data"`
 	Retention  RetentionPolicy  `yaml:"retention"`
@@ -732,7 +781,7 @@ const DefaultMCPHelpContent = `## Example prompts
 
 Operator-token tools include **bulkLookup** for batches of up to 100 queries, **listSchedulerTasks** for scheduler status, **runSchedulerTask** to trigger one task, **listBackups** for backup status, and **createBackup** to start a backup. These tools are hidden from owner tokens. MCP exposes tools only; this project does not publish MCP resources or prompts.`
 
-// CacheConfig holds cache backend settings (AI.md PART 12 — server.cache.*).
+// CacheConfig holds cache backend settings (AI.md PART 12 — cache.*).
 // Cache is optional and defaults to in-process memory; Valkey/Redis is
 // supported for persistence across restarts.
 type CacheConfig struct {
@@ -758,7 +807,7 @@ type CacheConfig struct {
 	TTL           string `yaml:"ttl"`
 }
 
-// MetricsConfig holds Prometheus metrics settings (AI.md PART 20 — server.metrics.*).
+// MetricsConfig holds Prometheus metrics settings (AI.md PART 20 — metrics.*).
 type MetricsConfig struct {
 	Enabled        bool              `yaml:"enabled"`
 	Endpoint       string            `yaml:"endpoint"`
@@ -795,22 +844,30 @@ type MetricsLokiConfig struct {
 	MaxAge     string `yaml:"max_age"`
 }
 
-// DatabaseConfig holds database connection settings (AI.md PART 10 — server.database.*).
+// DatabaseConfig holds database connection settings mapped from canonical db.*.
 type DatabaseConfig struct {
-	// Driver is the database driver: "sqlite" (default) or "libsql"/"turso".
-	// Empty = auto-detect from URL.
+	// Driver selects SQLite or one of the supported remote database engines.
 	Driver string `yaml:"driver"`
 	// URL is the database connection string and is saved after first-run seeding.
-	// DATABASE_URL seeds this saved value only when server.yml is first created.
-	URL string `yaml:"url"`
-	// Token is the Turso auth token passed separately to the libSQL connector.
+	// A value here takes precedence over the separate connection fields.
+	URL           string `yaml:"url"`
+	Host          string `yaml:"host"`
+	Port          string `yaml:"port"`
+	Name          string `yaml:"name"`
+	Username      string `yaml:"username"`
+	Password      string `yaml:"password"`
+	SSLMode       string `yaml:"sslmode"`
+	SSLCA         string `yaml:"ssl_ca"`
+	SSLCert       string `yaml:"ssl_cert"`
+	SSLKey        string `yaml:"ssl_key"`
+	InvalidReason string `yaml:"-"`
+	// Token is the libSQL auth token passed separately to the connector.
 	Token string `yaml:"token"`
-	TLSCA string `yaml:"tls_ca"`
-	// Dir is the directory containing SQLite files (sqlite driver only).
+	// Dir is the directory containing SQLite files.
 	Dir string `yaml:"dir"`
 }
 
-// BrandingConfig holds branding and SEO settings (AI.md PART 16 — server.branding.*).
+// BrandingConfig holds branding settings from canonical branding.*.
 type BrandingConfig struct {
 	Title       string          `yaml:"title"`
 	Tagline     string          `yaml:"tagline"`
@@ -867,7 +924,7 @@ type GeoIPDatabasesConfig struct {
 	WHOIS   bool `yaml:"whois"`
 }
 
-// GeoIPConfig holds GeoIP settings (AI.md PART 19 — server.geoip.*).
+// GeoIPConfig holds GeoIP settings (AI.md PART 19 — geoip.*).
 type GeoIPConfig struct {
 	Enabled bool `yaml:"enabled"`
 	// Dir is the directory for downloaded MMDB files (defaults to {data_dir}/security/geoip).
@@ -950,7 +1007,7 @@ type EmailFromConfig struct {
 }
 
 // EmailEventsConfig controls which lifecycle events trigger an email notification
-// (AI.md PART 17 — server.notifications.email.events.*).
+// (AI.md PART 17 — notify.email.events.*).
 type EmailEventsConfig struct {
 	Startup          bool `yaml:"startup"`
 	Shutdown         bool `yaml:"shutdown"`
@@ -975,7 +1032,7 @@ type EmailNotificationsConfig struct {
 }
 
 // WebUINotificationsConfig holds in-browser toast/notification settings
-// (AI.md PART 17 — server.notifications.webui.*).
+// (AI.md PART 17 — notify.webui.*).
 type WebUINotificationsConfig struct {
 	// Position is the on-screen placement: top-right, top-left, bottom-right, bottom-left.
 	Position string `yaml:"position"`
@@ -1111,30 +1168,38 @@ type ServerConfig struct {
 	BaseURL string `yaml:"baseurl"`
 
 	// Path settings.
-	ConfigDir         string   `yaml:"config_dir"`
-	DataDir           string   `yaml:"data_dir"`
-	LogDir            string   `yaml:"log_dir"`
-	CacheDir          string   `yaml:"cache_dir"`
-	GeneratedSecrets  []string `yaml:"-"`
-	ConfigUpdatedKeys []string `yaml:"-"`
-	// Database settings (AI.md PART 10 — server.database.*)
+	ConfigDir             string                   `yaml:"config_dir"`
+	DataDir               string                   `yaml:"data_dir"`
+	LogDir                string                   `yaml:"log_dir"`
+	CacheDir              string                   `yaml:"cache_dir"`
+	GeneratedSecrets      []string                 `yaml:"-"`
+	ConfigUpdatedKeys     []string                 `yaml:"-"`
+	ConfigExtra           map[string]any           `yaml:"-"`
+	LegacyAppSecrets      map[string]string        `yaml:"-"`
+	ConfigMigrationFailed bool                     `yaml:"-"`
+	ConfigConflict        bool                     `yaml:"-"`
+	Data                  DataConfig               `yaml:"data"`
+	URLDetection          URLDetectionConfig       `yaml:"url_detection"`
+	DebugConfig           DebugConfig              `yaml:"debug"`
+	ThirdParty            ThirdPartySettingsConfig `yaml:"third_party"`
+	// Database settings (AI.md PART 10 — db.*)
 	Database DatabaseConfig `yaml:"database"`
 	// Security secrets are loaded from secrets.yml and never written to server.yml.
 	Security SecurityConfig `yaml:"security"`
 
-	// Branding settings (AI.md PART 16 — server.branding.*)
+	// Branding settings (AI.md PART 16 — branding.*)
 	Branding BrandingConfig `yaml:"branding"`
 	Output   OutputConfig   `yaml:"-"`
 	SEO      SEOConfig      `yaml:"seo"`
 
-	// TLS / Let's Encrypt settings (AI.md PART 15 — server.ssl.*)
+	// TLS / Let's Encrypt settings (AI.md PART 15 — ssl.*)
 	TLS TLSConfig `yaml:"ssl"`
 
 	// CSRF protection settings (AI.md PART 16 — server.csrf.*)
 	CSRF CSRFConfig `yaml:"csrf"`
 
-	// CORS settings (AI.md PART 16 — server.cors.*)
-	Cors CORSConfig `yaml:"cors"`
+	// Cors is the parsed runtime form of web.cors.
+	Cors CORSConfig `yaml:"-"`
 
 	// Web is populated from the top-level web: key by ConfigFile;
 	// stored here so handlers can access it via s.config.Web.
@@ -1157,44 +1222,44 @@ type ServerConfig struct {
 	RateLimit RateLimitConfig `yaml:"rate_limit"`
 	Tokens    TokensConfig    `yaml:"tokens"`
 
-	// GeoIP settings (AI.md PART 19 — server.geoip.*)
+	// GeoIP settings (AI.md PART 19 — geoip.*)
 	GeoIP GeoIPConfig `yaml:"geoip"`
 
-	// Metrics settings (AI.md PART 20 — server.metrics.*)
+	// Metrics settings (AI.md PART 20 — metrics.*)
 	Metrics MetricsConfig `yaml:"metrics"`
 
-	// Backup settings (AI.md PART 21 — server.backup.*)
+	// Backup settings (AI.md PART 21 — backup.*)
 	Backup BackupConfig `yaml:"backup"`
 	// Restore limits protect operator initiated disaster recovery (AI.md PART 21).
 	Restore RestoreConfig `yaml:"restore"`
 
-	// Compliance settings (AI.md PART 21 — server.compliance.*)
+	// Compliance settings (AI.md PART 21 — compliance.*)
 	Compliance ComplianceConfig `yaml:"compliance"`
 
-	// Update settings (AI.md PART 22 — server.update.*)
-	Update UpdateConfig `yaml:"update"`
+	// Update settings are stored in the top-level update section of server.yml.
+	Update UpdateConfig `yaml:"-"`
 
-	// Tor hidden service settings (AI.md PART 31 — server.tor.*)
+	// Tor hidden service settings (AI.md PART 31 — tor.*)
 	Tor TorConfig `yaml:"tor"`
 	// I2P eepsite settings (AI.md PART 31.2).
 	I2P I2PConfig `yaml:"i2p"`
 
-	// Maintenance-mode settings — self-healing, cleanup, notify (AI.md PART 5 — server.maintenance.*)
+	// Maintenance-mode settings — self-healing, cleanup, notify (AI.md PART 5 — maintenance.*)
 	Maintenance MaintenanceConfig `yaml:"maintenance"`
 
-	// Privacy/consent settings — GDPR/CCPA (AI.md PART 12 — server.privacy.*)
+	// Privacy/consent settings — GDPR/CCPA (AI.md PART 12 — privacy.*)
 	Privacy PrivacyConfig `yaml:"privacy"`
 
-	// Cache backend settings (AI.md PART 12 — server.cache.*)
+	// Cache backend settings (AI.md PART 12 — cache.*)
 	Cache CacheConfig `yaml:"cache"`
 
-	// Notifications settings (AI.md PART 17 — server.notifications.email.smtp.*)
+	// Notifications settings (AI.md PART 17 — notify.email.smtp.*)
 	Notifications NotificationsConfig `yaml:"notifications"`
 
 	// Contact configuration (AI.md PART 12)
 	Contact ContactConfig `yaml:"contact"`
 
-	// Analytics tracking configuration (AI.md PART 12 — server.tracking.*)
+	// Analytics tracking configuration (AI.md PART 12 — tracking.*)
 	Tracking TrackingConfig `yaml:"tracking"`
 
 	// Logging configuration (AI.md PART 11)
@@ -1230,7 +1295,15 @@ type ServerConfig struct {
 // Default returns a ServerConfig with sane defaults
 func Default() *ServerConfig {
 	return &ServerConfig{
+		Data: DataConfig{
+			CVE:   CVEConfig{Source: "https://services.nvd.nist.gov/rest/json/cves/2.0"},
+			Trivy: TrivyConfig{Enabled: false, Source: "ghcr.io/aquasecurity/trivy-db:2"},
+		},
+		URLDetection: URLDetectionConfig{Learning: true, MinSamples: 3, SampleWindow: "5m", LogChanges: true, LiveReload: true},
+		DebugConfig:  DebugConfig{Pprof: true, LogQueries: true, LogCache: true, MaxBodyLogSize: "10KB", BlockProfileRate: 1, MutexProfileFraction: 1, RuntimeEndpoints: true},
+		ThirdParty:   ThirdPartySettingsConfig{Maps: ThirdPartyMapsConfig{Enabled: false, Provider: "openstreetmap", TileURL: "https://tile.openstreetmap.org/{z}/{x}/{y}.png", Attribution: "© OpenStreetMap contributors", Proxy: false, GeocoderURL: "https://nominatim.openstreetmap.org"}},
 		Web: WebConfig{
+			CORS:    "*",
 			Headers: WebHeadersConfig{NEL: NELConfig{Enabled: true, MaxAgeSeconds: 2592000, IncludeSubdomains: true, SampleRate: 1.0}},
 			Robots:  WebRobotsConfig{Allow: []string{"/", "/api"}},
 		},
@@ -1250,12 +1323,14 @@ func Default() *ServerConfig {
 		ConfigDir: "",
 		DataDir:   "",
 		LogDir:    "",
-		// Database defaults: driver auto-detected from DATABASE_URL; paths resolved at runtime
+		// Database defaults to SQLite; a supplied URL selects its own driver.
 		Database: DatabaseConfig{
-			Driver: "",
-			URL:    "",
-			Token:  "",
-			Dir:    "",
+			Driver:   "sqlite",
+			URL:      "",
+			Name:     constants.InternalName,
+			Username: constants.InternalName,
+			Token:    "",
+			Dir:      "",
 		},
 		BaseURL: "/",
 		TLS: TLSConfig{
@@ -1264,11 +1339,7 @@ func Default() *ServerConfig {
 			MinVersion: "1.2",
 			Staging:    false,
 		},
-		Cors: CORSConfig{
-			AllowedOrigins:   []string{"*"},
-			AllowCredentials: false,
-			MaxAge:           86400,
-		},
+		Cors: CORSConfig{AllowedOrigins: []string{"*"}},
 		Branding: BrandingConfig{
 			Title:       constants.InternalName,
 			Tagline:     "",
@@ -1410,7 +1481,7 @@ func Default() *ServerConfig {
 				Sharing: []SharingCondition{
 					{
 						Condition: "analytics",
-						When:      "Tracking configured (server.tracking.type set) AND user consents",
+						When:      "Tracking configured (tracking.type set) AND user consents",
 						Data:      "Anonymized: page views, browser type, country",
 					},
 					{
@@ -1542,7 +1613,8 @@ func Default() *ServerConfig {
 			},
 			Help: HelpPageConfig{Content: "", MCP: DefaultMCPHelpContent},
 		},
-		Logs: DefaultLogsConfig(),
+		ReverseWHOIS: ReverseWHOISConfig{Provider: "", MaxResults: 100},
+		Logs:         DefaultLogsConfig(),
 		Scheduler: SchedulerConfig{
 			Timezone:      "America/New_York",
 			CatchUpWindow: "1h",
@@ -1553,7 +1625,7 @@ func Default() *ServerConfig {
 				"ssl_renewal":      {Schedule: "0 3 * * *", Enabled: true},
 				"geoip_update":     {Schedule: "0 3 * * 0", Enabled: true},
 				"blocklist_update": {Schedule: "0 4 * * *", Enabled: true, RetryOnFail: boolPtr(true), RetryDelay: "1h"},
-				"cve_update":       {Schedule: "0 5 * * *", Enabled: true, RetryOnFail: boolPtr(true), RetryDelay: "1h"},
+				"cve_update":       {Schedule: "0 5 * * *", Enabled: true, RetryOnFail: boolPtr(true), RetryDelay: "5m"},
 				"update_check":     {Schedule: "0 6 * * *", Enabled: true},
 				"token_cleanup":    {Schedule: "@every 15m", Enabled: true},
 				"log_rotation":     {Schedule: "0 0 * * *", Enabled: true},
@@ -1586,6 +1658,7 @@ func LoadServerConfig(configDir string) (*ServerConfig, error) {
 	if configDir == "" {
 		return nil, fmt.Errorf("config directory not specified")
 	}
+	cfgMigrationFailed.Delete(configDir)
 	if err := secureConfigDir(configDir); err != nil {
 		return nil, err
 	}
@@ -1635,6 +1708,16 @@ func LoadServerConfig(configDir string) (*ServerConfig, error) {
 	if err := secureConfigSource(configPath); err != nil {
 		return nil, fmt.Errorf("unusable server.yml: %w", err)
 	}
+	if !secretsMalformed {
+		if migrationErr := migrateConfigLayout(configDir); migrationErr != nil {
+			fmt.Printf("WARNING: config area migration skipped: %v\n", migrationErr)
+			if strings.Contains(migrationErr.Error(), "config_conflict") {
+				cfgMigrationFailed.Store(configDir, "config_conflict")
+			} else if strings.Contains(migrationErr.Error(), "config_migration_failed") {
+				cfgMigrationFailed.Store(configDir, "config_migration_failed")
+			}
+		}
+	}
 
 	data, err := mergedConfigYAML(configDir, Default(), true)
 	if err != nil {
@@ -1646,15 +1729,22 @@ func LoadServerConfig(configDir string) (*ServerConfig, error) {
 	// Parse YAML — server.yml uses a top-level server: wrapper (AI.md PART 5).
 	// The web: sibling section is merged into cfg.Web after unmarshaling.
 	cfgDefault := Default()
-	cf := ConfigFile{Server: *cfgDefault, Web: cfgDefault.Web, Output: &cfgDefault.Output}
+	cf := ConfigFile{Server: *cfgDefault, Web: cfgDefault.Web, Update: cfgDefault.Update, Output: &cfgDefault.Output}
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	if err := decoder.Decode(&cf); err != nil {
 		fmt.Printf("WARNING: invalid configuration structure or value; using defaults\n")
 		cfgDefault = Default()
-		cf = ConfigFile{Server: *cfgDefault, Web: cfgDefault.Web, Output: &cfgDefault.Output}
+		cf = ConfigFile{Server: *cfgDefault, Web: cfgDefault.Web, Update: cfgDefault.Update, Output: &cfgDefault.Output}
 		httpPort, httpsPort = 0, 0
 	}
 	cfg := &cf.Server
+	cfg.ConfigExtra = cf.Extra
+	cfg.LegacyAppSecrets = legacyAppSecrets(data)
+	if migrationReason, ok := cfgMigrationFailed.Load(configDir); ok {
+		cfg.ConfigConflict = migrationReason == "config_conflict"
+		cfg.ConfigMigrationFailed = migrationReason == "config_migration_failed"
+	}
+	cfg.Update = cf.Update
 	if cf.Output != nil {
 		cfg.Output = *cf.Output
 	}
@@ -1676,14 +1766,10 @@ func LoadServerConfig(configDir string) (*ServerConfig, error) {
 	}
 	// Propagate web: section into ServerConfig so handlers can access cfg.Web.
 	cfg.Web = cf.Web
+	cfg.Cors.AllowedOrigins = ParseCORSOrigins(cfg.Web.CORS)
 	cfg.CLI = cf.CLI
 	if cfg.CLI.BinaryDownload.Dir == "" {
 		cfg.CLI.BinaryDownload.Dir = filepath.Join(cfg.DataDir, "cli")
-	}
-	if !secretsMalformed {
-		if migrationErr := migrateConfigLayout(configDir); migrationErr != nil {
-			fmt.Printf("WARNING: config area migration skipped: %v\n", migrationErr)
-		}
 	}
 	serverToken := cfg.ServerToken
 	serverEncryptionKey := cfg.Security.EncryptionKey
@@ -1726,11 +1812,9 @@ func LoadServerConfig(configDir string) (*ServerConfig, error) {
 	if cfg.ConfigDir == "" {
 		cfg.ConfigDir = configDir
 	}
-	if environmentURL := strings.TrimSpace(os.Getenv("DATABASE_URL")); environmentURL != "" && cfg.Database.URL != "" && environmentURL != cfg.Database.URL {
-		logDatabaseConfigWarning("database-url-init-only", "WARN: DATABASE_URL differs from saved server.database.url and is ignored")
-	}
+	warnDatabaseInitEnvironment(cfg)
 	if environmentURL := strings.TrimSpace(os.Getenv("CACHE_URL")); environmentURL != "" && cfg.Cache.URL != "" && environmentURL != cfg.Cache.URL {
-		logDatabaseConfigWarning("cache-url-init-only", "WARN: CACHE_URL differs from saved server.cache.url and is ignored")
+		logDatabaseConfigWarning("cache-url-init-only", "WARN: CACHE_URL differs from saved cache.url and is ignored")
 	}
 	databaseSeeded := false
 	if cfg.Database.URL == "" && databaseConfigFirstRun {
@@ -1751,18 +1835,10 @@ func LoadServerConfig(configDir string) (*ServerConfig, error) {
 	if normalizeDatabaseURL(cfg) {
 		databaseSeeded = true
 	}
-	if databaseUsesLibSQL(cfg.Database.Driver, cfg.Database.URL) && strings.TrimSpace(cfg.Database.TLSCA) != "" {
-		logDatabaseConfigWarning("tls_ca", "WARN: server.database.tls_ca is ignored for libSQL; install the private CA in the system trust store")
-		cfg.Database.TLSCA = ""
-		databaseSeeded = true
-	}
 	if databaseSeeded && !secretsMalformed {
-		persistErr := SetConfigValue(configDir, "server.database.url", cfg.Database.URL)
+		persistErr := SetConfigValue(configDir, "db.url", cfg.Database.URL)
 		if persistErr == nil && cfg.Database.Driver != "" {
-			persistErr = SetConfigValue(configDir, "server.database.driver", cfg.Database.Driver)
-		}
-		if persistErr == nil && cfg.Database.TLSCA == "" {
-			persistErr = SetConfigValue(configDir, "server.database.tls_ca", "")
+			persistErr = SetConfigValue(configDir, "db.driver", cfg.Database.Driver)
 		}
 		if persistErr == nil && cfg.Database.Token != "" {
 			persistErr = cfg.SaveSecrets(configDir)
@@ -1826,7 +1902,7 @@ func LoadServerConfig(configDir string) (*ServerConfig, error) {
 			return nil, fmt.Errorf("generate metrics service token: %w", err)
 		}
 		*token = generated
-		cfg.GeneratedSecrets = append(cfg.GeneratedSecrets, "server.metrics.auth.tokens."+item.key)
+		cfg.GeneratedSecrets = append(cfg.GeneratedSecrets, "metrics.auth.tokens."+item.key)
 		metricsSecretsChanged = true
 	}
 	if metricsSecretsChanged {
@@ -1861,6 +1937,24 @@ func LoadServerConfig(configDir string) (*ServerConfig, error) {
 	return cfg, nil
 }
 
+// ParseCORSOrigins converts the canonical web.cors policy to runtime list form.
+func ParseCORSOrigins(policy string) []string {
+	if strings.TrimSpace(policy) == "" {
+		return []string{""}
+	}
+	var origins []string
+	for _, origin := range strings.Split(policy, ",") {
+		origin = strings.TrimSpace(origin)
+		if origin != "" {
+			origins = append(origins, origin)
+		}
+	}
+	if len(origins) == 0 {
+		return []string{""}
+	}
+	return origins
+}
+
 func secretsFileMalformed(path string) (bool, int) {
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
@@ -1890,14 +1984,8 @@ func secretsFileMalformed(path string) (bool, int) {
 	if root == nil {
 		return false, 0
 	}
-	if server, exists := root["server"]; exists {
-		serverMap, ok := server.(map[string]any)
-		if !ok {
-			return true, 1
-		}
-		if !secretValuesHaveExpectedTypes(serverMap) {
-			return true, 1
-		}
+	if !secretValuesHaveExpectedTypes(root) {
+		return true, 1
 	}
 	return false, 0
 }
@@ -1905,6 +1993,7 @@ func secretsFileMalformed(path string) (bool, int) {
 func clearUnavailableSecrets(cfg *ServerConfig) {
 	cfg.ServerToken = ""
 	cfg.Database.Token = ""
+	cfg.Database.Password = ""
 	cfg.Security.EncryptionKey = ""
 	cfg.Metrics.Auth.Tokens = MetricsTokens{}
 	cfg.Cache.Username = ""
@@ -1927,15 +2016,28 @@ func clearUnavailableSecrets(cfg *ServerConfig) {
 	}
 	for _, raw := range []*string{&cfg.Cache.URL, &cfg.Database.URL} {
 		parsed, err := url.Parse(*raw)
-		if err == nil && parsed.User != nil {
-			parsed.User = nil
-			*raw = parsed.String()
+		if !urlHasCredentials(*raw) {
+			continue
 		}
+		if err != nil || parsed.Scheme == "" {
+			*raw = ""
+			continue
+		}
+		parsed.User = nil
+		query := parsed.Query()
+		for key := range query {
+			switch strings.ToLower(key) {
+			case "password", "pwd", "token", "authtoken", "auth_token", "jwt":
+				query.Del(key)
+			}
+		}
+		parsed.RawQuery = query.Encode()
+		*raw = parsed.String()
 	}
 }
 
 func secretValuesHaveExpectedTypes(values map[string]any) bool {
-	stringKeys := map[string]bool{"token": true, "encryption_key": true, "password": true, "database_token": true, "captcha_secret_key": true, "api_key": true, "encryption_password": true, "bearer_token": true, "username": true}
+	stringKeys := map[string]bool{"token": true, "encryption_key": true, "password": true, "smtp_password": true, "database_token": true, "captcha_secret_key": true, "api_key": true, "encryption_password": true, "bearer_token": true, "username": true, "push": true, "pull": true, "secret": true}
 	for key, value := range values {
 		if stringKeys[key] {
 			if _, ok := value.(string); !ok {
@@ -1954,18 +2056,28 @@ func normalizeDatabaseURL(cfg *ServerConfig) bool {
 		return false
 	}
 	parsed, err := url.Parse(cfg.Database.URL)
-	if err != nil || (parsed.Scheme != "libsql" && parsed.Scheme != "https" && parsed.Scheme != "http") {
+	if err != nil || (strings.ToLower(parsed.Scheme) != "libsql" && strings.ToLower(parsed.Scheme) != "https" && strings.ToLower(parsed.Scheme) != "http") {
 		return false
 	}
 	query := parsed.Query()
 	changed := false
+	for key := range query {
+		switch strings.ToLower(key) {
+		case "authtoken", "auth_token", "jwt":
+			continue
+		default:
+			logDatabaseConfigWarning("libsql-url-option:"+strings.ToLower(key), fmt.Sprintf("WARN: database URL option %q is not accepted for libSQL and was removed", key))
+			query.Del(key)
+			changed = true
+		}
+	}
 	for key, values := range query {
 		switch strings.ToLower(key) {
 		case "authtoken", "auth_token", "jwt":
 			if len(values) > 0 && cfg.Database.Token == "" {
 				cfg.Database.Token = values[0]
 			} else if len(values) > 0 {
-				logDatabaseConfigWarning("token-conflict", fmt.Sprintf("WARN: database URL parameter %q conflicts with server.database.token; dropping URL value", key))
+				logDatabaseConfigWarning("token-conflict", fmt.Sprintf("WARN: database URL parameter %q conflicts with db.token; dropping URL value", key))
 			}
 			query.Del(key)
 			changed = true
@@ -1981,6 +2093,38 @@ func normalizeDatabaseURL(cfg *ServerConfig) bool {
 func logDatabaseConfigWarning(key, message string) {
 	if _, loaded := databaseConfigWarnings.LoadOrStore(key, struct{}{}); !loaded {
 		log.Print(message)
+	}
+}
+
+func warnDatabaseInitEnvironment(cfg *ServerConfig) {
+	if cfg == nil {
+		return
+	}
+	if value := strings.TrimSpace(os.Getenv("DATABASE_URL")); value != "" && value != cfg.Database.URL {
+		logDatabaseConfigWarning("database-url-init-only", "WARN: DATABASE_URL differs from saved db.url and is ignored")
+	}
+	fields := []struct {
+		name  string
+		value string
+		saved string
+	}{
+		{"DB_TYPE", strings.TrimSpace(os.Getenv("DB_TYPE")), cfg.Database.Driver},
+		{"DB_HOST", strings.TrimSpace(os.Getenv("DB_HOST")), cfg.Database.Host},
+		{"DB_PORT", strings.TrimSpace(os.Getenv("DB_PORT")), cfg.Database.Port},
+		{"DB_NAME", strings.TrimSpace(os.Getenv("DB_NAME")), cfg.Database.Name},
+		{"DB_USER", strings.TrimSpace(os.Getenv("DB_USER")), cfg.Database.Username},
+		{"DB_PASSWORD", os.Getenv("DB_PASSWORD"), cfg.Database.Password},
+		{"DB_TOKEN", os.Getenv("DB_TOKEN"), cfg.Database.Token},
+		{"DATABASE_DRIVER", strings.TrimSpace(os.Getenv("DATABASE_DRIVER")), cfg.Database.Driver},
+	}
+	for _, field := range fields {
+		different := field.value != field.saved
+		if field.name == "DB_TYPE" || field.name == "DATABASE_DRIVER" {
+			different = normalizeDatabaseDriver(field.value) != normalizeDatabaseDriver(field.saved)
+		}
+		if field.value != "" && different {
+			logDatabaseConfigWarning("database-init-only:"+field.name, "WARN: "+field.name+" differs from saved database settings and is ignored")
+		}
 	}
 }
 
@@ -2082,6 +2226,67 @@ func isApplicationContainer() bool {
 // Validate validates the configuration. Invalid settings are warned about and
 // replaced with safe defaults; startup is never blocked on config (AI.md PART 12).
 func (c *ServerConfig) Validate() error {
+	c.Database.InvalidReason = validateDatabaseTLS(c.Database, c.ConfigDir)
+	if c.Database.InvalidReason != "" {
+		logDatabaseConfigWarning("invalid-database-tls", "ERROR: "+c.Database.InvalidReason)
+	}
+	if c.Data.CVE.Source == "" {
+		c.Data.CVE.Source = "https://services.nvd.nist.gov/rest/json/cves/2.0"
+	}
+	if c.Data.Trivy.Source == "" {
+		c.Data.Trivy.Source = "ghcr.io/aquasecurity/trivy-db:2"
+	}
+	if c.URLDetection.MinSamples < 1 || c.URLDetection.MinSamples > 1000 {
+		log.Printf("WARN: invalid url_detection.min_samples %d; using 3", c.URLDetection.MinSamples)
+		c.URLDetection.MinSamples = 3
+	}
+	window, windowErr := time.ParseDuration(c.URLDetection.SampleWindow)
+	if windowErr != nil || window < time.Minute || window > 24*time.Hour {
+		log.Printf("WARN: invalid url_detection.sample_window %q; using 5m", c.URLDetection.SampleWindow)
+		c.URLDetection.SampleWindow = "5m"
+	}
+	if c.DebugConfig.MaxBodyLogSize == "" {
+		c.DebugConfig.MaxBodyLogSize = "10KB"
+	} else if size, sizeErr := parseByteSize(c.DebugConfig.MaxBodyLogSize); sizeErr != nil || size < 1 {
+		log.Printf("WARN: invalid debug.max_body_log_size %q; using 10KB", c.DebugConfig.MaxBodyLogSize)
+		c.DebugConfig.MaxBodyLogSize = "10KB"
+	}
+	if c.DebugConfig.BlockProfileRate < 0 {
+		log.Printf("WARN: invalid debug.block_profile_rate %d; using 1", c.DebugConfig.BlockProfileRate)
+		c.DebugConfig.BlockProfileRate = 1
+	}
+	if c.DebugConfig.MutexProfileFraction < 0 {
+		log.Printf("WARN: invalid debug.mutex_profile_fraction %d; using 1", c.DebugConfig.MutexProfileFraction)
+		c.DebugConfig.MutexProfileFraction = 1
+	}
+	if c.ThirdParty.Maps.Provider != "openstreetmap" && c.ThirdParty.Maps.Provider != "custom" {
+		log.Printf("WARN: invalid third_party.maps.provider %q; using openstreetmap", c.ThirdParty.Maps.Provider)
+		c.ThirdParty.Maps.Provider = "openstreetmap"
+	}
+	if c.ThirdParty.Maps.TileURL == "" {
+		c.ThirdParty.Maps.TileURL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+	} else if err := validateMapURL(c.ThirdParty.Maps.TileURL, true); err != nil {
+		log.Printf("WARN: invalid third_party.maps.tile_url; using OpenStreetMap default")
+		c.ThirdParty.Maps.TileURL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+	}
+	if c.ThirdParty.Maps.GeocoderURL == "" {
+		c.ThirdParty.Maps.GeocoderURL = "https://nominatim.openstreetmap.org"
+	} else if err := validateMapURL(c.ThirdParty.Maps.GeocoderURL, false); err != nil {
+		log.Printf("WARN: invalid third_party.maps.geocoder_url; using Nominatim default")
+		c.ThirdParty.Maps.GeocoderURL = "https://nominatim.openstreetmap.org"
+	}
+	provider := strings.ToLower(strings.TrimSpace(c.ReverseWHOIS.Provider))
+	switch provider {
+	case "", "securitytrails", "whoxy", "viewdns":
+		c.ReverseWHOIS.Provider = provider
+	default:
+		log.Printf("WARN: invalid reverse_whois.provider %q; using the lower-layer value or empty default", c.ReverseWHOIS.Provider)
+		c.ReverseWHOIS.Provider = ""
+	}
+	if c.ReverseWHOIS.MaxResults <= 0 {
+		log.Printf("WARN: invalid reverse_whois.max_results %d; using 100", c.ReverseWHOIS.MaxResults)
+		c.ReverseWHOIS.MaxResults = 100
+	}
 	if c.Security.Blocklists.Action == "" {
 		c.Security.Blocklists.Action = "reject"
 	}
@@ -2122,11 +2327,11 @@ func (c *ServerConfig) Validate() error {
 	c.Security.Blocklists.ExtraSources = validBlocklists
 	remoteDefaults := DefaultLogsConfig().Remote
 	if err := validateRemoteLogs(RemoteLogsConfig{Loki: c.Logs.Remote.Loki}, c.ConfigDir); err != nil {
-		fmt.Printf("WARN: invalid server.logs.remote.loki configuration: %v — using defaults\n", err)
+		fmt.Printf("WARN: invalid log.remote.loki configuration: %v — using defaults\n", err)
 		c.Logs.Remote.Loki = remoteDefaults.Loki
 	}
 	if err := validateRemoteLogs(RemoteLogsConfig{Syslog: c.Logs.Remote.Syslog}, c.ConfigDir); err != nil {
-		fmt.Printf("WARN: invalid server.logs.remote.syslog configuration: %v — using defaults\n", err)
+		fmt.Printf("WARN: invalid log.remote.syslog configuration: %v — using defaults\n", err)
 		c.Logs.Remote.Syslog = remoteDefaults.Syslog
 	}
 	// Port range — warn and reset to 0 (random assignment on first run) if invalid.
@@ -2184,7 +2389,12 @@ func (c *ServerConfig) Validate() error {
 	// Compliance mode prompts for backup encryption when a backup is created.
 
 	// Update branch validation (AI.md PART 22)
-	if c.Update.Branch != "stable" && c.Update.Branch != "beta" && c.Update.Branch != "daily" {
+	switch strings.ToLower(strings.TrimSpace(c.Update.Branch)) {
+	case "stable", "beta", "devel":
+		c.Update.Branch = strings.ToLower(strings.TrimSpace(c.Update.Branch))
+	case "daily", "rolling", "dev", "development":
+		c.Update.Branch = "devel"
+	default:
 		c.Update.Branch = "stable"
 	}
 	if c.Update.DeferDays < 0 || c.Update.DeferDays > 365 {
@@ -2199,82 +2409,198 @@ func (c *ServerConfig) Validate() error {
 	return nil
 }
 
+func validateDatabaseTLS(cfg DatabaseConfig, configDir string) string {
+	driver := normalizeDatabaseDriver(cfg.Driver)
+	if cfg.URL != "" {
+		if selected, _, _ := databaseConnection(cfg.Driver, cfg.URL, ""); selected != "" {
+			driver = selected
+		}
+	}
+	if driver == "libsql" || (cfg.SSLCA == "" && cfg.SSLCert == "" && cfg.SSLKey == "" && cfg.SSLMode == "") {
+		return ""
+	}
+	if (cfg.SSLCert == "") != (cfg.SSLKey == "") {
+		return "db.ssl_cert and db.ssl_key must be configured together"
+	}
+	mode := strings.ToLower(strings.TrimSpace(cfg.SSLMode))
+	if cfg.URL != "" {
+		if parsed, err := url.Parse(cfg.URL); err == nil && parsed.RawQuery != "" {
+			query := parsed.Query()
+			switch driver {
+			case "postgres":
+				if value := query.Get("sslmode"); value != "" {
+					mode = strings.ToLower(value)
+				}
+			case "mysql":
+				if value := query.Get("tls"); value != "" {
+					mode = mysqlTLSMode(value)
+				} else if value := query.Get("ssl"); value != "" {
+					mode = mysqlTLSMode(value)
+				}
+			case "mssql":
+				if value := query.Get("encrypt"); value != "" {
+					if strings.EqualFold(value, "false") || strings.EqualFold(value, "disable") {
+						mode = "disable"
+					} else {
+						mode = "require"
+					}
+				}
+			}
+		}
+	}
+	if driver == "postgres" && mode == "allow" {
+		mode = "prefer"
+	}
+	if cfg.SSLCA != "" && mode == "" {
+		mode = "verify-full"
+	}
+	if (cfg.SSLCert != "" || cfg.SSLKey != "") && mode == "" {
+		mode = "require"
+	}
+	if mode == "disable" && (cfg.SSLCA != "" || cfg.SSLCert != "" || cfg.SSLKey != "") {
+		return "db.sslmode and db.ssl_ca/db.ssl_cert/db.ssl_key cannot disable TLS while TLS files are configured"
+	}
+	allowed := map[string]bool{"": true, "disable": true, "prefer": true, "require": true, "verify-full": true}
+	if driver == "postgres" {
+		allowed["verify-ca"] = true
+	}
+	if !allowed[mode] {
+		return "db.sslmode must be disable, prefer, require, verify-ca, or verify-full"
+	}
+	for _, field := range []struct{ key, name string }{{cfg.SSLCA, "db.ssl_ca"}, {cfg.SSLCert, "db.ssl_cert"}, {cfg.SSLKey, "db.ssl_key"}} {
+		if field.key == "" {
+			continue
+		}
+		if err := validateDatabaseTLSFile(configDir, field.key, field.name, field.name == "db.ssl_key"); err != nil {
+			return err.Error()
+		}
+	}
+	return ""
+}
+
+func mysqlTLSMode(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "false", "disabled":
+		return "disable"
+	case "preferred", "optional":
+		return "prefer"
+	case "true", "required", "skip-verify":
+		return "require"
+	default:
+		return "invalid"
+	}
+}
+
+func validateDatabaseTLSFile(configDir, name, key string, private bool) error {
+	clean := filepath.Clean(name)
+	if filepath.IsAbs(name) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("%s must resolve inside config_dir/ssl", key)
+	}
+	if configDir == "" {
+		return fmt.Errorf("%s requires config_dir", key)
+	}
+	sslDir, err := filepath.Abs(filepath.Join(configDir, "ssl"))
+	if err != nil {
+		return fmt.Errorf("resolve %s directory", key)
+	}
+	path := filepath.Join(sslDir, clean)
+	realPath, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return fmt.Errorf("%s file is unavailable", key)
+	}
+	realDir, err := filepath.EvalSymlinks(sslDir)
+	if err != nil {
+		return fmt.Errorf("%s directory is unavailable", key)
+	}
+	relative, err := filepath.Rel(realDir, realPath)
+	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("%s must resolve inside config_dir/ssl", key)
+	}
+	if private {
+		info, err := os.Stat(realPath)
+		if err != nil || info.Mode().Perm() != 0600 {
+			return fmt.Errorf("%s must have mode 0600", key)
+		}
+	}
+	return nil
+}
+
 func validateRemoteLogs(cfg RemoteLogsConfig, configDir string) error {
 	if cfg.Loki.Enabled {
 		u, err := url.Parse(cfg.Loki.PushURL)
 		if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil || u.RawQuery != "" || u.Fragment != "" || !strings.HasSuffix(strings.TrimSuffix(u.Path, "/"), "/loki/api/v1/push") {
-			return fmt.Errorf("server.logs.remote.loki.push_url must end in /loki/api/v1/push")
+			return fmt.Errorf("log.remote.loki.push_url must end in /loki/api/v1/push")
 		}
 		if u.Scheme == "http" {
 			ip := net.ParseIP(u.Hostname())
 			if ip == nil || !ip.IsPrivate() && !ip.IsLoopback() {
-				return fmt.Errorf("server.logs.remote.loki HTTP push URLs must use a private or loopback IP")
+				return fmt.Errorf("log.remote.loki HTTP push URLs must use a private or loopback IP")
 			}
 		}
 		switch cfg.Loki.Auth.Type {
 		case "", "none":
 		case "bearer":
 			if cfg.Loki.Auth.BearerToken == "" {
-				return fmt.Errorf("server.logs.remote.loki.auth.bearer_token is required for bearer auth")
+				return fmt.Errorf("log.remote.loki.auth.bearer_token is required for bearer auth")
 			}
 		case "basic":
 			if cfg.Loki.Auth.Username == "" || cfg.Loki.Auth.Password == "" {
-				return fmt.Errorf("server.logs.remote.loki.auth.username and password are required for basic auth")
+				return fmt.Errorf("log.remote.loki.auth.username and password are required for basic auth")
 			}
 		default:
-			return fmt.Errorf("server.logs.remote.loki.auth.type must be none, bearer, or basic")
+			return fmt.Errorf("log.remote.loki.auth.type must be none, bearer, or basic")
 		}
 		if cfg.Loki.BatchSize < 0 || cfg.Loki.QueueCapacity < 0 {
-			return fmt.Errorf("server.logs.remote.loki batch_size and queue_capacity must not be negative")
+			return fmt.Errorf("log.remote.loki batch_size and queue_capacity must not be negative")
 		}
 		if cfg.Loki.FlushInterval != "" {
 			interval, err := time.ParseDuration(cfg.Loki.FlushInterval)
 			if err != nil || interval <= 0 {
-				return fmt.Errorf("server.logs.remote.loki.flush_interval is invalid")
+				return fmt.Errorf("log.remote.loki.flush_interval is invalid")
 			}
 		}
 	}
 	if cfg.Syslog.Enabled {
 		address := strings.TrimSpace(cfg.Syslog.Address)
 		if address == "" {
-			return fmt.Errorf("server.logs.remote.syslog.address is required when enabled")
+			return fmt.Errorf("log.remote.syslog.address is required when enabled")
 		}
 		host, port, splitErr := net.SplitHostPort(address)
 		if splitErr == nil {
 			if host == "" {
-				return fmt.Errorf("server.logs.remote.syslog.address has no host")
+				return fmt.Errorf("log.remote.syslog.address has no host")
 			}
 			if port != "" {
 				portNumber, portErr := strconv.Atoi(port)
 				if portErr != nil || portNumber < 1 || portNumber > 65535 {
-					return fmt.Errorf("server.logs.remote.syslog.address has an invalid port")
+					return fmt.Errorf("log.remote.syslog.address has an invalid port")
 				}
 			}
 		} else if net.ParseIP(strings.Trim(address, "[]")) == nil && strings.Contains(address, ":") {
-			return fmt.Errorf("server.logs.remote.syslog.address is invalid")
+			return fmt.Errorf("log.remote.syslog.address is invalid")
 		}
 		if cfg.Syslog.Transport != "" && cfg.Syslog.Transport != "udp" && cfg.Syslog.Transport != "tcp" && cfg.Syslog.Transport != "tls" {
-			return fmt.Errorf("server.logs.remote.syslog.transport must be udp, tcp, or tls")
+			return fmt.Errorf("log.remote.syslog.transport must be udp, tcp, or tls")
 		}
 		facilities := map[string]bool{"kern": true, "user": true, "mail": true, "daemon": true, "auth": true, "syslog": true, "lpr": true, "news": true, "uucp": true, "clock": true, "authpriv": true, "ftp": true, "ntp": true, "audit": true, "alert": true, "clock2": true, "local0": true, "local1": true, "local2": true, "local3": true, "local4": true, "local5": true, "local6": true, "local7": true}
 		if cfg.Syslog.Facility != "" && !facilities[strings.ToLower(cfg.Syslog.Facility)] {
-			return fmt.Errorf("server.logs.remote.syslog.facility is invalid")
+			return fmt.Errorf("log.remote.syslog.facility is invalid")
 		}
 		if cfg.Syslog.QueueCapacity < 0 {
-			return fmt.Errorf("server.logs.remote.syslog.queue_capacity must not be negative")
+			return fmt.Errorf("log.remote.syslog.queue_capacity must not be negative")
 		}
 		if (cfg.Syslog.TLS.ClientCertFile == "") != (cfg.Syslog.TLS.ClientKeyFile == "") {
-			return fmt.Errorf("server.logs.remote.syslog TLS client certificate and key must be configured together")
+			return fmt.Errorf("log.remote.syslog TLS client certificate and key must be configured together")
 		}
 		for _, name := range []string{cfg.Syslog.TLS.CAFile, cfg.Syslog.TLS.ClientCertFile, cfg.Syslog.TLS.ClientKeyFile} {
 			clean := filepath.Clean(name)
 			if name != "" && (filepath.IsAbs(name) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator))) {
-				return fmt.Errorf("server.logs.remote.syslog TLS files must be relative to config_dir/ssl")
+				return fmt.Errorf("log.remote.syslog TLS files must be relative to config_dir/ssl")
 			}
 		}
 		sslDir, err := filepath.Abs(filepath.Join(configDir, "ssl"))
 		if err != nil {
-			return fmt.Errorf("resolve server.logs.remote.syslog TLS directory")
+			return fmt.Errorf("resolve log.remote.syslog TLS directory")
 		}
 		for _, name := range []string{cfg.Syslog.TLS.CAFile, cfg.Syslog.TLS.ClientCertFile, cfg.Syslog.TLS.ClientKeyFile} {
 			if name == "" {
@@ -2283,20 +2609,20 @@ func validateRemoteLogs(cfg RemoteLogsConfig, configDir string) error {
 			path := filepath.Join(sslDir, name)
 			realPath, resolveErr := filepath.EvalSymlinks(path)
 			if resolveErr != nil {
-				return fmt.Errorf("server.logs.remote.syslog TLS file %q is unavailable", name)
+				return fmt.Errorf("log.remote.syslog TLS file %q is unavailable", name)
 			}
 			realDir, dirErr := filepath.EvalSymlinks(sslDir)
 			if dirErr != nil {
-				return fmt.Errorf("server.logs.remote.syslog TLS directory is unavailable")
+				return fmt.Errorf("log.remote.syslog TLS directory is unavailable")
 			}
 			relative, relErr := filepath.Rel(realDir, realPath)
 			if relErr != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-				return fmt.Errorf("server.logs.remote.syslog TLS files must resolve inside config_dir/ssl")
+				return fmt.Errorf("log.remote.syslog TLS files must resolve inside config_dir/ssl")
 			}
 			if name == cfg.Syslog.TLS.ClientKeyFile {
 				info, statErr := os.Stat(realPath)
 				if statErr != nil || info.Mode().Perm() != 0600 {
-					return fmt.Errorf("server.logs.remote.syslog TLS client key must have mode 0600")
+					return fmt.Errorf("log.remote.syslog TLS client key must have mode 0600")
 				}
 			}
 		}
@@ -2341,6 +2667,17 @@ func parseByteSize(value string) (int64, error) {
 		return 0, fmt.Errorf("invalid size %q", value)
 	}
 	return parsed, nil
+}
+
+func validateMapURL(value string, tileTemplate bool) error {
+	if tileTemplate {
+		value = strings.NewReplacer("{z}", "0", "{x}", "0", "{y}", "0").Replace(value)
+	}
+	parsed, err := url.Parse(value)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.User != nil || parsed.Fragment != "" {
+		return fmt.Errorf("map URL must be an absolute HTTP(S) URL without credentials or a fragment")
+	}
+	return nil
 }
 
 // APIBasePath returns the API base path (e.g., "/api/v1").
@@ -2536,30 +2873,137 @@ func (c *ServerConfig) GetLogDir() string {
 
 // GetDatabaseConfig returns the saved database configuration and its local path.
 func (c *ServerConfig) GetDatabaseConfig() (driver, url, path string) {
+	if c.Database.InvalidReason != "" {
+		return "invalid", "", ""
+	}
 	if c.Database.URL != "" {
 		return databaseConnection(c.Database.Driver, c.Database.URL, c.GetDatabaseDir())
 	}
-	// Default to SQLite
-	driver = "sqlite"
-	path = c.GetDatabaseDir()
-	return driver, "", path
+	driver = normalizeDatabaseDriver(c.Database.Driver)
+	if driver == "" {
+		driver = "sqlite"
+	}
+	if c.Database.Host != "" {
+		if driver == "sqlite" && (strings.HasPrefix(strings.ToLower(c.Database.Host), "file:") || filepath.IsAbs(c.Database.Host) || isWindowsDatabasePath(c.Database.Host)) {
+			return "sqlite", c.Database.Host, filepath.Dir(filepath.Clean(strings.TrimPrefix(c.Database.Host, "file://")))
+		}
+		if driver == "sqlite" || driver == "invalid" {
+			logDatabaseConfigWarning("db-type-required", "ERROR: db.host requires db.driver; set db.driver to the database type")
+			return "invalid", "", ""
+		}
+	}
+	if driver == "invalid" {
+		logDatabaseConfigWarning("invalid-driver", "ERROR: db.driver is unsupported")
+		return "invalid", "", ""
+	}
+	if driver == "sqlite" {
+		return driver, "", c.GetDatabaseDir()
+	}
+	connectionURL := databaseURLFromFields(c.Database, driver)
+	if connectionURL == "" {
+		logDatabaseConfigWarning("db-connection-fields", "ERROR: database connection fields are incomplete; set db.host and db.name")
+		return "invalid", "", ""
+	}
+	return driver, connectionURL, ""
 }
 
-func databaseUsesLibSQL(configuredDriver, connectionURL string) bool {
-	driver := strings.ToLower(strings.TrimSpace(configuredDriver))
-	if driver == "libsql" || driver == "turso" {
-		return true
+func databaseURLFromFields(cfg DatabaseConfig, driver string) string {
+	host := strings.TrimSpace(cfg.Host)
+	if driver == "libsql" {
+		if host == "" {
+			return ""
+		}
+		if strings.Contains(host, "://") {
+			return host
+		}
+		return "libsql://" + host
 	}
-	parsed, err := url.Parse(connectionURL)
-	if err != nil {
-		return false
+	if host == "" {
+		host = "localhost"
 	}
-	switch strings.ToLower(parsed.Scheme) {
-	case "libsql", "http", "https":
-		return true
+	if strings.TrimSpace(cfg.Name) == "" {
+		return ""
+	}
+	if strings.HasPrefix(host, "unix://") {
+		if driver == "postgres" {
+			connection := &url.URL{Scheme: "postgresql", Path: "/" + cfg.Name}
+			if cfg.Username != "" {
+				connection.User = url.UserPassword(cfg.Username, cfg.Password)
+			}
+			query := connection.Query()
+			query.Set("host", strings.TrimPrefix(host, "unix://"))
+			if cfg.SSLMode != "" {
+				query.Set("sslmode", cfg.SSLMode)
+			}
+			connection.RawQuery = query.Encode()
+			return connection.String()
+		}
+		if driver == "mysql" {
+			connection := &url.URL{Scheme: "mysql", Host: "localhost", Path: "/" + cfg.Name}
+			if cfg.Username != "" {
+				connection.User = url.UserPassword(cfg.Username, cfg.Password)
+			}
+			query := connection.Query()
+			query.Set("unix_socket", strings.TrimPrefix(host, "unix://"))
+			if cfg.SSLMode == "disable" {
+				query.Set("tls", "false")
+			} else if cfg.SSLMode == "prefer" {
+				query.Set("tls", "preferred")
+			} else if cfg.SSLMode != "" {
+				query.Set("tls", "true")
+			}
+			connection.RawQuery = query.Encode()
+			return connection.String()
+		}
+		return ""
+	}
+	port := strings.TrimSpace(cfg.Port)
+	if port != "" {
+		if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") {
+			host = "[" + host + "]"
+		}
+		host = net.JoinHostPort(strings.Trim(host, "[]"), port)
+	}
+	connection := &url.URL{Host: host}
+	if cfg.Username != "" {
+		connection.User = url.UserPassword(cfg.Username, cfg.Password)
+	}
+	switch driver {
+	case "postgres":
+		connection.Scheme = "postgresql"
+		connection.Path = "/" + cfg.Name
+	case "mysql":
+		connection.Scheme = "mysql"
+		connection.Path = "/" + cfg.Name
+		if cfg.SSLMode != "" {
+			query := connection.Query()
+			switch cfg.SSLMode {
+			case "disable":
+				query.Set("tls", "false")
+			case "prefer":
+				query.Set("tls", "preferred")
+			default:
+				query.Set("tls", "true")
+			}
+			connection.RawQuery = query.Encode()
+		}
+	case "mssql":
+		connection.Scheme = "sqlserver"
+		query := connection.Query()
+		query.Set("database", cfg.Name)
+		if cfg.SSLMode != "" {
+			query.Set("encrypt", strconv.FormatBool(cfg.SSLMode != "disable"))
+		}
+		connection.RawQuery = query.Encode()
 	default:
-		return false
+		return ""
 	}
+	if driver == "postgres" && cfg.SSLMode != "" {
+		query := connection.Query()
+		query.Set("sslmode", cfg.SSLMode)
+		connection.RawQuery = query.Encode()
+	}
+	return connection.String()
 }
 
 func isWindowsDatabasePath(value string) bool {
@@ -2567,59 +3011,117 @@ func isWindowsDatabasePath(value string) bool {
 }
 
 func databaseConnection(configuredDriver, connectionURL, defaultDir string) (string, string, string) {
-	configuredDriver = strings.ToLower(strings.TrimSpace(configuredDriver))
+	configuredDriver = normalizeDatabaseDriver(configuredDriver)
+	connectionURL = strings.TrimSpace(connectionURL)
 	if isWindowsDatabasePath(connectionURL) {
-		return "sqlite", "", filepath.Dir(filepath.Clean(connectionURL))
+		return "sqlite", connectionURL, filepath.Dir(filepath.Clean(connectionURL))
 	}
-	parsed, parseErr := url.Parse(connectionURL)
-	if parseErr != nil {
-		logDatabaseConfigWarning("invalid-url", "ERROR: server.database.url is invalid; use the documented URL form")
-		return "invalid", connectionURL, ""
+	if nativeDriver := nativeDatabaseDriver(connectionURL); nativeDriver != "" {
+		if nativeDriver == "invalid" {
+			logDatabaseConfigWarning("invalid-native-connection", "ERROR: db.url is invalid; use the URL form or the driver's native form")
+			return "invalid", connectionURL, ""
+		}
+		if configuredDriver != "" && configuredDriver != nativeDriver {
+			logDatabaseConfigWarning("driver-mismatch", "WARN: database connection string selects a different driver; the connection string wins")
+		}
+		return nativeDriver, connectionURL, ""
 	}
-	if parsed != nil {
-		switch strings.ToLower(parsed.Scheme) {
+	scheme, _, hasScheme := strings.Cut(connectionURL, ":")
+	if hasScheme {
+		scheme = strings.ToLower(scheme)
+		selected := ""
+		switch scheme {
 		case "libsql", "https", "http":
-			if configuredDriver != "" && configuredDriver != "libsql" && configuredDriver != "turso" {
-				logDatabaseConfigWarning("driver-mismatch", "WARN: database URL scheme selects libsql; ignoring the configured driver")
+			selected = "libsql"
+		case "postgres", "postgresql":
+			selected = "postgres"
+		case "mysql", "mariadb":
+			selected = "mysql"
+		case "sqlserver", "mssql":
+			selected = "mssql"
+		case "file", "sqlite", "sqlite2", "sqlite3":
+			parsed, err := url.Parse(connectionURL)
+			if err != nil {
+				logDatabaseConfigWarning("invalid-url", "ERROR: db.url is invalid; use the URL form or the driver's native form")
+				return "invalid", connectionURL, ""
 			}
-			return "libsql", connectionURL, ""
-		case "file", "sqlite", "sqlite3", "sqlite2":
+			if parsed.RawQuery != "" || parsed.Fragment != "" {
+				logDatabaseConfigWarning("sqlite-url-options", "ERROR: SQLite URL query options are not accepted; use db.dir and the database helper settings")
+				return "invalid", connectionURL, ""
+			}
+			if configuredDriver != "" && configuredDriver != "sqlite" {
+				logDatabaseConfigWarning("driver-mismatch", "WARN: database URL scheme selects a different driver; the connection string wins")
+			}
 			filePath := parsed.Path
 			if filePath == "" {
 				filePath = strings.TrimPrefix(connectionURL, parsed.Scheme+":")
 			}
-			return "sqlite", "", filepath.Dir(filepath.Clean(filePath))
+			return "sqlite", connectionURL, filepath.Dir(filepath.Clean(filePath))
 		default:
-			if parsed.Scheme != "" {
-				logDatabaseConfigWarning("invalid-url", "ERROR: server.database.url uses an unsupported scheme; use the documented URL form")
-				return "invalid", connectionURL, ""
-			}
+			logDatabaseConfigWarning("invalid-url", "ERROR: db.url uses an unsupported scheme; use the URL form or the driver's native form")
+			return "invalid", connectionURL, ""
 		}
+		if configuredDriver != "" && configuredDriver != selected {
+			logDatabaseConfigWarning("driver-mismatch", "WARN: database URL scheme selects a different driver; the connection string wins")
+		}
+		return selected, connectionURL, ""
 	}
-	if configuredDriver == "libsql" || configuredDriver == "turso" {
-		return "libsql", connectionURL, ""
-	}
-	if configuredDriver != "" && configuredDriver != "sqlite" && configuredDriver != "sqlite3" && configuredDriver != "sqlite2" {
-		logDatabaseConfigWarning("invalid-driver", "ERROR: server.database.driver is unsupported")
+	if configuredDriver != "" && configuredDriver != "sqlite" {
+		logDatabaseConfigWarning("invalid-native-connection", "ERROR: db.url is invalid; use the URL form or the driver's native form")
 		return "invalid", connectionURL, ""
 	}
-	value := strings.ToLower(strings.TrimSpace(connectionURL))
-	connectionStringKeys := []string{"server=", "host=", "data source=", "database=", "user=", "uid=", "password=", "port="}
-	connectionString := strings.Contains(value, ";")
-	for _, key := range connectionStringKeys {
-		if strings.HasPrefix(value, key) {
-			connectionString = true
-			break
-		}
-	}
-	if connectionString {
-		logDatabaseConfigWarning("invalid-url", "ERROR: server.database.url must use the documented URL form")
+	if strings.HasPrefix(strings.ToLower(connectionURL), "jdbc:") {
+		logDatabaseConfigWarning("invalid-url", "ERROR: db.url uses an unsupported scheme; use the URL form or the driver's native form")
 		return "invalid", connectionURL, ""
 	}
-	if parsed == nil || parsed.Scheme == "" {
-		return "sqlite", "", filepath.Dir(filepath.Clean(connectionURL))
+	if filepath.IsAbs(connectionURL) || isWindowsDatabasePath(connectionURL) {
+		return "sqlite", connectionURL, filepath.Dir(filepath.Clean(connectionURL))
 	}
-	return "sqlite", "", defaultDir
+	return "sqlite", connectionURL, defaultDir
+}
+
+func normalizeDatabaseDriver(driver string) string {
+	switch strings.ToLower(strings.TrimSpace(driver)) {
+	case "":
+		return ""
+	case "sqlite", "sqlite2", "sqlite3":
+		return "sqlite"
+	case "libsql", "turso":
+		return "libsql"
+	case "postgres", "pgsql", "postgresql":
+		return "postgres"
+	case "mysql", "mariadb":
+		return "mysql"
+	case "mssql":
+		return "mssql"
+	default:
+		return "invalid"
+	}
+}
+
+func nativeDatabaseDriver(value string) string {
+	trimmed := strings.TrimSpace(value)
+	if strings.Contains(trimmed, "://") {
+		return ""
+	}
+	lower := strings.ToLower(trimmed)
+	if strings.Contains(lower, "host=") || strings.Contains(lower, "dbname=") {
+		return "postgres"
+	}
+	if !strings.Contains(trimmed, "=") || !strings.Contains(trimmed, ";") {
+		return ""
+	}
+	for _, field := range strings.Split(trimmed, ";") {
+		key, _, ok := strings.Cut(field, "=")
+		if !ok {
+			continue
+		}
+		switch strings.ToLower(strings.TrimSpace(key)) {
+		case "server", "data source", "datasource":
+			return "mssql"
+		}
+	}
+	return "invalid"
 }
 
 // IsContainer detects if running in a container (Docker, LXC, Kubernetes).
@@ -2733,19 +3235,15 @@ func readMetricsTokens(path string) (MetricsTokens, error) {
 	if err != nil {
 		return MetricsTokens{}, fmt.Errorf("read secrets file: %w", err)
 	}
-	var secrets struct {
-		Server struct {
-			Metrics struct {
-				Auth struct {
-					Tokens MetricsTokens `yaml:"tokens"`
-				} `yaml:"auth"`
-			} `yaml:"metrics"`
-		} `yaml:"server"`
-	}
+	var secrets map[string]any
 	if err := yaml.Unmarshal(data, &secrets); err != nil {
 		return MetricsTokens{}, fmt.Errorf("parse secrets file: %w", err)
 	}
-	return secrets.Server.Metrics.Auth.Tokens, nil
+	return MetricsTokens{
+		Prometheus: firstNonempty(nestedString(secrets, "metrics", "prometheus", "token"), nestedString(secrets, "metrics", "auth", "tokens", "prometheus"), nestedString(secrets, "server", "metrics", "auth", "tokens", "prometheus")),
+		Grafana:    firstNonempty(nestedString(secrets, "metrics", "grafana", "token"), nestedString(secrets, "metrics", "auth", "tokens", "grafana"), nestedString(secrets, "server", "metrics", "auth", "tokens", "grafana")),
+		Loki:       firstNonempty(nestedString(secrets, "metrics", "loki", "token", "pull"), nestedString(secrets, "metrics", "auth", "tokens", "loki"), nestedString(secrets, "server", "metrics", "auth", "tokens", "loki")),
+	}, nil
 }
 
 // ReadOperatorToken reads the existing operator token without creating or

@@ -1104,7 +1104,7 @@ func handleUpdate(cmd, binaryName string) int {
 	case "branch":
 		if len(args) < 2 {
 			fmt.Fprintf(os.Stderr, "Error: Branch command requires channel name\n")
-			fmt.Fprintf(os.Stderr, "Usage: --update 'branch stable|beta|daily'\n")
+			fmt.Fprintf(os.Stderr, "Usage: --update 'branch stable|beta|devel'\n")
 			return 1
 		}
 		channel := args[1]
@@ -1119,7 +1119,7 @@ func handleUpdate(cmd, binaryName string) int {
 		fmt.Println()
 		fmt.Println("  check              Check for available updates")
 		fmt.Println("  yes                Download and install update")
-		fmt.Println("  branch CHANNEL     Switch update channel (stable|beta|daily)")
+		fmt.Println("  branch CHANNEL     Switch update channel (stable|beta|devel)")
 		fmt.Println("  help               Show this help message")
 		fmt.Println()
 		fmt.Println("Examples:")
@@ -1209,15 +1209,16 @@ func performBackup(configDir, dataDir string, requestedName ...string) error {
 	}
 
 	opts := &backup.BackupOptions{
-		ConfigDir:   resolvedConfigDir,
-		DataDir:     resolvedDataDir,
-		OutputFile:  outputFile,
-		Password:    password,
-		IncludeSSL:  false,
-		IncludeData: false,
-		AdminUser:   "cli-user",
-		AppVersion:  Version,
-		AppSecrets:  appSecrets,
+		ConfigDir:    resolvedConfigDir,
+		DataDir:      resolvedDataDir,
+		OutputFile:   outputFile,
+		Password:     password,
+		IncludeSSL:   false,
+		IncludeData:  false,
+		AdminUser:    "cli-user",
+		AppVersion:   Version,
+		SourceDriver: driver,
+		AppSecrets:   appSecrets,
 		ConnectionTLSFiles: []string{cfg.Cache.TLSCA, cfg.Cache.TLSCert, cfg.Cache.TLSKey,
 			cfg.Logs.Remote.Syslog.TLS.CAFile, cfg.Logs.Remote.Syslog.TLS.ClientCertFile, cfg.Logs.Remote.Syslog.TLS.ClientKeyFile},
 		ExternalTLSFiles: []backup.ExternalTLSFile{{Name: "cert.pem", Path: cfg.TLS.Cert}, {Name: "key.pem", Path: cfg.TLS.Key}},
@@ -1355,7 +1356,7 @@ func performRestore(backupFile, configDir, dataDir string) error {
 			MaxPathLength:   cfg.Restore.MaxPathLength,
 		},
 		Force: false,
-		ApplyRemoteRestore: func(sqlitePath string, secrets map[string]string) error {
+		ApplyRemoteRestore: func(sqlitePath, sourceDriver string, secrets map[string]string) error {
 			restoredConfig, err := config.LoadServerConfig(getConfigDir(configDir))
 			if err != nil {
 				return err
@@ -1364,17 +1365,19 @@ func performRestore(backupFile, configDir, dataDir string) error {
 			if driver == "sqlite" {
 				return nil
 			}
-			database, err := initDatabase(restoredConfig)
+			database, err := initDatabaseForRestore(restoredConfig)
 			if err != nil {
 				return err
 			}
 			defer func() { _ = database.Close() }()
-			if info, err := os.Stat(sqlitePath); err == nil && info.Mode().IsRegular() {
-				if err := database.SeedFromSQLite(context.Background(), sqlitePath); err != nil {
-					return err
+			if sourceDriver == "sqlite" {
+				if info, err := os.Stat(sqlitePath); err == nil && info.Mode().IsRegular() {
+					if err := database.SeedFromSQLite(context.Background(), sqlitePath); err != nil {
+						return err
+					}
+				} else if err != nil && !os.IsNotExist(err) {
+					return fmt.Errorf("inspect restored SQLite database: %w", err)
 				}
-			} else if err != nil && !os.IsNotExist(err) {
-				return fmt.Errorf("inspect restored SQLite database: %w", err)
 			}
 			return database.RestoreAppSecretsIfEmpty(context.Background(), secrets)
 		},
@@ -1435,8 +1438,8 @@ func checkForUpdates(binaryName string) error {
 			channel = update.ChannelStable
 		case "beta":
 			channel = update.ChannelBeta
-		case "daily":
-			channel = update.ChannelDaily
+		case "devel":
+			channel = update.ChannelDevel
 		}
 	}
 
@@ -1485,8 +1488,8 @@ func performUpdate(binaryName string) error {
 			channel = update.ChannelStable
 		case "beta":
 			channel = update.ChannelBeta
-		case "daily":
-			channel = update.ChannelDaily
+		case "devel":
+			channel = update.ChannelDevel
 		}
 	}
 
@@ -1547,16 +1550,9 @@ func performUpdate(binaryName string) error {
 
 // switchUpdateChannel changes update channel (PART 23)
 func switchUpdateChannel(channel, binaryName string) error {
-	var updateChannel update.UpdateChannel
-	switch channel {
-	case "stable":
-		updateChannel = update.ChannelStable
-	case "beta":
-		updateChannel = update.ChannelBeta
-	case "daily":
-		updateChannel = update.ChannelDaily
-	default:
-		return fmt.Errorf("invalid channel: %s (must be: stable, beta, or daily)", channel)
+	updateChannel, ok := update.NormalizeChannel(update.UpdateChannel(channel))
+	if !ok {
+		return fmt.Errorf("invalid channel: %s (must be: stable, beta, or devel)", channel)
 	}
 
 	// Get config path from the supported every-start variable or use the default.

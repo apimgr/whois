@@ -58,6 +58,9 @@ func TestDatabaseObjectName(t *testing.T) {
 		{driver: "libsql", name: "api_tokens", want: "srv_api_tokens"},
 		{driver: "libsql", name: "server_state", want: "srv_server_state"},
 		{driver: "turso", name: "idx_api_tokens_primary", want: "srv_idx_api_tokens_primary"},
+		{driver: "postgres", name: "api_tokens", want: "srv_api_tokens"},
+		{driver: "mysql", name: "idx_api_tokens_primary", want: "srv_idx_api_tokens_primary"},
+		{driver: "mssql", name: "server_state", want: "srv_server_state"},
 		{driver: "libsql", name: "srv_api_tokens", want: "srv_api_tokens"},
 		{driver: "libsql", name: "token_hash", want: "token_hash"},
 	}

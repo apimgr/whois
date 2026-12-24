@@ -34,10 +34,11 @@ func init() {
 }
 
 // DatabaseObjectName maps a canonical schema table or index name to its
-// database-specific name (AI.md PART 10). SQLite uses canonical names; remote
-// libSQL/Turso objects use the srv_ prefix.
+// database-specific name (AI.md PART 10). SQLite uses canonical names; every
+// remote database uses the srv_ prefix.
 func DatabaseObjectName(driverName, name string) string {
-	if NormalizeDriver(driverName) != "libsql" || strings.HasPrefix(name, "srv_") {
+	driverName = NormalizeDriver(driverName)
+	if (driverName != "libsql" && driverName != "postgres" && driverName != "pgx" && driverName != "mysql" && driverName != "mssql" && driverName != "sqlserver") || strings.HasPrefix(name, "srv_") {
 		return name
 	}
 	if _, ok := schemaObjectNames[name]; !ok {

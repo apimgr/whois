@@ -28,6 +28,10 @@ LICENSES=$(go-licenses csv ./src/... "${IGNORE[@]}")
 for row in "${OVERRIDE_ROWS[@]}"; do
   LICENSES="$LICENSES"$'\n'"$row"
 done
+if printf '%s\n' "$LICENSES" | awk -F, 'tolower($2) ~ /unknown|unlicensed|no license/ || $2 == "" { print; found = 1 } END { exit !found }'; then
+  echo "ERROR: Dependency license is unknown or missing; review its license and add a documented override." >&2
+  exit 1
+fi
 if printf '%s\n' "$LICENSES" | grep -iE 'GPL|AGPL|LGPL'; then
   echo "ERROR: Copyleft license detected!"
   echo "Remove the dependency or find an alternative."

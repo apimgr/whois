@@ -201,7 +201,7 @@ func TestSetUpdateChannel_ValidChannels(t *testing.T) {
 	}{
 		{ChannelStable},
 		{ChannelBeta},
-		{ChannelDaily},
+		{ChannelDevel},
 	}
 
 	for _, tc := range cases {
@@ -212,7 +212,7 @@ func TestSetUpdateChannel_ValidChannels(t *testing.T) {
 			}
 			defer func() { _ = os.RemoveAll(dir) }()
 
-			yaml := "mode: production\nupdate:\n  branch: stable\n"
+			yaml := "server:\n  mode: production\nupdate:\n  branch: stable\n"
 			if err := os.WriteFile(filepath.Join(dir, "server.yml"), []byte(yaml), 0600); err != nil {
 				t.Fatalf("WriteFile: %v", err)
 			}
@@ -252,15 +252,16 @@ func TestSetUpdateChannel_InvalidChannel(t *testing.T) {
 }
 
 func TestSetUpdateChannel_MissingFile(t *testing.T) {
-	dir, err := os.MkdirTemp("", "caswhois-missing-yaml-*")
-	if err != nil {
-		t.Fatalf("MkdirTemp: %v", err)
+	dir := t.TempDir()
+	if err := SetUpdateChannel(ChannelBeta, dir); err != nil {
+		t.Fatalf("SetUpdateChannel with missing server.yml: %v", err)
 	}
-	defer func() { _ = os.RemoveAll(dir) }()
-
-	err = SetUpdateChannel(ChannelBeta, dir)
-	if err == nil {
-		t.Error("SetUpdateChannel with missing server.yml expected error, got nil")
+	data, err := os.ReadFile(filepath.Join(dir, "server.yml"))
+	if err != nil {
+		t.Fatalf("read created server.yml: %v", err)
+	}
+	if !strings.Contains(string(data), "branch: beta") {
+		t.Fatalf("created server.yml does not contain the selected channel: %s", data)
 	}
 }
 
@@ -272,7 +273,7 @@ func TestSetUpdateChannel_KeyNotPresentIsAppended(t *testing.T) {
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 
-	yaml := "mode: production\nport: 64500\n"
+	yaml := "server:\n  mode: production\n  port: 64500\n"
 	if err := os.WriteFile(filepath.Join(dir, "server.yml"), []byte(yaml), 0600); err != nil {
 		t.Fatalf("WriteFile: %v", err)
 	}
@@ -298,12 +299,12 @@ func TestSetUpdateChannel_InPlaceReplacement(t *testing.T) {
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 
-	yaml := "mode: production\nupdate:\n  branch: stable\nport: 64500\n"
+	yaml := "server:\n  mode: production\nupdate:\n  branch: stable\n"
 	if err := os.WriteFile(filepath.Join(dir, "server.yml"), []byte(yaml), 0600); err != nil {
 		t.Fatalf("WriteFile: %v", err)
 	}
 
-	if err := SetUpdateChannel(ChannelDaily, dir); err != nil {
+	if err := SetUpdateChannel(ChannelDevel, dir); err != nil {
 		t.Fatalf("SetUpdateChannel: %v", err)
 	}
 
@@ -312,7 +313,7 @@ func TestSetUpdateChannel_InPlaceReplacement(t *testing.T) {
 		t.Fatalf("ReadFile: %v", err)
 	}
 	content := string(data)
-	if !strings.Contains(content, "branch: daily") {
+	if !strings.Contains(content, "branch: devel") {
 		t.Errorf("new channel not found; file:\n%s", content)
 	}
 	lines := strings.Split(content, "\n")
@@ -332,7 +333,7 @@ func TestSetUpdateChannel_IdempotentSameChannel(t *testing.T) {
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 
-	yaml := "mode: production\nupdate:\n  branch: stable\n"
+	yaml := "server:\n  mode: production\nupdate:\n  branch: stable\n"
 	if err := os.WriteFile(filepath.Join(dir, "server.yml"), []byte(yaml), 0600); err != nil {
 		t.Fatalf("WriteFile: %v", err)
 	}
@@ -351,6 +352,27 @@ func TestSetUpdateChannel_IdempotentSameChannel(t *testing.T) {
 	count := strings.Count(string(data), "branch:")
 	if count != 1 {
 		t.Errorf("expected 1 branch line, got %d; file:\n%s", count, string(data))
+	}
+}
+
+func TestSetUpdateChannel_NormalizesAliases(t *testing.T) {
+	for _, alias := range []UpdateChannel{"daily", "rolling", "dev", "development"} {
+		t.Run(string(alias), func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "server.yml"), []byte("server:\n  mode: production\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := SetUpdateChannel(alias, dir); err != nil {
+				t.Fatalf("SetUpdateChannel(%q): %v", alias, err)
+			}
+			data, err := os.ReadFile(filepath.Join(dir, "server.yml"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(data), "  branch: devel") {
+				t.Errorf("alias %q was not persisted as canonical devel: %s", alias, data)
+			}
+		})
 	}
 }
 
@@ -390,7 +412,7 @@ func buildChecksumContent(content []byte) (checksumLine string, hexHash string) 
 }
 
 // --- getLatestRelease tests (via redirectTransport) --------------------------
-// Covers: stable channel (single-object JSON), beta/daily channel (array JSON),
+// Covers: stable channel (single-object JSON), beta/devel channel (array JSON),
 // 404 response, non-200/non-404 status, invalid JSON, and empty release list.
 
 // TestGetLatestRelease_StableChannel drives the stable (single-object) decode path.
@@ -448,10 +470,10 @@ func TestGetLatestRelease_BetaChannel(t *testing.T) {
 	}
 }
 
-// TestGetLatestRelease_DailyChannel drives the daily (array) decode path.
-func TestGetLatestRelease_DailyChannel(t *testing.T) {
+// TestGetLatestRelease_DevelChannel drives the devel (array) decode path.
+func TestGetLatestRelease_DevelChannel(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		releases := []Release{buildTestRelease("v2.1.0-daily.20260101", true, r.Host)}
+		releases := []Release{buildTestRelease("devel", true, r.Host)}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(releases)
 	}))
@@ -460,12 +482,12 @@ func TestGetLatestRelease_DailyChannel(t *testing.T) {
 	restore := patchDefaultTransport(srv.Listener.Addr().String())
 	defer restore()
 
-	got, err := getLatestRelease(ChannelDaily)
+	got, err := getLatestRelease(ChannelDevel)
 	if err != nil {
-		t.Fatalf("getLatestRelease(daily): %v", err)
+		t.Fatalf("getLatestRelease(devel): %v", err)
 	}
-	if got.TagName != "v2.1.0-daily.20260101" {
-		t.Errorf("TagName = %q, want %q", got.TagName, "v2.1.0-daily.20260101")
+	if got.TagName != "devel" {
+		t.Errorf("TagName = %q, want %q", got.TagName, "devel")
 	}
 }
 
@@ -1145,12 +1167,30 @@ func TestUpdateChannelConstants(t *testing.T) {
 	}{
 		{ChannelStable, "stable"},
 		{ChannelBeta, "beta"},
-		{ChannelDaily, "daily"},
+		{ChannelDevel, "devel"},
 	}
 	for _, tc := range cases {
 		if string(tc.channel) != tc.want {
 			t.Errorf("UpdateChannel %q = %q, want %q", tc.channel, string(tc.channel), tc.want)
 		}
+	}
+}
+
+func TestNormalizeChannel(t *testing.T) {
+	for _, alias := range []UpdateChannel{"devel", "daily", "rolling", "dev", "development"} {
+		got, ok := NormalizeChannel(alias)
+		if !ok || got != ChannelDevel {
+			t.Errorf("NormalizeChannel(%q) = %q, %v; want devel, true", alias, got, ok)
+		}
+	}
+	for _, channel := range []UpdateChannel{"stable", "beta"} {
+		got, ok := NormalizeChannel(channel)
+		if !ok || got != channel {
+			t.Errorf("NormalizeChannel(%q) = %q, %v; want %q, true", channel, got, ok, channel)
+		}
+	}
+	if got, ok := NormalizeChannel("invalid"); ok {
+		t.Errorf("NormalizeChannel(invalid) = %q, true; want rejected", got)
 	}
 }
 

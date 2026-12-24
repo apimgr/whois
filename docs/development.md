@@ -19,12 +19,15 @@ caswhois is a Go project. Builds and tests run inside Docker through the reposit
 
 ```bash
 make dev       # quick binaries in a project-scoped temporary directory
-make local     # current-platform binaries in binaries/ (clean removes build dirs)
-make build     # release binaries for the configured platform matrix
+make local     # current-platform binaries in $PROJECT_TMP_DIR/go/bin/
+make build     # release matrix binaries in $PROJECT_TMP_DIR/go/bin/
 make docker    # build the production container image
 ```
 
-Build outputs are generated artifacts and should not be committed. Run build commands from the repository root; the Makefile runs Go tooling inside Docker.
+Build outputs are generated artifacts outside the checkout and should not be
+committed. Run build commands from the repository root; the Makefile runs Go
+tooling inside Docker. `make release` stages release files in
+`$PROJECT_TMP_DIR/go/release/`.
 
 ## Validation
 

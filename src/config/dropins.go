@@ -17,6 +17,35 @@ import (
 var dropinLastGood sync.Map
 var legacyDropinWarnings sync.Map
 
+var extraConfigFieldPaths = map[string]bool{
+	"notify.email.smtp_host": true, "notify.email.smtp_port": true, "notify.email.smtp_username": true,
+	"notify.email.smtp_password": true, "notify.email.smtp_tls": true,
+	"metrics.prometheus": true, "metrics.prometheus.token": true, "metrics.grafana": true,
+	"metrics.grafana.token": true, "metrics.loki.token": true, "metrics.loki.token.push": true,
+	"metrics.loki.token.pull": true, "metrics.loki.username": true, "metrics.loki.password": true,
+	"config": true, "config.dir": true,
+	"data.dir": true, "data.cve": true, "data.cve.source": true, "data.cve.api_key": true,
+	"data.trivy": true, "data.trivy.enabled": true, "data.trivy.source": true,
+	"import.max_archive_size": true, "import.max_expanded_size": true, "import.max_files": true,
+	"import.max_file_size": true, "import.max_ratio": true,
+	"url_detection.learning": true, "url_detection.min_samples": true, "url_detection.sample_window": true,
+	"url_detection.log_changes": true, "url_detection.live_reload": true,
+	"third_party.maps": true, "third_party.maps.enabled": true, "third_party.maps.provider": true,
+	"third_party.maps.tile_url": true, "third_party.maps.attribution": true,
+	"third_party.maps.proxy": true, "third_party.maps.geocoder_url": true,
+	"debug.pprof": true, "debug.log_queries": true, "debug.log_cache": true, "debug.log_bodies": true,
+	"debug.max_body_log_size": true, "debug.block_profile_rate": true,
+	"debug.mutex_profile_fraction": true, "debug.runtime_endpoints": true,
+}
+
+func init() {
+	for _, kind := range []string{"access", "app", "audit", "auth", "debug", "error", "security", "server"} {
+		extraConfigFieldPaths["log."+kind+".file"] = true
+		extraConfigFieldPaths["log."+kind+".type"] = true
+	}
+	extraConfigFieldPaths["server.pid"] = true
+}
+
 // ConfigDropinDirectory resolves and, when writable, migrates the legacy directory.
 func ConfigDropinDirectory(configDir string) string {
 	return configDropinDirectory(configDir)
@@ -49,7 +78,7 @@ func configDropinDirectory(configDir string) string {
 
 // mergedConfigYAML returns defaults merged with server.yml, drop-ins, and secrets.
 func mergedConfigYAML(configDir string, defaults *ServerConfig, includeSecrets bool) ([]byte, error) {
-	base, err := yaml.Marshal(ConfigFile{Server: *defaults})
+	base, err := yaml.Marshal(ConfigFile{Server: *defaults, Update: defaults.Update})
 	if err != nil {
 		return nil, err
 	}
@@ -60,6 +89,9 @@ func mergedConfigYAML(configDir string, defaults *ServerConfig, includeSecrets b
 	var defaultMap map[string]any
 	_ = yaml.Unmarshal(base, &defaultMap)
 	sources := map[string]string{}
+	operatorSecrets := map[string]any{}
+	unknownWarnings := map[string]bool{}
+	providerConflict, canonicalProviderPresent := legacyDNSProviderStateForDirectory(configDir)
 	apply := func(data []byte, source string) bool {
 		var root yaml.Node
 		if err := yaml.Unmarshal(data, &root); err != nil {
@@ -73,10 +105,43 @@ func mergedConfigYAML(configDir string, defaults *ServerConfig, includeSecrets b
 		if len(root.Content) == 0 {
 			return true
 		}
-		next, ok := mappingFromNode(root.Content[0], defaultMap, source, "")
+		var raw map[string]any
+		if err := root.Content[0].Decode(&raw); err != nil || raw == nil {
+			log.Printf("config file parse error in %s: root must be a mapping", source)
+			return false
+		}
+		if _, migrationErr := migrateLegacyEncryptedDNSCredentials(raw, configDir, operatorSecrets); migrationErr != nil {
+			reason := "config_migration_failed"
+			if strings.Contains(migrationErr.Error(), "config_conflict") {
+				reason = "config_conflict"
+			}
+			cfgMigrationFailed.Store(configDir, reason)
+			log.Printf("ERROR: encrypted DNS configuration migration failed in %s", source)
+		}
+		if providerConflict {
+			cfgMigrationFailed.Store(configDir, "config_conflict")
+		}
+		legacyLayout := migrateLegacyKeysWithDNSProviderState(raw, providerConflict, canonicalProviderPresent)
+		encoded, err := yaml.Marshal(raw)
+		if err != nil {
+			return false
+		}
+		var normalized yaml.Node
+		if err := yaml.Unmarshal(encoded, &normalized); err != nil || len(normalized.Content) == 0 {
+			return false
+		}
+		next, ok := mappingFromNode(normalized.Content[0], defaultMap, source, "", unknownWarnings)
 		if !ok {
 			log.Printf("config file parse error in %s: root must be a mapping", source)
 			return false
+		}
+		legacySecrets := extractSecrets(next)
+		if len(legacySecrets) > 0 {
+			mergeConfigMaps(operatorSecrets, legacySecrets)
+			stripSecrets(next)
+		}
+		if legacyLayout {
+			log.Printf("WARN: using in-memory legacy configuration migration for %s", source)
 		}
 		mergeConfigMapsFrom(merged, next, sources, source, "")
 		dropinLastGood.Store(source, next)
@@ -93,15 +158,14 @@ func mergedConfigYAML(configDir string, defaults *ServerConfig, includeSecrets b
 
 	dropDir := configDropinDirectory(configDir)
 	skipDropins := false
-	if info, statErr := os.Lstat(dropDir); statErr == nil {
-		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+	if info, statErr := os.Stat(dropDir); statErr == nil {
+		if !info.IsDir() {
 			log.Printf("WARN: ignoring unsafe config drop-in directory %s", dropDir)
 			skipDropins = true
 		}
 		if !skipDropins && info.Mode().Perm() != 0700 {
-			if chmodErr := os.Chmod(dropDir, 0700); chmodErr != nil && info.Mode().Perm()&0022 != 0 {
-				log.Printf("WARN: ignoring writable config drop-in directory %s", dropDir)
-				skipDropins = true
+			if chmodErr := os.Chmod(dropDir, 0700); chmodErr != nil && info.Mode().Perm()&0077 != 0 {
+				return nil, fmt.Errorf("unusable config drop-in directory %s: permissions cannot be secured", dropDir)
 			}
 		}
 	}
@@ -137,14 +201,8 @@ func mergedConfigYAML(configDir string, defaults *ServerConfig, includeSecrets b
 		if statErr != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		if info.Mode().Perm() != 0600 {
-			if chmodErr := os.Chmod(p, 0600); chmodErr != nil {
-				if info.Mode().Perm()&0022 != 0 {
-					log.Printf("ignoring writable config drop-in %s", p)
-					continue
-				}
-				log.Printf("WARN: using read-only config drop-in with existing permissions %s", p)
-			}
+		if secureErr := secureConfigSource(p); secureErr != nil {
+			return nil, fmt.Errorf("unusable config drop-in %s: %w", p, secureErr)
 		}
 		paths = append(paths, p)
 	}
@@ -159,6 +217,7 @@ func mergedConfigYAML(configDir string, defaults *ServerConfig, includeSecrets b
 			log.Printf("loaded config drop-in: %s", p)
 		}
 	}
+	mergeSecretSources(merged, operatorSecrets, sources, "operator configuration", "", "")
 	secretsPath := filepath.Join(configDir, "secrets.yml")
 	if data, err := os.ReadFile(secretsPath); includeSecrets && err == nil {
 		var root yaml.Node
@@ -168,7 +227,7 @@ func mergedConfigYAML(configDir string, defaults *ServerConfig, includeSecrets b
 				mergeSecretSources(merged, last.(map[string]any), sources, secretsPath, "", "")
 			}
 		} else if len(root.Content) > 0 {
-			if secrets, ok := mappingFromNode(root.Content[0], defaultMap, secretsPath, ""); ok {
+			if secrets, ok := mappingFromNode(root.Content[0], defaultMap, secretsPath, "", unknownWarnings); ok {
 				dropinLastGood.Store(secretsPath, secrets)
 				mergeSecretSources(merged, secrets, sources, secretsPath, "", "")
 			}
@@ -205,7 +264,7 @@ func LoadEarlyConfig(configDir string) (*EarlyConfig, error) {
 	if err := yaml.Unmarshal(data, &cf); err != nil {
 		fmt.Printf("WARNING: invalid early configuration structure or value; using defaults\n")
 		defaults := Default()
-		cf = ConfigFile{Server: *defaults, Web: defaults.Web}
+		cf = ConfigFile{Server: *defaults, Web: defaults.Web, Update: defaults.Update}
 		httpPort, httpsPort = 0, 0
 	}
 	if httpPort == 0 && cf.Server.Port > 0 {
@@ -284,7 +343,7 @@ func classifySinglePort(port int) (int, int) {
 	return port, 0
 }
 
-func mappingFromNode(node *yaml.Node, defaults map[string]any, file, prefix string) (map[string]any, bool) {
+func mappingFromNode(node *yaml.Node, defaults map[string]any, file, prefix string, unknownWarnings map[string]bool) (map[string]any, bool) {
 	if node.Kind != yaml.MappingNode {
 		return nil, false
 	}
@@ -298,8 +357,20 @@ func mappingFromNode(node *yaml.Node, defaults map[string]any, file, prefix stri
 			path = prefix + "." + key
 		}
 		if prefix != "" {
-			if _, known := configFieldType(prefix, key); !known {
-				log.Printf("WARNING: ignoring unknown config %s:%d key %s", file, keyNode.Line, path)
+			_, known := configFieldType(prefix, key)
+			known = known || extraConfigFieldPaths[path]
+			known = known || isSecretPath(path)
+			if prefix == "ssl.letsencrypt.dns_credentials" || prefix == "server.ssl.letsencrypt.dns_credentials" {
+				known = true
+			}
+			if _, exists := defaults[key]; exists {
+				known = true
+			}
+			if !known {
+				if !unknownWarnings[path] {
+					log.Printf("WARNING: ignoring unknown config %s:%d key %s", file, keyNode.Line, path)
+					unknownWarnings[path] = true
+				}
 				continue
 			}
 		}
@@ -322,7 +393,7 @@ func mappingFromNode(node *yaml.Node, defaults map[string]any, file, prefix stri
 		}
 		if valueNode.Kind == yaml.MappingNode {
 			childDefaults, _ := defaults[key].(map[string]any)
-			child, ok := mappingFromNode(valueNode, childDefaults, file, path)
+			child, ok := mappingFromNode(valueNode, childDefaults, file, path, unknownWarnings)
 			if !ok {
 				return nil, false
 			}
@@ -423,7 +494,7 @@ func markSources(value any, sources map[string]string, source, path string) {
 	sources[path] = source
 }
 func mergeSecretSources(dst, secrets map[string]any, sources map[string]string, source, prefix, unused string) {
-	allowed := map[string]bool{"token": true, "encryption_key": true, "encryption_key_version": true, "password": true, "url": true, "database_token": true, "captcha_secret_key": true, "dns_credentials": true, "api_key": true, "encryption_password": true, "auth": true, "webhooks": true, "bearer_token": true, "username": true}
+	allowed := map[string]bool{"token": true, "encryption_key": true, "encryption_key_version": true, "password": true, "smtp_password": true, "url": true, "database_token": true, "captcha_secret_key": true, "dns_credentials": true, "api_key": true, "encryption_password": true, "auth": true, "webhooks": true, "bearer_token": true, "username": true}
 	for k, v := range secrets {
 		p := k
 		if prefix != "" {
@@ -435,7 +506,7 @@ func mergeSecretSources(dst, secrets map[string]any, sources map[string]string, 
 			}
 			continue
 		}
-		if allowed[k] || prefix == "server.ssl.letsencrypt.dns_credentials" || strings.Contains(prefix, ".webhooks") || strings.Contains(prefix, ".metrics.auth.tokens") {
+		if allowed[k] || prefix == "ssl.letsencrypt.dns_credentials" || prefix == "server.ssl.letsencrypt.dns_credentials" || strings.Contains(prefix, ".webhooks") || strings.Contains(prefix, "metrics.auth.tokens") {
 			if _, exists := dst[k]; exists && sources[p] != "" {
 				log.Printf("DEBUG: config key %s overridden by %s (previously %s)", p, source, sources[p])
 			}

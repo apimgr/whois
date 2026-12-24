@@ -47,6 +47,7 @@ func TestHandleSwaggerJSON(t *testing.T) {
 
 // TestHandleSwaggerJSONUsesRequestHost verifies the server URL uses the request host.
 func TestHandleSwaggerJSONUsesRequestHost(t *testing.T) {
+	t.Setenv("DOMAIN", "example.com")
 	s := newTestServer(t)
 	req := httptest.NewRequest(http.MethodGet, "/api/swagger", nil)
 	rr := httptest.NewRecorder()

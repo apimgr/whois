@@ -157,22 +157,7 @@ func seedInitEnvironment(cfg *ServerConfig) {
 	if value := os.Getenv("APPLICATION_TAGLINE"); value != "" {
 		cfg.Branding.Tagline = value
 	}
-	if value := strings.TrimSpace(os.Getenv("DATABASE_URL")); value != "" {
-		cfg.Database.URL = value
-		selectedDriver := "sqlite"
-		if parsed, err := url.Parse(value); err == nil {
-			switch parsed.Scheme {
-			case "libsql", "https", "http":
-				selectedDriver = "libsql"
-			}
-		}
-		cfg.Database.Driver = selectedDriver
-		if requested := strings.TrimSpace(os.Getenv("DATABASE_DRIVER")); requested != "" && !strings.EqualFold(requested, selectedDriver) {
-			log.Printf("WARN: DATABASE_DRIVER disagrees with DATABASE_URL scheme; the URL scheme selects the driver")
-		}
-	} else if value := strings.TrimSpace(os.Getenv("DATABASE_DRIVER")); value != "" {
-		cfg.Database.Driver = value
-	}
+	seedDatabaseEnvironment(cfg)
 	if value := strings.TrimSpace(os.Getenv("CACHE_URL")); value != "" {
 		cfg.Cache.URL = value
 		if parsed, err := url.Parse(value); err == nil {
@@ -215,6 +200,80 @@ func seedInitEnvironment(cfg *ServerConfig) {
 	}
 	if value := os.Getenv("SMTP_FROM_EMAIL"); value != "" {
 		cfg.Notifications.Email.From.Email = value
+	}
+}
+
+func seedDatabaseEnvironment(cfg *ServerConfig) {
+	if cfg == nil {
+		return
+	}
+	databaseURL := strings.TrimSpace(os.Getenv("DATABASE_URL"))
+	dbType := strings.TrimSpace(os.Getenv("DB_TYPE"))
+	legacyType := strings.TrimSpace(os.Getenv("DATABASE_DRIVER"))
+	if dbType != "" && legacyType != "" && !strings.EqualFold(dbType, legacyType) {
+		logDatabaseConfigWarning("database-driver-alias", "WARN: DB_TYPE and DATABASE_DRIVER differ; DB_TYPE wins")
+	}
+	requestedType := dbType
+	if requestedType == "" {
+		requestedType = legacyType
+	}
+	if databaseURL != "" {
+		cfg.Database.URL = databaseURL
+		selected, _, _ := databaseConnection(requestedType, databaseURL, cfg.GetDatabaseDir())
+		cfg.Database.Driver = selected
+		ignored := []string{}
+		for _, name := range []string{"DB_TYPE", "DB_HOST", "DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD", "DB_TOKEN"} {
+			if strings.TrimSpace(os.Getenv(name)) != "" {
+				ignored = append(ignored, name)
+			}
+		}
+		if len(ignored) > 0 {
+			logDatabaseConfigWarning("database-url-overrides-fields", "WARN: DATABASE_URL overrides "+strings.Join(ignored, ", "))
+		}
+		if value := strings.TrimSpace(os.Getenv("DB_TOKEN")); value != "" {
+			cfg.Database.Token = value
+		}
+		return
+	}
+
+	cfg.Database.Host = strings.TrimSpace(os.Getenv("DB_HOST"))
+	if requestedType != "" {
+		cfg.Database.Driver = requestedType
+	} else if cfg.Database.Host != "" {
+		cfg.Database.Driver = ""
+	}
+	cfg.Database.Port = strings.TrimSpace(os.Getenv("DB_PORT"))
+	cfg.Database.Name = strings.TrimSpace(os.Getenv("DB_NAME"))
+	cfg.Database.Username = strings.TrimSpace(os.Getenv("DB_USER"))
+	cfg.Database.Password = os.Getenv("DB_PASSWORD")
+	cfg.Database.Token = os.Getenv("DB_TOKEN")
+	if cfg.Database.Host == "" {
+		if requestedType == "" {
+			for _, name := range []string{"DB_PORT", "DB_NAME", "DB_USER", "DB_PASSWORD", "DB_TOKEN"} {
+				if strings.TrimSpace(os.Getenv(name)) != "" {
+					logDatabaseConfigWarning("db-type-required", "ERROR: DB_TYPE is required when separate DB_* settings are used without DB_HOST")
+					cfg.Database.Driver = "invalid"
+					return
+				}
+			}
+		}
+		return
+	}
+	if cfg.Database.Driver == "" {
+		if strings.HasPrefix(strings.ToLower(cfg.Database.Host), "file:") || filepath.IsAbs(cfg.Database.Host) || isWindowsDatabasePath(cfg.Database.Host) {
+			cfg.Database.Driver = "sqlite"
+			cfg.Database.URL = cfg.Database.Host
+			cfg.Database.Host = ""
+		} else {
+			logDatabaseConfigWarning("db-type-required", "ERROR: DB_HOST requires DB_TYPE unless it names a SQLite file")
+			cfg.Database.Driver = "invalid"
+		}
+	}
+	if normalizeDatabaseDriver(cfg.Database.Driver) == "sqlite" && cfg.Database.URL == "" {
+		if strings.HasPrefix(strings.ToLower(cfg.Database.Host), "file:") || filepath.IsAbs(cfg.Database.Host) || isWindowsDatabasePath(cfg.Database.Host) {
+			cfg.Database.URL = cfg.Database.Host
+			cfg.Database.Host = ""
+		}
 	}
 }
 
@@ -282,17 +341,11 @@ func readEncryptionKey(path string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("read secrets file: %w", err)
 	}
-	var secrets struct {
-		Server struct {
-			Security struct {
-				EncryptionKey string `yaml:"encryption_key"`
-			} `yaml:"security"`
-		} `yaml:"server"`
-	}
+	var secrets map[string]any
 	if err := yaml.Unmarshal(data, &secrets); err != nil {
 		return "", fmt.Errorf("parse secrets file: %w", err)
 	}
-	return secrets.Server.Security.EncryptionKey, nil
+	return firstNonempty(nestedString(secrets, "security", "encryption_key"), nestedString(secrets, "server", "security", "encryption_key")), nil
 }
 
 // randomPort generates a random port in the 64000-64999 range

@@ -75,14 +75,13 @@ func dismissedAnnouncementIDs(r *http.Request) map[string]bool {
 // currently in their start-end window and not yet dismissed by this visitor
 // (AI.md PART 16 — Site Banner, Banner Behavior: "Source" / "Expiry" /
 // "Dismissal").
-func (s *Server) activeAnnouncements(w http.ResponseWriter, r *http.Request) []announcementView {
+func (s *Server) activeAnnouncements(r *http.Request, csrfToken string) []announcementView {
 	cfg := s.config.Web.Announcements
 	if !cfg.Enabled || len(cfg.Messages) == 0 {
 		return nil
 	}
 	dismissed := dismissedAnnouncementIDs(r)
 	now := time.Now().UTC()
-	csrfToken := s.csrfToken(w, r)
 	lang := LangFromContext(r.Context())
 	var out []announcementView
 	for _, m := range cfg.Messages {
@@ -121,8 +120,8 @@ func (s *Server) activeAnnouncements(w http.ResponseWriter, r *http.Request) []a
 // active, non-dismissed announcements, or an empty string when there are
 // none (AI.md PART 16 — Site Banner, Stacking: "Multiple active
 // announcements stack in config order").
-func (s *Server) announcementsHTML(w http.ResponseWriter, r *http.Request) template.HTML {
-	views := s.activeAnnouncements(w, r)
+func (s *Server) announcementsHTML(r *http.Request, csrfToken string) template.HTML {
+	views := s.activeAnnouncements(r, csrfToken)
 	if len(views) == 0 {
 		return ""
 	}

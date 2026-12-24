@@ -15,8 +15,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"path"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,6 +27,7 @@ import (
 	"github.com/apimgr/whois/src/config"
 	"github.com/apimgr/whois/src/geoip"
 	"github.com/apimgr/whois/src/ratelimit"
+	runtimeinfo "github.com/apimgr/whois/src/runtime"
 )
 
 var rateLimitFallbackWarning sync.Once
@@ -364,6 +365,10 @@ func SecurityHeadersMiddleware(fqdn, apiVersion string, sslEnabled, debugMode bo
 }
 
 func securityHeadersMiddleware(fqdn, apiVersion string, sslEnabled, debugMode bool, trustedProxies []string, trackingType string, configuredNEL ...config.NELConfig) func(http.Handler) http.Handler {
+	return securityHeadersMiddlewareWithLearned(fqdn, apiVersion, sslEnabled, debugMode, trustedProxies, trackingType, nil, configuredNEL...)
+}
+
+func securityHeadersMiddlewareWithLearned(fqdn, apiVersion string, sslEnabled, debugMode bool, trustedProxies []string, trackingType string, connectOrigins func() []string, configuredNEL ...config.NELConfig) func(http.Handler) http.Handler {
 	nel := config.NELConfig{Enabled: true, MaxAgeSeconds: 2592000, IncludeSubdomains: true, SampleRate: 1.0}
 	if len(configuredNEL) > 0 {
 		nel = configuredNEL[0]
@@ -466,6 +471,17 @@ func securityHeadersMiddleware(fqdn, apiVersion string, sslEnabled, debugMode bo
 			w.Header().Set("Cross-Origin-Resource-Policy", "cross-origin")
 			// Content Security Policy.
 			csp := cspDirective
+			if connectOrigins != nil {
+				var sources []string
+				for _, origin := range connectOrigins() {
+					if normalized, ok := normalizeCORSOrigin(origin); ok {
+						sources = append(sources, normalized)
+					}
+				}
+				if len(sources) > 0 {
+					csp = strings.Replace(csp, "connect-src 'self';", "connect-src 'self' "+strings.Join(uniqueSorted(sources), " ")+";", 1)
+				}
+			}
 			if analyticsAllowed {
 				csp = strings.Replace(csp, "script-src "+scriptSources+";", "script-src "+scriptSources+" https://scripts.simpleanalyticscdn.com;", 1)
 			}
@@ -834,20 +850,54 @@ func (rw *responseWriter) Write(b []byte) (int, error) {
 // Access-Control-Allow-Headers: * wildcard does not cover Authorization, and
 // wildcards are invalid when credentials are allowed (AI.md PART 16 — CORS).
 const corsAllowedHeaders = "Content-Type, Accept, X-Requested-With, Authorization, " +
-	"X-API-Key, X-Api-Key, API-Key, ApiKey, X-Auth-Token, X-Access-Token, " +
-	"X-Token, Token, X-CSRF-Token, X-XSRF-Token, X-Session-ID, " +
-	"X-Service-Token, X-Internal-Token"
+	"X-CSRF-Token, X-XSRF-Token, MCP-Protocol-Version, Mcp-Method, Mcp-Name"
 
-// resolveCORSAllowList implements the CORS Allow-list Resolution Order
-// (AI.md PART 16 — CORS Allow-list Resolution Order):
-//  1. Explicit config — server.cors.allowed_origins. A literal "*" entry
-//     allows all origins and stops resolution (credentials NOT allowed).
-//  2. DOMAIN env entries — every hostname from DOMAIN is added as an
-//     https:// origin.
-//  3. Reverse-proxy-learned hosts — X-Forwarded-Host, trusted peers only
-//     (gated on trusted_proxies — AI.md PART 12 → "Trusted Proxies").
-//  4. Default — "*" if no source produced a list (credentials NOT allowed).
-func resolveCORSAllowList(cfg config.CORSConfig, trustedProxies []string, r *http.Request) (origins []string, wildcard bool) {
+type corsPolicyResolver struct {
+	fqdnOrigin    func(*http.Request) string
+	learnedOrigin func() []string
+	routeMethods  func(*http.Request) []string
+}
+
+func normalizeCORSOrigin(raw string) (string, bool) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+		return "", false
+	}
+	host := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+	if ip := net.ParseIP(host); ip == nil && !validURLHostname(host) {
+		return "", false
+	}
+	port := u.Port()
+	if (u.Scheme == "http" && port == "80") || (u.Scheme == "https" && port == "443") {
+		port = ""
+	}
+	if port != "" && !validatedPort(port) {
+		return "", false
+	}
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	if port != "" {
+		host += ":" + port
+	}
+	return u.Scheme + "://" + host, true
+}
+
+func uniqueSorted(values []string) []string {
+	seen := make(map[string]struct{}, len(values))
+	result := make([]string, 0, len(values))
+	for _, value := range values {
+		if _, exists := seen[value]; !exists {
+			seen[value] = struct{}{}
+			result = append(result, value)
+		}
+	}
+	sort.Strings(result)
+	return result
+}
+
+// resolveCORSAllowList implements the web.cors list policy from AI.md PART 16.
+func resolveCORSAllowList(cfg config.CORSConfig, r *http.Request, resolver corsPolicyResolver) (origins []string, wildcard bool) {
 	for _, o := range cfg.AllowedOrigins {
 		if strings.TrimSpace(o) == "*" {
 			return nil, true
@@ -857,38 +907,42 @@ func resolveCORSAllowList(cfg config.CORSConfig, trustedProxies []string, r *htt
 	var list []string
 	for _, o := range cfg.AllowedOrigins {
 		o = strings.TrimSpace(o)
-		if o != "" {
+		switch strings.ToLower(o) {
+		case "", "remote":
+		case "fqdn":
+			if resolver.fqdnOrigin != nil {
+				list = append(list, resolver.fqdnOrigin(r))
+			}
+		default:
 			list = append(list, o)
 		}
 	}
 
-	if domain := os.Getenv("DOMAIN"); domain != "" {
-		for _, d := range strings.Split(domain, ",") {
-			d = strings.TrimSpace(d)
-			if d != "" {
-				list = append(list, "https://"+d)
-			}
+	for _, domain := range runtimeinfo.GetAllDomains() {
+		if validURLHostname(domain) {
+			list = append(list, "https://"+domain)
 		}
 	}
-
-	peerHost, _, _ := net.SplitHostPort(r.RemoteAddr)
-	if isTrustedPeer(peerHost, trustedProxies) {
-		if fwdHost := strings.TrimSpace(r.Header.Get("X-Forwarded-Host")); fwdHost != "" {
-			list = append(list, "https://"+fwdHost, "http://"+fwdHost)
+	if resolver.learnedOrigin != nil {
+		list = append(list, resolver.learnedOrigin()...)
+	}
+	valid := list[:0]
+	for _, origin := range list {
+		if normalized, ok := normalizeCORSOrigin(origin); ok {
+			valid = append(valid, normalized)
 		}
 	}
-
-	if len(list) == 0 {
-		return nil, true
-	}
-	return list, false
+	return valid, false
 }
 
-// CORSMiddleware adds CORS headers to API routes (AI.md PART 16 — CORS).
-// Applies only to paths under /api/, /metrics, and /debug/; handles OPTIONS
-// preflight. A single "" entry in cfg.AllowedOrigins disables CORS headers
+// CORSMiddleware applies the configured CORS policy to every route.
+// A single "" entry in cfg.AllowedOrigins disables CORS headers
 // entirely (same-origin only).
-func CORSMiddleware(cfg config.CORSConfig, trustedProxies []string) func(http.Handler) http.Handler {
+func CORSMiddleware(cfg config.CORSConfig, resolvers ...corsPolicyResolver) func(http.Handler) http.Handler {
+	var resolver corsPolicyResolver
+	if len(resolvers) > 0 {
+		resolver = resolvers[0]
+	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if len(cfg.AllowedOrigins) == 1 && cfg.AllowedOrigins[0] == "" {
@@ -896,50 +950,76 @@ func CORSMiddleware(cfg config.CORSConfig, trustedProxies []string) func(http.Ha
 				return
 			}
 
-			// Only apply CORS to API and metrics paths.
-			path := r.URL.Path
-			isAPIPath := strings.HasPrefix(path, "/api/") ||
-				strings.HasPrefix(path, "/metrics") ||
-				strings.HasPrefix(path, "/debug/")
-
-			if !isAPIPath {
+			origin := strings.TrimSpace(r.Header.Get("Origin"))
+			if origin == "" {
 				next.ServeHTTP(w, r)
 				return
 			}
 
-			allowList, wildcard := resolveCORSAllowList(cfg, trustedProxies, r)
-			origin := r.Header.Get("Origin")
-
-			if wildcard {
-				// Wildcard: allow any origin, credentials NOT allowed.
-				w.Header().Set("Access-Control-Allow-Origin", "*")
-			} else {
-				for _, o := range allowList {
-					if o == origin {
-						w.Header().Set("Access-Control-Allow-Origin", origin)
-						// Credentials are sent only when the resolved list is
-						// explicit — never with "*" (AI.md PART 16 — CORS).
-						if cfg.AllowCredentials {
-							w.Header().Set("Access-Control-Allow-Credentials", "true")
-						}
+			allowList, wildcard := resolveCORSAllowList(cfg, r, resolver)
+			allowed := wildcard
+			if !wildcard {
+				for _, allowedOrigin := range allowList {
+					if allowedOrigin == origin {
+						allowed = true
 						break
 					}
 				}
 			}
-
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", corsAllowedHeaders)
-			maxAge := cfg.MaxAge
-			if maxAge <= 0 {
-				maxAge = 86400
+			if !allowed {
+				next.ServeHTTP(w, r)
+				return
 			}
-			w.Header().Set("Access-Control-Max-Age", strconv.Itoa(maxAge))
-
-			// Handle preflight.
-			if r.Method == http.MethodOptions {
+			if r.Method == http.MethodOptions && r.Header.Get("Access-Control-Request-Method") != "" {
+				methods := []string(nil)
+				if resolver.routeMethods != nil {
+					methods = resolver.routeMethods(r)
+				} else {
+					methods = []string{r.Header.Get("Access-Control-Request-Method")}
+				}
+				if len(methods) == 0 {
+					next.ServeHTTP(w, r)
+					return
+				}
+				requestedMethod := strings.ToUpper(r.Header.Get("Access-Control-Request-Method"))
+				methodAllowed := false
+				for _, method := range methods {
+					if method == requestedMethod {
+						methodAllowed = true
+						break
+					}
+				}
+				if !methodAllowed {
+					next.ServeHTTP(w, r)
+					return
+				}
+				if wildcard {
+					w.Header().Set("Access-Control-Allow-Origin", "*")
+				} else {
+					w.Header().Set("Access-Control-Allow-Origin", origin)
+					w.Header().Set("Access-Control-Allow-Credentials", "true")
+				}
+				w.Header().Add("Vary", "Origin")
+				if resolver.routeMethods != nil {
+					if methods := resolver.routeMethods(r); len(methods) > 0 {
+						methods = append(methods, http.MethodOptions)
+						w.Header().Set("Access-Control-Allow-Methods", strings.Join(uniqueSorted(methods), ", "))
+					}
+				}
+				methods = append(methods, http.MethodOptions)
+				w.Header().Set("Access-Control-Allow-Methods", strings.Join(uniqueSorted(methods), ", "))
+				w.Header().Set("Access-Control-Allow-Headers", corsAllowedHeaders)
+				w.Header().Set("Access-Control-Max-Age", "86400")
 				w.WriteHeader(http.StatusNoContent)
 				return
 			}
+			if wildcard {
+				w.Header().Set("Access-Control-Allow-Origin", "*")
+			} else {
+				w.Header().Set("Access-Control-Allow-Origin", origin)
+				w.Header().Set("Access-Control-Allow-Credentials", "true")
+			}
+			w.Header().Add("Vary", "Origin")
 
 			next.ServeHTTP(w, r)
 		})

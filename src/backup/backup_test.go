@@ -236,6 +236,72 @@ func TestCreate_PlainNoPassword(t *testing.T) {
 	}
 }
 
+func TestCreateRemoteManifestOmitsSQLiteAndNormalizesDriver(t *testing.T) {
+	root := t.TempDir()
+	configDir, dataDir := filepath.Join(root, "config"), filepath.Join(root, "data")
+	if err := os.MkdirAll(configDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dataDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	makeFixtures(t, configDir, dataDir)
+	out := filepath.Join(root, "backup.tar.gz")
+	if err := Create(&BackupOptions{ConfigDir: configDir, DataDir: dataDir, OutputFile: out, SourceDriver: "mariadb"}); err != nil {
+		t.Fatal(err)
+	}
+	archive, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staging := t.TempDir()
+	limits, err := effectiveRestoreLimits(RestoreLimits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := extractBackup(archive, staging, limits); err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := loadManifest(staging)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if manifest.SourceDriver != "mysql" {
+		t.Fatalf("source_driver = %q, want mysql", manifest.SourceDriver)
+	}
+	for _, item := range manifest.Contents {
+		if item == "server.db" {
+			t.Fatal("remote backup included server.db")
+		}
+	}
+}
+
+func TestApplyRestoredAppSecretsUsesSourceDriverAndLegacyContents(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		manifest   Manifest
+		wantDriver string
+	}{
+		{name: "explicit remote", manifest: Manifest{SourceDriver: "postgres"}, wantDriver: "postgres"},
+		{name: "legacy sqlite archive", manifest: Manifest{Contents: []string{"server.yml", "server.db"}}, wantDriver: "sqlite"},
+		{name: "legacy remote archive", manifest: Manifest{Contents: []string{"server.yml"}}, wantDriver: ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var gotDriver string
+			opts := &RestoreOptions{ApplyRemoteRestore: func(_ string, driver string, _ map[string]string) error {
+				gotDriver = driver
+				return nil
+			}}
+			if err := applyRestoredAppSecrets(t.TempDir(), &test.manifest, opts); err != nil {
+				t.Fatal(err)
+			}
+			if gotDriver != test.wantDriver {
+				t.Fatalf("source driver = %q, want %q", gotDriver, test.wantDriver)
+			}
+		})
+	}
+}
+
 func TestCreate_WithPassword(t *testing.T) {
 	dir := t.TempDir()
 	configDir := filepath.Join(dir, "config")

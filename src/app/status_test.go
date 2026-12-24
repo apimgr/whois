@@ -217,7 +217,7 @@ func TestSwitchUpdateChannel_ValidChannels(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	channels := []string{"stable", "beta", "daily"}
+	channels := []string{"stable", "beta", "devel", "daily", "rolling", "dev", "development"}
 	for _, ch := range channels {
 		t.Run(ch, func(t *testing.T) {
 			err := switchUpdateChannel(ch, "caswhois")
@@ -802,12 +802,21 @@ func TestSwitchUpdateChannel_Beta(t *testing.T) {
 	}
 }
 
-// TestSwitchUpdateChannel_Daily verifies the "daily" channel path.
-func TestSwitchUpdateChannel_Daily(t *testing.T) {
+// TestSwitchUpdateChannel_DevelAliases verifies rolling-channel aliases.
+func TestSwitchUpdateChannel_DevelAliases(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("CONFIG_DIR", dir)
-	err := switchUpdateChannel("daily", "caswhois")
-	if err != nil {
-		t.Logf("switchUpdateChannel(daily) = %v (non-fatal in test env)", err)
+	for _, alias := range []string{"devel", "daily", "rolling", "dev", "development"} {
+		if err := switchUpdateChannel(alias, "caswhois"); err != nil {
+			t.Errorf("switchUpdateChannel(%s): %v", alias, err)
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, "server.yml"))
+		if err != nil {
+			t.Fatalf("read config after %s: %v", alias, err)
+		}
+		if !strings.Contains(string(data), "branch: devel") {
+			t.Errorf("alias %s did not persist canonical devel channel: %s", alias, data)
+		}
 	}
 }

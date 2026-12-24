@@ -427,6 +427,30 @@ func sendTextResponse(w http.ResponseWriter, result *whois.WHOISResult) {
 	_, _ = fmt.Fprint(w, result.Raw)
 }
 
+type ownerSearchResult struct {
+	Domain          string `json:"domain"`
+	Source          string `json:"source"`
+	RegistrantName  string `json:"registrant_name,omitempty"`
+	RegistrantOrg   string `json:"registrant_org,omitempty"`
+	RegistrantEmail string `json:"registrant_email,omitempty"`
+	Registrar       string `json:"registrar,omitempty"`
+	ExpiryDate      string `json:"expiry_date,omitempty"`
+	FirstSeen       string `json:"first_seen"`
+	LastSeen        string `json:"last_seen"`
+}
+
+type ownerSearchPageData struct {
+	translatablePageData
+	Owner    string
+	Results  []ownerSearchResult
+	Page     int
+	Pages    int
+	Total    int
+	Searched bool
+}
+
+var ownerSearchTmpl = mustParseTemplate("whois_search", "page/whois_search.tmpl")
+
 // handleWHOISOwnerSearch serves reverse-WHOIS / owner search.
 // It searches the local whois_records table first (no API key required).
 // When no local results are found it falls back to the external provider
@@ -436,9 +460,14 @@ func sendTextResponse(w http.ResponseWriter, result *whois.WHOISResult) {
 // GET /whois/search?owner=…&page=1&limit=100
 // GET /api/{api_version}/whois/search?owner=…&page=1&limit=100
 func (s *Server) handleWHOISOwnerSearch(w http.ResponseWriter, r *http.Request) {
+	isAPI := strings.HasPrefix(r.URL.Path, s.config.APIBasePath()+"/")
 	owner := strings.TrimSpace(r.URL.Query().Get("owner"))
 	if owner == "" {
-		SendError(w, ErrBadRequest, "owner query parameter is required")
+		if isAPI {
+			SendError(w, ErrBadRequest, "owner query parameter is required")
+			return
+		}
+		s.renderWHOISOwnerSearch(w, r, ownerSearchPageData{translatablePageData: s.newPageData(w, r)})
 		return
 	}
 
@@ -460,26 +489,18 @@ func (s *Server) handleWHOISOwnerSearch(w http.ResponseWriter, r *http.Request) 
 	// 1. Search local permanent records (always; no API key needed).
 	localRecords, err := records.SearchByOwner(r.Context(), s.database.Read(), owner, limit, offset)
 	if err != nil {
-		SendError(w, ErrServerError, fmt.Sprintf("owner search failed: %v", err))
+		if isAPI {
+			SendError(w, ErrServerError, fmt.Sprintf("owner search failed: %v", err))
+		} else {
+			writeRequestError(w, r, http.StatusInternalServerError)
+		}
 		return
 	}
 
 	// Convert local records to result slice for unified response.
-	type ownerResult struct {
-		Domain          string `json:"domain"`
-		Source          string `json:"source"`
-		RegistrantName  string `json:"registrant_name,omitempty"`
-		RegistrantOrg   string `json:"registrant_org,omitempty"`
-		RegistrantEmail string `json:"registrant_email,omitempty"`
-		Registrar       string `json:"registrar,omitempty"`
-		ExpiryDate      string `json:"expiry_date,omitempty"`
-		FirstSeen       string `json:"first_seen"`
-		LastSeen        string `json:"last_seen"`
-	}
-
-	results := make([]ownerResult, 0, len(localRecords))
+	results := make([]ownerSearchResult, 0, len(localRecords))
 	for _, rec := range localRecords {
-		results = append(results, ownerResult{
+		results = append(results, ownerSearchResult{
 			Domain:          rec.Query,
 			Source:          "local",
 			RegistrantName:  rec.RegistrantName,
@@ -519,7 +540,7 @@ func (s *Server) handleWHOISOwnerSearch(w http.ResponseWriter, r *http.Request) 
 		extResults, extErr := reverse.SearchByOwner(r.Context(), providerName, providerKey, owner, maxExt)
 		if extErr == nil {
 			for _, er := range extResults {
-				results = append(results, ownerResult{
+				results = append(results, ownerSearchResult{
 					Domain: er.Domain,
 					Source: er.Provider,
 				})
@@ -533,6 +554,14 @@ func (s *Server) handleWHOISOwnerSearch(w http.ResponseWriter, r *http.Request) 
 		pages = (total + limit - 1) / limit
 	}
 
+	if !isAPI {
+		s.renderWHOISOwnerSearch(w, r, ownerSearchPageData{
+			translatablePageData: s.newPageData(w, r), Owner: owner, Results: results,
+			Page: page, Pages: pages, Total: total, Searched: true,
+		})
+		return
+	}
+
 	SendSuccess(w, map[string]interface{}{
 		"owner": owner,
 		"data":  results,
@@ -543,4 +572,11 @@ func (s *Server) handleWHOISOwnerSearch(w http.ResponseWriter, r *http.Request) 
 			"pages": pages,
 		},
 	})
+}
+
+func (s *Server) renderWHOISOwnerSearch(w http.ResponseWriter, r *http.Request, data ownerSearchPageData) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := s.renderTemplate(ownerSearchTmpl, w, r, data); err != nil {
+		writeRequestError(w, r, http.StatusInternalServerError)
+	}
 }

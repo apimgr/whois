@@ -125,7 +125,7 @@ func TestIsTrustedPeer_Exported(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func newURLVarsServer(cfg *config.ServerConfig) *Server {
-	return &Server{config: cfg}
+	return &Server{config: cfg, urlLearning: newURLLearningState(cfg.URLDetection)}
 }
 
 func minCfg() *config.ServerConfig {
@@ -141,6 +141,7 @@ func minCfg() *config.ServerConfig {
 
 // TestGetURLVars_BasicHTTP verifies the simple direct-connection case.
 func TestGetURLVars_BasicHTTP(t *testing.T) {
+	t.Setenv("DOMAIN", "example.com")
 	s := newURLVarsServer(minCfg())
 	req := httptest.NewRequest(http.MethodGet, "http://example.com/", nil)
 	req.Host = "example.com"
@@ -160,6 +161,7 @@ func TestGetURLVars_BasicHTTP(t *testing.T) {
 
 // TestGetURLVars_TLSEnabled verifies proto=https when TLS is enabled and no proxy header.
 func TestGetURLVars_TLSEnabled(t *testing.T) {
+	t.Setenv("DOMAIN", "example.com")
 	cfg := minCfg()
 	cfg.TLS = config.TLSConfig{Enabled: true}
 	s := newURLVarsServer(cfg)
@@ -177,6 +179,7 @@ func TestGetURLVars_TLSEnabled(t *testing.T) {
 // TestGetURLVars_TrustedProxyHeaders verifies that proxy headers are honored
 // when the peer IP is trusted (loopback).
 func TestGetURLVars_TrustedProxyHeaders(t *testing.T) {
+	t.Setenv("DOMAIN", "")
 	s := newURLVarsServer(minCfg())
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Host = "internal.host"
@@ -200,6 +203,7 @@ func TestGetURLVars_TrustedProxyHeaders(t *testing.T) {
 // TestGetURLVars_UntrustedProxyHeaders verifies that proxy headers are ignored
 // when the peer IP is public (untrusted).
 func TestGetURLVars_UntrustedProxyHeaders(t *testing.T) {
+	t.Setenv("DOMAIN", "example.com")
 	s := newURLVarsServer(minCfg())
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Host = "real.host"
@@ -209,8 +213,8 @@ func TestGetURLVars_UntrustedProxyHeaders(t *testing.T) {
 	req.Header.Set("X-Forwarded-Port", "443")
 
 	proto, fqdn, port := s.GetURLVars(req)
-	if fqdn != "real.host" {
-		t.Errorf("fqdn = %q, want %q (r.Host, not XFH)", fqdn, "real.host")
+	if fqdn != "example.com" {
+		t.Errorf("fqdn = %q, want configured own host %q", fqdn, "example.com")
 	}
 	if proto != "http" {
 		t.Errorf("proto = %q, want %q (no TLS, XFP not trusted)", proto, "http")
@@ -222,6 +226,7 @@ func TestGetURLVars_UntrustedProxyHeaders(t *testing.T) {
 
 // TestGetURLVars_StandardPortsStripped verifies that :80 and :443 are never returned.
 func TestGetURLVars_StandardPortsStripped(t *testing.T) {
+	t.Setenv("DOMAIN", "example.com")
 	s := newURLVarsServer(minCfg())
 
 	for _, hostPort := range []string{"example.com:80", "example.com:443"} {
@@ -283,6 +288,7 @@ func TestGetURLVars_RuntimeFQDNFallback(t *testing.T) {
 
 // TestGetURLVars_XForwardedSsl verifies X-Forwarded-Ssl: on sets proto=https.
 func TestGetURLVars_XForwardedSsl(t *testing.T) {
+	t.Setenv("DOMAIN", "example.com")
 	s := newURLVarsServer(minCfg())
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Host = "example.com"
@@ -295,12 +301,87 @@ func TestGetURLVars_XForwardedSsl(t *testing.T) {
 	}
 }
 
+func TestURLLearningRequiresTrustedProxySamples(t *testing.T) {
+	state := newURLLearningState(config.URLDetectionConfig{Learning: true, MinSamples: 3, SampleWindow: "5m", LiveReload: true})
+	now := time.Now()
+	for i := 0; i < 2; i++ {
+		if state.observe("api.example.com", "", "https", nil, now.Add(time.Duration(i)*time.Second)) {
+			t.Fatal("host learned before minimum sample count")
+		}
+	}
+	if _, ok := state.learnedHost("api.example.com"); ok {
+		t.Fatal("host became trusted before minimum sample count")
+	}
+	if !state.observe("api.example.com", "", "https", nil, now.Add(2*time.Second)) {
+		t.Fatal("third trusted sample did not learn host")
+	}
+	if scheme, ok := state.learnedHost("api.example.com"); !ok || scheme != "https" {
+		t.Fatalf("learned host = (%q, %v), want (https, true)", scheme, ok)
+	}
+}
+
+func TestURLLearningExpiresSamplesAndHonorsExplicitDomains(t *testing.T) {
+	state := newURLLearningState(config.URLDetectionConfig{Learning: true, MinSamples: 2, SampleWindow: "1m", LiveReload: true})
+	now := time.Now()
+	state.observe("api.example.com", "", "https", nil, now)
+	if state.observe("api.example.com", "", "https", nil, now.Add(2*time.Minute)) {
+		t.Fatal("expired sample counted toward minimum")
+	}
+	if state.observe("other.example.net", "", "https", []string{"example.com", "www.example.com"}, now) {
+		t.Fatal("learning was enabled for a multi-entry DOMAIN list")
+	}
+	if state.observe("example.com", "", "https", []string{"example.com"}, now) {
+		t.Fatal("single DOMAIN apex should not be learned as a subdomain")
+	}
+	state = newURLLearningState(config.URLDetectionConfig{Learning: true, MinSamples: 2, SampleWindow: "1m", LiveReload: true})
+	state.observe("api.example.com", "", "https", []string{"example.com"}, now)
+	if !state.observe("api.example.com", "", "https", []string{"example.com"}, now.Add(time.Second)) {
+		t.Fatal("single DOMAIN subdomain was not learned")
+	}
+}
+
+func TestGetURLVarsCountsOneTrustedProxySamplePerRequest(t *testing.T) {
+	t.Setenv("DOMAIN", "")
+	cfg := minCfg()
+	cfg.URLDetection = config.URLDetectionConfig{Learning: true, MinSamples: 2, SampleWindow: "5m", LiveReload: true}
+	s := newURLVarsServer(cfg)
+	request := func() *http.Request {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.Host = "internal.example"
+		req.RemoteAddr = "127.0.0.1:1234"
+		req.Header.Set("X-Forwarded-Host", "learned.example.com")
+		req.Header.Set("X-Forwarded-Proto", "https")
+		return req
+	}
+	s.GetURLVars(request())
+	if _, ok := s.urlLearning.learnedHost("learned.example.com"); ok {
+		t.Fatal("host learned after one request")
+	}
+	s.GetURLVars(request())
+	if _, ok := s.urlLearning.learnedHost("learned.example.com"); !ok {
+		t.Fatal("host not learned after two requests")
+	}
+}
+
+func TestGetURLVarsRejectsUntrustedHostUnlessOwn(t *testing.T) {
+	t.Setenv("DOMAIN", "example.com")
+	s := newURLVarsServer(minCfg())
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.Host = "attacker.example"
+	req.RemoteAddr = "8.8.8.8:1234"
+	_, host, _ := s.GetURLVars(req)
+	if host == "attacker.example" {
+		t.Fatal("untrusted Host header was used as URL origin")
+	}
+}
+
 // ---------------------------------------------------------------------------
 // BuildURL
 // ---------------------------------------------------------------------------
 
 // TestBuildURL_NoPort verifies BuildURL produces scheme://host/path with no port.
 func TestBuildURL_NoPort(t *testing.T) {
+	t.Setenv("DOMAIN", "example.com")
 	s := newURLVarsServer(minCfg())
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Host = "example.com"
@@ -315,6 +396,7 @@ func TestBuildURL_NoPort(t *testing.T) {
 
 // TestBuildURL_WithPort verifies BuildURL includes the port when non-standard.
 func TestBuildURL_WithPort(t *testing.T) {
+	t.Setenv("DOMAIN", "example.com")
 	s := newURLVarsServer(minCfg())
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Host = "example.com:8080"
@@ -329,6 +411,7 @@ func TestBuildURL_WithPort(t *testing.T) {
 
 // TestBuildURL_StandardPortStripped verifies that :80 is stripped from the URL.
 func TestBuildURL_StandardPortStripped(t *testing.T) {
+	t.Setenv("DOMAIN", "example.com")
 	s := newURLVarsServer(minCfg())
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.Host = "example.com:80"
@@ -359,6 +442,7 @@ func TestBuildURL_Tor(t *testing.T) {
 }
 
 func TestBuildURL_ReverseProxyPrefix(t *testing.T) {
+	t.Setenv("DOMAIN", "example.com")
 	s := newURLVarsServer(minCfg())
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/health", nil)
 	req.Host = "example.com"

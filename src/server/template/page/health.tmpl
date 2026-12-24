@@ -16,6 +16,7 @@
       <h2 id="health-summary">{{t .Lang "health.status"}}</h2>
       <p class="status-banner {{if eq .Status "healthy"}}status-ok{{else if or (eq .Status "degraded") (eq .Status "restart_required")}}status-warning{{else}}status-error{{end}}" role="status"><strong>{{if eq .Status "healthy"}}{{t .Lang "health.healthy"}}{{else if eq .Status "degraded"}}{{t .Lang "health.degraded"}}{{else if eq .Status "restart_required"}}{{t .Lang "health.restart_required"}}{{else if eq .Status "maintenance"}}{{t .Lang "health.maintenance"}}{{else if eq .Status "shutting_down"}}{{t .Lang "health.shutting_down"}}{{else}}{{t .Lang "health.unhealthy"}}{{end}}</strong></p>
       {{if .Reason}}<p><strong>{{t .Lang "health.reason"}}:</strong> <code>{{.Reason}}</code></p>{{end}}
+      {{if .DegradedReasons}}<section aria-labelledby="degraded-reasons"><h3 id="degraded-reasons">{{t .Lang "health.degraded_reasons_title"}}</h3><ul>{{range .DegradedReasons}}<li>{{t $.Lang (printf "health.degraded_reasons.%s" .)}}</li>{{end}}</ul></section>{{end}}
       {{if .Maintenance}}<section class="section-card" aria-labelledby="maintenance-guidance">
         <h3 id="maintenance-guidance">{{t .Lang "health.maintenance"}}</h3>
         <p>{{.Maintenance.Message}}</p>

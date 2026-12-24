@@ -161,7 +161,7 @@ func (s *Scheduler) RegisterBuiltInTasks() error {
 		Handler:  s.taskCVEUpdate,
 		RetryPolicy: &RetryPolicy{
 			MaxRetries: 3,
-			RetryDelay: 1 * time.Hour,
+			RetryDelay: 5 * time.Minute,
 			Backoff:    "exponential",
 		},
 	}); err != nil {

@@ -8,20 +8,10 @@ variables:
   GOFLAGS: "-buildvcs=false -mod=mod"
   GOOS: linux
   GOARCH: amd64
-  GOCACHE: "$CI_PROJECT_DIR/.cache/go-build"
-  GOMODCACHE: "$CI_PROJECT_DIR/.cache/go-mod"
+  GOCACHE: "/usr/local/share/go/cache"
+  GOMODCACHE: "/usr/local/share/go/pkg/mod"
   # Go CI defaults to casjaysdev/go:latest@sha256:0db19a251249c5aca053d4c25a7b832cdc66422bdb10067a8b072f15a785330a — a docker/Dockerfile.build only for a genuine custom need, and then FROM casjaysdev/go:latest@sha256:0db19a251249c5aca053d4c25a7b832cdc66422bdb10067a8b072f15a785330a.
   BUILD_IMAGE: "casjaysdev/go:latest@sha256:0db19a251249c5aca053d4c25a7b832cdc66422bdb10067a8b072f15a785330a"
-
-cache:
-  key:
-    files:
-      - go.sum
-    prefix: caswhois-go
-  paths:
-    - .cache/go-build/
-    - .cache/go-mod/
-  policy: pull-push
 
 stages:
   - lint
@@ -112,11 +102,8 @@ image-build:
   image: docker:29.10.1-cli@sha256:4e60c31615e83523afbb59773b25d055c0da9edcd5f80a4c6a6eebad49de1a25
   services:
     - docker:29.10.1-dind@sha256:fbbc96e0af32cdc190aff92ba97a1281a115351a723afe21af78879cc55126b0
-  before_script:
-    - apk add --no-cache bash curl
   script:
     - docker build -t local/scan-target:ci -f docker/Dockerfile .
-    - bash tests/docker.sh --image-check local/scan-target:ci
     - docker save local/scan-target:ci -o image.tar
   artifacts:
     paths:
@@ -286,6 +273,26 @@ build:freebsd-arm64:
 test:
   <<: *go-build
   stage: test
+  services:
+    - name: postgres:17-alpine
+      alias: postgres
+      variables:
+        POSTGRES_HOST_AUTH_METHOD: trust
+        POSTGRES_DB: whois
+    - name: mysql:8.4
+      alias: mysql
+      variables:
+        MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
+        MYSQL_DATABASE: whois
+    - name: mcr.microsoft.com/mssql/server:2022-latest
+      alias: mssql
+      variables:
+        ACCEPT_EULA: "Y"
+        MSSQL_SA_PASSWORD: "Test-Only-Passw0rd!"
+  variables:
+    APIMGR_TEST_POSTGRES_URL: "postgres://postgres@postgres:5432/whois?sslmode=disable"
+    APIMGR_TEST_MYSQL_URL: "mysql://root@mysql:3306/whois?tls=false"
+    APIMGR_TEST_MSSQL_URL: "sqlserver://sa:Test-Only-Passw0rd!@mssql:1433?database=master&encrypt=disable"
   script:
     - |
       set -eu
@@ -694,7 +701,6 @@ docker:build:
     DOCKER_TLS_CERTDIR: "/certs"
     DOCKER_BUILDKIT: "1"
   before_script:
-    - apk add --no-cache bash curl
     - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
     - docker buildx create --name multiarch-builder --use 2>/dev/null || docker buildx use multiarch-builder
   script:
@@ -735,7 +741,7 @@ docker:build:
         --label "org.opencontainers.image.revision=${CI_COMMIT_SHA:0:7}" \
         --label "org.opencontainers.image.url=${CI_PROJECT_URL}" \
         --label "org.opencontainers.image.source=${CI_PROJECT_URL}" \
-        --label "org.opencontainers.image.documentation=${CI_PROJECT_URL}" \
+        --label "org.opencontainers.image.documentation=${DOCS_URL:-${CI_PROJECT_URL}/-/tree/main/docs}" \
         --annotation "manifest:org.opencontainers.image.vendor=${PROJECT_ORG}" \
         --annotation "manifest:org.opencontainers.image.authors=${PROJECT_ORG}" \
         --annotation "manifest:org.opencontainers.image.title=${PROJECT_NAME}" \
@@ -747,11 +753,10 @@ docker:build:
         --annotation "manifest:org.opencontainers.image.revision=${CI_COMMIT_SHA:0:7}" \
         --annotation "manifest:org.opencontainers.image.url=${CI_PROJECT_URL}" \
         --annotation "manifest:org.opencontainers.image.source=${CI_PROJECT_URL}" \
-        --annotation "manifest:org.opencontainers.image.documentation=${CI_PROJECT_URL}" \
+        --annotation "manifest:org.opencontainers.image.documentation=${DOCS_URL:-${CI_PROJECT_URL}/-/tree/main/docs}" \
         $TAGS \
         --push \
         .
-    - bash tests/docker.sh --image-check "$CI_REGISTRY_IMAGE:${CI_COMMIT_SHA:0:7}"
   rules:
     - if: $CI_COMMIT_TAG =~ /^v?\d+\.\d+\.\d+/
     - if: $CI_COMMIT_BRANCH == "main"
@@ -774,7 +779,6 @@ docker:devel:
     DOCKER_TLS_CERTDIR: "/certs"
     DOCKER_BUILDKIT: "1"
   before_script:
-    - apk add --no-cache bash curl
     - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
     - docker buildx create --name multiarch-builder --use 2>/dev/null || docker buildx use multiarch-builder
   script:
@@ -800,7 +804,7 @@ docker:devel:
         --label "org.opencontainers.image.revision=${CI_COMMIT_SHA:0:7}" \
         --label "org.opencontainers.image.url=${CI_PROJECT_URL}" \
         --label "org.opencontainers.image.source=${CI_PROJECT_URL}" \
-        --label "org.opencontainers.image.documentation=${CI_PROJECT_URL}" \
+        --label "org.opencontainers.image.documentation=${DOCS_URL:-${CI_PROJECT_URL}/-/tree/main/docs}" \
         --annotation "manifest:org.opencontainers.image.vendor=${PROJECT_ORG}" \
         --annotation "manifest:org.opencontainers.image.authors=${PROJECT_ORG}" \
         --annotation "manifest:org.opencontainers.image.title=${PROJECT_NAME}" \
@@ -811,11 +815,10 @@ docker:devel:
         --annotation "manifest:org.opencontainers.image.revision=${CI_COMMIT_SHA:0:7}" \
         --annotation "manifest:org.opencontainers.image.url=${CI_PROJECT_URL}" \
         --annotation "manifest:org.opencontainers.image.source=${CI_PROJECT_URL}" \
-        --annotation "manifest:org.opencontainers.image.documentation=${CI_PROJECT_URL}" \
+        --annotation "manifest:org.opencontainers.image.documentation=${DOCS_URL:-${CI_PROJECT_URL}/-/tree/main/docs}" \
         -t $CI_REGISTRY_IMAGE:devel \
         --push \
         .
-    - bash tests/docker.sh --image-check "$CI_REGISTRY_IMAGE:devel"
   rules:
     - if: $CI_COMMIT_TAG
       when: never

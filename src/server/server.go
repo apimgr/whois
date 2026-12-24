@@ -29,6 +29,7 @@ import (
 	"github.com/apimgr/whois/src/common/constants"
 	"github.com/apimgr/whois/src/common/i18n"
 	"github.com/apimgr/whois/src/config"
+	"github.com/apimgr/whois/src/cve"
 	"github.com/apimgr/whois/src/db"
 	"github.com/apimgr/whois/src/email"
 	"github.com/apimgr/whois/src/geoip"
@@ -65,6 +66,8 @@ type torRuntime interface {
 
 type Server struct {
 	config             *config.ServerConfig
+	urlLearning        *urlLearningState
+	cveUpdater         *cve.Updater
 	startupBanner      func() (string, string)
 	pidFileOverride    string
 	server             *http.Server
@@ -395,6 +398,7 @@ func New(cfg *config.ServerConfig, database *db.DB, lgr *caslogger.Logger) *Serv
 
 	srv := &Server{
 		config:             cfg,
+		urlLearning:        newURLLearningState(cfg.URLDetection),
 		info:               runtimeinfo.Detect(),
 		cache:              memCache,
 		ratelimit:          rateLimiter,
@@ -416,6 +420,15 @@ func New(cfg *config.ServerConfig, database *db.DB, lgr *caslogger.Logger) *Serv
 		updateRestartCh:    make(chan struct{}, 1),
 	}
 	srv.getServerTokenHash()
+	srv.cveUpdater = cve.New(cfg.DataDir, nil, nil, nil)
+	health.Register("cve_nvd", false, func() string {
+		return srv.cveUpdater.Check("cve_nvd", true)
+	})
+	if cfg.Data.Trivy.Enabled {
+		health.Register("trivy_db", false, func() string {
+			return srv.cveUpdater.Check("trivy_db", true)
+		})
+	}
 	srv.refreshCLIBinaryVersions()
 	if lgr != nil {
 		for _, key := range cfg.GeneratedSecrets {
@@ -426,6 +439,11 @@ func New(cfg *config.ServerConfig, database *db.DB, lgr *caslogger.Logger) *Serv
 
 	// Register built-in tasks if scheduler initialized.
 	if sched != nil {
+		sched.CVEUpdateHook = func(ctx context.Context) error {
+			err := srv.cveUpdater.Update(ctx, srv.config.Data.CVE, srv.config.Data.Trivy)
+			health.Refresh()
+			return err
+		}
 		// Wire real implementations for the placeholder built-in tasks
 		// (AI.md PART 18) before registering them.
 		sched.BackupDailyHook = func(ctx context.Context) error {
@@ -512,15 +530,15 @@ func New(cfg *config.ServerConfig, database *db.DB, lgr *caslogger.Logger) *Serv
 		}
 
 		// Wire the update_check hook (AI.md PART 22). Notify-only by default;
-		// only installs when server.update.auto_install is true, and only
-		// once the release has cleared server.update.defer_days.
+		// only installs when update.auto_install is true, and only
+		// once the release has cleared update.defer_days.
 		sched.UpdateCheckHook = func(ctx context.Context) error {
 			var channel update.UpdateChannel
 			switch cfg.Update.Branch {
 			case "beta":
 				channel = update.ChannelBeta
-			case "daily":
-				channel = update.ChannelDaily
+			case "devel":
+				channel = update.ChannelDevel
 			default:
 				channel = update.ChannelStable
 			}
@@ -1045,6 +1063,9 @@ func (s *Server) Run(ctx context.Context, listener net.Listener) error {
 	// Start polling server.yml for external edits and hot-reload what we
 	// can in place (AI.md PART 8 — Smart Config Reload; polling, not fsnotify).
 	s.configManager = config.NewConfigManager(s.config.ConfigDir, s.config)
+	s.configManager.URLDetectionHook = func(next config.URLDetectionConfig) {
+		s.urlLearning.updateOptions(next)
+	}
 	s.configManager.I2PConfigHook = func(next config.I2PConfig) {
 		updated := s.makeI2PConfig(next)
 		if s.scheduler != nil && !next.Enabled {
@@ -1671,9 +1692,6 @@ func (s *Server) setupRoutes() http.Handler {
 	}
 	r.Method(http.MethodGet, "/cli/binaries/*", legacyCLIBinaryHandler)
 
-	// Locale JSON files (PART 30) — served for JS consumers; content from embedded i18n files
-	r.Get("/locales/{lang}.json", s.handleLocaleJSON)
-
 	// API — utility (public)
 	s.addAPIRouteWithResponse(r, http.MethodGet, apiBase+"/whois-servers", "listWhoisServers", "List WHOIS servers", "none", true, false, whoisServersAPIResponse{}, http.HandlerFunc(s.handleWhoisServers))
 	s.addAPIRouteWithResponse(r, http.MethodGet, apiBase+"/server/stats", "getStats", "Server statistics", "none", true, false, statsAPIResponse{}, http.HandlerFunc(s.handleStats))
@@ -1726,6 +1744,34 @@ func (s *Server) setupRoutes() http.Handler {
 // Recovery wraps the complete chain; request context is attached before it runs.
 // Execution order (first → last): RequestID → Logging → recovery → URLNormalize → PathSecurity →
 // SecurityHeaders → Language → Allowlist → Blocklist → RateLimit → GeoIP → Auth → Metrics
+func (s *Server) resolvedRequestOrigin(r *http.Request) string {
+	proto, host, port := s.GetURLVars(r)
+	if host == "" {
+		return ""
+	}
+	if port != "" {
+		host = net.JoinHostPort(host, port)
+	} else if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	origin, _ := normalizeCORSOrigin(proto + "://" + host)
+	return origin
+}
+
+func (s *Server) corsRouteMethods(r *http.Request) []string {
+	if s.apiRouter == nil {
+		return nil
+	}
+	methods := []string{http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete}
+	matched := make([]string, 0, len(methods))
+	for _, method := range methods {
+		if s.apiRouter.Match(chi.NewRouteContext(), method, r.URL.Path) {
+			matched = append(matched, method)
+		}
+	}
+	return matched
+}
+
 func (s *Server) setupMiddleware(handler http.Handler) http.Handler {
 	handler = s.submitReplayMiddleware(handler)
 	if s.database != nil {
@@ -1764,9 +1810,13 @@ func (s *Server) setupMiddleware(handler http.Handler) http.Handler {
 	handler = s.languageMiddleware(handler)
 	// 4. Security response headers + Sec-Fetch validation (AI.md PART 11).
 	handler = SecFetchValidationMiddleware(handler)
-	handler = securityHeadersMiddleware(s.config.FQDN, s.config.APIVersion, s.config.TLS.Enabled, s.config.Debug, s.config.TrustedProxies.Additional, s.config.Tracking.Type, s.config.Web.Headers.NEL)(handler)
+	handler = securityHeadersMiddlewareWithLearned(s.config.FQDN, s.config.APIVersion, s.config.TLS.Enabled, s.config.Debug, s.config.TrustedProxies.Additional, s.config.Tracking.Type, s.CSPConnectOrigins, s.config.Web.Headers.NEL)(handler)
 	// 3. CORS headers for API paths — handles OPTIONS preflight before route handlers.
-	handler = CORSMiddleware(s.config.Cors, s.config.TrustedProxies.Additional)(handler)
+	handler = CORSMiddleware(s.config.Cors, corsPolicyResolver{
+		fqdnOrigin:    s.resolvedRequestOrigin,
+		learnedOrigin: s.LearnedURLOrigins,
+		routeMethods:  s.corsRouteMethods,
+	})(handler)
 	// 4. Path traversal check before security headers, authentication, and routing.
 	handler = PathSecurityMiddleware(handler)
 	// 3. URL normalization follows request ID assignment and request logging.
@@ -1776,7 +1826,7 @@ func (s *Server) setupMiddleware(handler http.Handler) http.Handler {
 	handler = s.LoggingMiddleware(handler)
 	// 1. Request ID is outermost so every response and log entry has one.
 	handler = RequestIDMiddleware(handler)
-	return withServerContext(s, handler)
+	return preserveOriginalPeer(withServerContext(s, handler))
 }
 
 // handleWHOIS handles WHOIS lookup requests.

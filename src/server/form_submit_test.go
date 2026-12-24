@@ -234,6 +234,7 @@ func TestStateChangingFormSubmission_RequiresID(t *testing.T) {
 
 func TestStateChangingFormSubmission_AllowsHarmlessStepsWithoutID(t *testing.T) {
 	s := newTestServer(t)
+	s.config.CSRF.Enabled = false
 	request := httptest.NewRequest(http.MethodPost, "https://example.test/server/contact", strings.NewReader("step=submit"))
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	called := false

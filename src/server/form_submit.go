@@ -176,6 +176,10 @@ func (s *Server) submitReplayMiddleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		if s.csrfRequired(r) && !s.csrfValid(r) {
+			s.rejectCSRF(w, r)
+			return
+		}
 		r.Body = http.MaxBytesReader(w, r.Body, 8<<20)
 		var err error
 		if strings.HasPrefix(strings.ToLower(r.Header.Get("Content-Type")), "multipart/form-data") {

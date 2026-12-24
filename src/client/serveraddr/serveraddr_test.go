@@ -12,6 +12,9 @@ func TestCheckRequiresThisProjectsDiscoveryDocument(t *testing.T) {
 		if r.URL.Path != "/prefix/api/autodiscover" {
 			t.Errorf("request path = %q", r.URL.Path)
 		}
+		if got := r.Header.Get("Accept"); got != "application/json" {
+			t.Errorf("Accept header = %q, want application/json", got)
+		}
 		_, _ = w.Write([]byte(`{"ok":true,"data":{"name":"caswhois"}}`))
 	}))
 	defer server.Close()

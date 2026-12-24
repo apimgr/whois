@@ -68,7 +68,9 @@ DOCKER_MEM="${DOCKER_MEM:-4g}"
 DOCKER_CPUS="${DOCKER_CPUS:-2}"
 DOCKER_CPU_SHARES="${DOCKER_CPU_SHARES:-256}"
 DOCKER_TIMEOUT="${DOCKER_TIMEOUT:-3600}"
+PROJECT_TMP_DIR="${TMPDIR:-$HOME/.local/tmp}/${PROJECT_ORG}/${INTERNAL_NAME}"
 ARTIFACT_DIR=""
+BIN_DIR=""
 
 cleanup() {
   docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
@@ -78,17 +80,28 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-TEMP_PARENT="${TMPDIR:-/tmp}/$PROJECT_ORG"
-mkdir -p "$TEMP_PARENT"
-ARTIFACT_DIR="$(mktemp -d "$TEMP_PARENT/$INTERNAL_NAME-XXXXXX")"
+mkdir -p "$PROJECT_TMP_DIR/runs"
+ARTIFACT_DIR="$(mktemp -d "$PROJECT_TMP_DIR/runs/${INTERNAL_NAME}-XXXXXX")"
 chmod 0700 "$ARTIFACT_DIR"
-BIN_DIR="$ARTIFACT_DIR/binaries"
-RELEASE_DIR="$ARTIFACT_DIR/releases"
-mkdir -p "$BIN_DIR" "$RELEASE_DIR"
+BIN_DIR="$ARTIFACT_DIR/bin"
+GO_CACHE="${GO_CACHE:-$PROJECT_TMP_DIR/go/mod}"
+GO_BUILD="${GO_BUILD:-$PROJECT_TMP_DIR/go/build}"
+mkdir -p "$BIN_DIR" "$GO_CACHE" "$GO_BUILD"
 
 cd "$PROJECT_DIR"
-echo "Building server and CLI binaries in Docker..."
-make SHELL=/bin/bash build BINDIR="$BIN_DIR" RELDIR="$RELEASE_DIR"
+echo "Building local-platform server and CLI binaries in the toolchain container..."
+# INTERNAL_NAME is expanded by sh inside the toolchain container.
+# shellcheck disable=SC2016
+timeout -k 30 "$DOCKER_TIMEOUT" docker run --rm --no-healthcheck \
+  --name "$CONTAINER_NAME" \
+  --memory="$DOCKER_MEM" --cpus="$DOCKER_CPUS" --cpu-shares="$DOCKER_CPU_SHARES" \
+  -v "$PROJECT_DIR:/app" \
+  -v "$ARTIFACT_DIR:/run" \
+  -v "$GO_CACHE:/usr/local/share/go/pkg/mod" \
+  -v "$GO_BUILD:/usr/local/share/go/cache" \
+  -w /app -e CGO_ENABLED=0 -e 'GOFLAGS=-mod=mod -buildvcs=false' -e INTERNAL_NAME="$INTERNAL_NAME" \
+  casjaysdev/go:latest sh -c 'go build -buildvcs=false -gcflags "all=-N -l" -o "/run/bin/$INTERNAL_NAME" ./src && \
+    if [ -d src/client ]; then go build -buildvcs=false -gcflags "all=-N -l" -o "/run/bin/$INTERNAL_NAME-cli" ./src/client; fi'
 
 if [ ! -x "$BIN_DIR/$INTERNAL_NAME" ]; then
   echo "ERROR: server binary missing: $BIN_DIR/$INTERNAL_NAME" >&2
@@ -98,14 +111,15 @@ fi
 timeout -k 30 "$DOCKER_TIMEOUT" docker run --rm --no-healthcheck --name "$CONTAINER_NAME" \
   --memory="$DOCKER_MEM" --cpus="$DOCKER_CPUS" --cpu-shares="$DOCKER_CPU_SHARES" \
   -v "$BIN_DIR:/binaries:ro" \
+  -v "$ARTIFACT_DIR:/run" \
   -e PROJECT_NAME="$PROJECT_NAME" \
   -e PROJECT_ORG="$PROJECT_ORG" \
   -e INTERNAL_NAME="$INTERNAL_NAME" \
   alpine:latest sh -eu -c "$(
     cat <<'CONTAINER_SCRIPT'
         apk add --no-cache curl bash file jq tor i2pd tzdata ca-certificates >/dev/null
-        mkdir -p "/tmp/$PROJECT_ORG"
-        TEST_ROOT=$(mktemp -d "/tmp/$PROJECT_ORG/$INTERNAL_NAME-XXXXXX")
+        TEST_ROOT="/run/container-state"
+        mkdir -p "$TEST_ROOT"
         chmod 0700 "$TEST_ROOT"
         CONFIG_DIR="$TEST_ROOT/config"
         DATA_DIR="$TEST_ROOT/data"

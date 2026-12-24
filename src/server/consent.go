@@ -234,7 +234,7 @@ var consentBannerTmpl = mustParsePartial("consent_banner", "partial/consent_bann
 // string when the visitor already has a valid cookie_consent cookie
 // (AI.md PART 16 — Cookie Consent Banner, Banner Behavior: "Already set" /
 // "First visit").
-func (s *Server) consentBannerHTML(w http.ResponseWriter, r *http.Request, lang string) template.HTML {
+func (s *Server) consentBannerHTML(r *http.Request, lang, csrfToken string) template.HTML {
 	if hasConsentCookie(r) {
 		return ""
 	}
@@ -272,7 +272,7 @@ func (s *Server) consentBannerHTML(w http.ResponseWriter, r *http.Request, lang 
 		PreferencesText:     prefText,
 		ShowPreferences:     p.Consent.ShowPreferences,
 		DataSold:            p.Data.Sold,
-		CSRFToken:           s.csrfToken(w, r),
+		CSRFToken:           csrfToken,
 		PreferencesHeading:  translateKey(lang, "consent.preferences_heading"),
 		EssentialLabel:      translateKey(lang, "consent.essential_label"),
 		EssentialDesc:       translateKey(lang, "consent.essential_desc"),

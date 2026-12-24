@@ -84,8 +84,8 @@ func (s *Server) newPageData(w http.ResponseWriter, r *http.Request) translatabl
 		Footer:               s.footerData(lang, r),
 		HeaderHTML:           template.HTML(headerHTML),
 		CSRFToken:            csrfToken,
-		ConsentBannerHTML:    s.consentBannerHTML(w, r, lang),
-		AnnouncementsHTML:    s.announcementsHTML(w, r),
+		ConsentBannerHTML:    s.consentBannerHTML(r, lang, csrfToken),
+		AnnouncementsHTML:    s.announcementsHTML(r, csrfToken),
 		ToastDuration:        s.config.Notifications.WebUI.Duration,
 		ToastWarningDuration: s.config.Notifications.WebUI.WarningDuration,
 	}

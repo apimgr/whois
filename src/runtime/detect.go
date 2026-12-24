@@ -1,11 +1,15 @@
 package runtime
 
 import (
+	"log"
 	"net"
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 )
+
+var domainEntryLogs sync.Map
 
 // interfaceAddrsFunc is the network interface listing implementation.
 // Tests may replace this variable to inject synthetic addresses.
@@ -168,8 +172,29 @@ func IsPublicIP(ip net.IP) bool {
 	return ip.IsGlobalUnicast() && !ip.IsPrivate() && !ip.IsLoopback() && !ip.IsLinkLocalUnicast()
 }
 
-// GetAllDomains returns all domains from DOMAIN env var
-// Used for CORS configuration and SSL certificates
+// NormalizeDomainEntry returns an HTTP(S) domain entry as a bare host name.
+func NormalizeDomainEntry(entry string) string {
+	value := strings.TrimSpace(entry)
+	if i := strings.Index(value, "://"); i >= 0 {
+		scheme := strings.ToLower(value[:i])
+		if scheme != "http" && scheme != "https" {
+			return ""
+		}
+		value = value[i+3:]
+	}
+	if i := strings.IndexAny(value, "/?#"); i >= 0 {
+		value = value[:i]
+	}
+	if strings.Contains(value, "@") {
+		return ""
+	}
+	if host, _, err := net.SplitHostPort(value); err == nil {
+		value = host
+	}
+	return strings.TrimSuffix(strings.ToLower(value), ".")
+}
+
+// GetAllDomains returns normalized, unique DOMAIN entries for every consumer.
 func GetAllDomains() []string {
 	domain := os.Getenv("DOMAIN")
 	if domain == "" {
@@ -177,10 +202,31 @@ func GetAllDomains() []string {
 	}
 	parts := strings.Split(domain, ",")
 	domains := make([]string, 0, len(parts))
+	seen := make(map[string]struct{}, len(parts))
 	for _, p := range parts {
-		if d := strings.TrimSpace(p); d != "" {
-			domains = append(domains, d)
+		original := strings.TrimSpace(p)
+		if original == "" {
+			continue
 		}
+		host := NormalizeDomainEntry(original)
+		if host == "" || !validPublicHost(host) {
+			if _, loaded := domainEntryLogs.LoadOrStore("invalid:"+original, struct{}{}); !loaded {
+				log.Printf("WARN: invalid DOMAIN entry ignored")
+			}
+			continue
+		}
+		if host != original {
+			if _, loaded := domainEntryLogs.LoadOrStore("normalized:"+original, struct{}{}); !loaded {
+				log.Printf("INFO: DOMAIN entry normalized: %q", host)
+			}
+		}
+		if _, exists := seen[host]; !exists {
+			seen[host] = struct{}{}
+			domains = append(domains, host)
+		}
+	}
+	if len(domains) == 0 {
+		return nil
 	}
 	return domains
 }

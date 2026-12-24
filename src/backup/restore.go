@@ -28,7 +28,7 @@ type RestoreOptions struct {
 	Limits    RestoreLimits
 	// Force skips interactive confirmation prompts
 	Force              bool
-	ApplyRemoteRestore func(string, map[string]string) error
+	ApplyRemoteRestore func(string, string, map[string]string) error
 }
 
 // RestoreLimits bounds the operator-supplied archive before extraction.
@@ -225,9 +225,21 @@ func restoreIncremental(opts *RestoreOptions, rawIncrementalData, incrementalDat
 	return nil
 }
 
-func applyRestoredAppSecrets(backupDir string, opts *RestoreOptions) error {
+func applyRestoredAppSecrets(backupDir string, manifest *Manifest, opts *RestoreOptions) error {
 	if opts.ApplyRemoteRestore == nil {
 		return nil
+	}
+	sourceDriver, err := normalizedBackupSourceDriver(manifest.SourceDriver, false)
+	if err != nil {
+		return err
+	}
+	if sourceDriver == "" {
+		for _, content := range manifest.Contents {
+			if content == "server.db" {
+				sourceDriver = "sqlite"
+				break
+			}
+		}
 	}
 	secrets := map[string]string{}
 	data, err := os.ReadFile(filepath.Join(backupDir, "app_secrets.json"))
@@ -238,7 +250,7 @@ func applyRestoredAppSecrets(backupDir string, opts *RestoreOptions) error {
 	} else if err := json.Unmarshal(data, &secrets); err != nil {
 		return fmt.Errorf("parse app_secrets.json: %w", err)
 	}
-	if err := opts.ApplyRemoteRestore(filepath.Join(backupDir, "server.db"), secrets); err != nil {
+	if err := opts.ApplyRemoteRestore(filepath.Join(backupDir, "server.db"), sourceDriver, secrets); err != nil {
 		return fmt.Errorf("restore remote database: %w", err)
 	}
 	return nil
@@ -726,7 +738,7 @@ func performRestore(backupDir string, manifest *Manifest, opts *RestoreOptions) 
 		}
 		item.installed = true
 	}
-	if err := applyRestoredAppSecrets(backupDir, opts); err != nil {
+	if err := applyRestoredAppSecrets(backupDir, manifest, opts); err != nil {
 		return rollback(actions, err)
 	}
 	for _, item := range actions {

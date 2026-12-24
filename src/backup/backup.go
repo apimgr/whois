@@ -102,6 +102,7 @@ type Manifest struct {
 	CreatedBy        string       `json:"created_by"`
 	AppVersion       string       `json:"app_version"`
 	Contents         []string     `json:"contents"`
+	SourceDriver     string       `json:"source_driver"`
 	Encrypted        bool         `json:"encrypted"`
 	EncryptionMethod string       `json:"encryption_method,omitempty"`
 	Checksum         string       `json:"sha256"`
@@ -135,6 +136,7 @@ type BackupOptions struct {
 	AdminUser string
 	// AppVersion is the current application version embedded in the backup manifest
 	AppVersion         string
+	SourceDriver       string
 	SnapshotAt         time.Time
 	AppSecrets         map[string]string
 	ConnectionTLSFiles []string
@@ -143,10 +145,33 @@ type BackupOptions struct {
 
 type ExternalTLSFile struct{ Name, Path string }
 
+func normalizedBackupSourceDriver(driverName string, defaultSQLite bool) (string, error) {
+	driverName = db.NormalizeDriver(driverName)
+	if driverName == "" && defaultSQLite {
+		driverName = "sqlite"
+	}
+	if driverName == "" {
+		return "", nil
+	}
+	switch driverName {
+	case "sqlite", "libsql", "postgres", "mysql", "mssql":
+		return driverName, nil
+	default:
+		return "", fmt.Errorf("unsupported backup database driver %q", driverName)
+	}
+}
+
 // Create creates a backup per AI.md PART 21 specification
 func Create(opts *BackupOptions) error {
 	if opts == nil {
 		return fmt.Errorf("backup options are required")
+	}
+	sourceDriver, err := normalizedBackupSourceDriver(opts.SourceDriver, true)
+	if err != nil {
+		return err
+	}
+	if sourceDriver != "sqlite" {
+		log.Printf("INFO: remote database backup uses provider-managed data: driver=%s", sourceDriver)
 	}
 	// Generate default filename if not specified
 	if opts.OutputFile == "" {
@@ -393,13 +418,18 @@ func createBackupArchive(opts *BackupOptions) ([]byte, *Manifest, error) {
 	if snapshotAt.IsZero() {
 		snapshotAt = time.Now().UTC()
 	}
+	sourceDriver, err := normalizedBackupSourceDriver(opts.SourceDriver, true)
+	if err != nil {
+		return nil, nil, err
+	}
 	manifest := &Manifest{
-		Version:    "1.0.0",
-		CreatedAt:  snapshotAt,
-		CreatedBy:  opts.AdminUser,
-		AppVersion: opts.AppVersion,
-		Contents:   []string{},
-		Encrypted:  opts.Password != "",
+		Version:      "1.0.0",
+		CreatedAt:    snapshotAt,
+		CreatedBy:    opts.AdminUser,
+		AppVersion:   opts.AppVersion,
+		Contents:     []string{},
+		SourceDriver: sourceDriver,
+		Encrypted:    opts.Password != "",
 	}
 	if manifest.Encrypted {
 		manifest.EncryptionMethod = "AES-256-GCM"
@@ -519,7 +549,11 @@ func buildContentArchive(opts *BackupOptions, manifest *Manifest) ([]byte, error
 
 	// Add the local SQLite database only when one exists; remote databases are external.
 	serverDB := filepath.Join(opts.DataDir, "server.db")
-	if fileExists(serverDB) {
+	sourceDriver, err := normalizedBackupSourceDriver(opts.SourceDriver, true)
+	if err != nil {
+		return nil, err
+	}
+	if sourceDriver == "sqlite" && fileExists(serverDB) {
 		snapshotDir, err := tempdir.Create()
 		if err != nil {
 			return nil, fmt.Errorf("create database snapshot directory: %w", err)
@@ -1672,6 +1706,13 @@ func CreateIncremental(opts *BackupOptions, backupType string) error {
 		return fmt.Errorf("incremental base is not a full backup")
 	}
 	_ = baseData
+	sourceDriver, err := normalizedBackupSourceDriver(opts.SourceDriver, true)
+	if err != nil {
+		return err
+	}
+	if sourceDriver != "sqlite" {
+		log.Printf("INFO: remote database backup uses provider-managed data: driver=%s", sourceDriver)
+	}
 
 	snapshotAt := opts.SnapshotAt
 	if snapshotAt.IsZero() {
@@ -1679,7 +1720,7 @@ func CreateIncremental(opts *BackupOptions, backupType string) error {
 	}
 	currentOpts := *opts
 	currentOpts.SnapshotAt = snapshotAt
-	manifest := &Manifest{Version: "1.0.0", CreatedAt: snapshotAt, SnapshotAt: snapshotAt.UTC(), CreatedBy: opts.AdminUser, AppVersion: opts.AppVersion, Contents: []string{}, Encrypted: opts.Password != "", Type: "incremental", BaseBackup: filepath.Base(basePath), BaseChecksum: baseManifest.Checksum}
+	manifest := &Manifest{Version: "1.0.0", CreatedAt: snapshotAt, SnapshotAt: snapshotAt.UTC(), CreatedBy: opts.AdminUser, AppVersion: opts.AppVersion, Contents: []string{}, SourceDriver: sourceDriver, Encrypted: opts.Password != "", Type: "incremental", BaseBackup: filepath.Base(basePath), BaseChecksum: baseManifest.Checksum}
 	if manifest.Encrypted {
 		manifest.EncryptionMethod = "AES-256-GCM"
 	}

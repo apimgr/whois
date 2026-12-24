@@ -2,7 +2,7 @@
 <!DOCTYPE html>
 <html lang="{{.Lang}}" dir="{{.Dir}}" class="theme-{{.Theme}}" data-submit-loading="{{t .Lang "common.loading"}}">
 <head><meta name="offline-variant" content="{{.OfflineVariant}}">{{template "head" .}}</head>
-<body>
+<body data-copy-error="{{t .Lang "common.clipboard_unavailable"}}" data-no-data="{{t .Lang "common.no_data_returned"}}" data-copy-success="{{t .Lang "common.copied"}}" data-toast-dismiss="{{t .Lang "common.dismiss"}}">
 <a class="skip-link" href="#main-content">{{t .Lang "nav.skip_to_content"}}</a>
 <a class="skip-link" href="#navigation">{{t .Lang "nav.skip_to_nav"}}</a>
 {{.AnnouncementsHTML}}
@@ -15,7 +15,7 @@
 {{if .FormExpiredNotice}}<div class="container"><p class="alert alert-warning" role="status">{{t .Lang "common.form_expired_notice"}}</p></div>{{end}}
 {{template "page_content" .}}
 {{template "public_footer" .}}
-<div id="toast-container" class="toast-container" data-js-toast-container data-toast-duration="{{.ToastDuration}}" data-toast-warning-duration="{{.ToastWarningDuration}}" role="region" aria-label="Notifications" aria-live="polite"></div>
+<div id="toast-container" class="toast-container" data-js-toast-container data-toast-duration="{{.ToastDuration}}" data-toast-warning-duration="{{.ToastWarningDuration}}" role="region" aria-label="{{t .Lang "common.notifications"}}" aria-live="polite"></div>
 {{trackingNoscript}}
 {{template "scripts" .}}
 </body>

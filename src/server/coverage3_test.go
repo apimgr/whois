@@ -1490,7 +1490,7 @@ func TestHandleWHOISOwnerSearchWithLocalRecords(t *testing.T) {
 		t.Fatalf("UpsertRecord: %v", err)
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/whois/search?owner=Test+Corp", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/whois/search?owner=Test+Corp", nil)
 	rr := httptest.NewRecorder()
 	s.handleWHOISOwnerSearch(rr, req)
 
@@ -1655,26 +1655,6 @@ func TestHandleAutodiscoverForwardedProto(t *testing.T) {
 	body := rr.Body.String()
 	if !strings.Contains(body, "https://") {
 		t.Errorf("handleAutodiscover(forwarded-proto): body does not contain 'https://', got: %s", body)
-	}
-}
-
-// TestHandleLocaleJSONUnsupportedLang verifies that handleLocaleJSON falls back
-// to English when an unsupported language code is requested (covers the lang
-// normalisation branch).
-func TestHandleLocaleJSONUnsupportedLang(t *testing.T) {
-	s := newTestServer(t)
-
-	// "xx" is not a supported language; the handler should fall back to "en".
-	req := httptest.NewRequest(http.MethodGet, "/locales/xx.json", nil)
-	rr := httptest.NewRecorder()
-	s.handleLocaleJSON(rr, req)
-
-	if rr.Code != http.StatusOK {
-		t.Errorf("handleLocaleJSON(unsupported lang): status = %d, want 200", rr.Code)
-	}
-	ct := rr.Header().Get("Content-Type")
-	if !strings.Contains(ct, "application/json") {
-		t.Errorf("handleLocaleJSON(unsupported lang): Content-Type = %q, want application/json", ct)
 	}
 }
 

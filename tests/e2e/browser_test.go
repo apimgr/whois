@@ -344,10 +344,23 @@ func TestTier2NoJavaScriptWHOISForm(t *testing.T) {
 					var documentHTML string
 					documentHTML, err = dom.GetOuterHTML().WithNodeID(root.NodeID).Do(ctx)
 					if err == nil {
-						for _, expected := range []string{`id="whois-form"`, `action="/whois"`, `method="GET"`, `name="q"`, `type="submit"`} {
+						for _, expected := range []string{`id="whois-form"`, `action="/whois"`, `method="POST"`, `name="q"`, `type="submit"`} {
 							if !strings.Contains(documentHTML, expected) {
 								return fmt.Errorf("no-JavaScript WHOIS form omits %s", expected)
 							}
+						}
+						cookies, cookieErr := network.GetCookies().WithURLs([]string{browserBaseURL(t)}).Do(ctx)
+						if cookieErr != nil {
+							return fmt.Errorf("read no-JavaScript browser cookies: %w", cookieErr)
+						}
+						csrfMatches := false
+						for _, cookie := range cookies {
+							if cookie.Name == "csrf_token" && cookie.Value != "" && strings.Count(documentHTML, `name="csrf_token" value="`+cookie.Value+`"`) == strings.Count(documentHTML, `name="csrf_token"`) {
+								csrfMatches = true
+							}
+						}
+						if !csrfMatches {
+							return fmt.Errorf("no-JavaScript form CSRF cookie does not match its hidden field")
 						}
 						return nil
 					}
@@ -539,6 +552,8 @@ func TestTier3FullBrowserAssetsThemeAndResponsiveLayout(t *testing.T) {
 	defer cancel()
 	ctx, stop := chromedp.NewContext(ctx)
 	defer stop()
+	ctx, runCancel := context.WithTimeout(ctx, 45*time.Second)
+	defer runCancel()
 	var consoleErrors []string
 	var failedRequests []string
 	chromedp.ListenTarget(ctx, func(event any) {
@@ -585,11 +600,19 @@ func TestTier3FullBrowserAssetsThemeAndResponsiveLayout(t *testing.T) {
 	); err != nil {
 		t.Fatalf("read initial theme: %v", err)
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#theme-toggle`, chromedp.ByID), chromedp.Sleep(300*time.Millisecond)); err != nil {
+	if err := chromedp.Run(ctx, chromedp.Click(`#theme-toggle`, chromedp.ByID)); err != nil {
 		t.Fatalf("submit theme toggle: %v", err)
 	}
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); {
+		if err := chromedp.Run(ctx, chromedp.Evaluate(`document.documentElement.className`, &nextTheme)); err != nil {
+			t.Fatalf("wait for theme toggle: %v", err)
+		}
+		if nextTheme != initialTheme {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 	if err := chromedp.Run(ctx,
-		chromedp.Evaluate(`document.documentElement.className`, &nextTheme),
 		chromedp.Evaluate(`window.__themeToggleMarker||''`, &javascriptMarker),
 		chromedp.EmulateViewport(375, 812),
 		chromedp.Evaluate(`document.documentElement.scrollWidth`, &pageWidth),

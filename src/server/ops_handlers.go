@@ -63,14 +63,19 @@ func (s *Server) runBackup(prefix string) (resultFilename string, resultErr erro
 		extension += ".enc"
 	}
 	now := time.Now().UTC()
+	sourceDriver := "sqlite"
+	if s.database != nil {
+		sourceDriver = s.database.Driver
+	}
 	opts := &backup.BackupOptions{
-		ConfigDir:   s.config.ConfigDir,
-		DataDir:     s.config.GetDatabaseDir(),
-		Password:    password,
-		IncludeData: false,
-		AppVersion:  "dev",
-		BackupDir:   backupDir,
-		SnapshotAt:  now,
+		ConfigDir:    s.config.ConfigDir,
+		DataDir:      s.config.GetDatabaseDir(),
+		Password:     password,
+		IncludeData:  false,
+		AppVersion:   "dev",
+		BackupDir:    backupDir,
+		SnapshotAt:   now,
+		SourceDriver: sourceDriver,
 		ConnectionTLSFiles: []string{s.config.Cache.TLSCA, s.config.Cache.TLSCert, s.config.Cache.TLSKey,
 			s.config.Logs.Remote.Syslog.TLS.CAFile, s.config.Logs.Remote.Syslog.TLS.ClientCertFile, s.config.Logs.Remote.Syslog.TLS.ClientKeyFile},
 		ExternalTLSFiles: []backup.ExternalTLSFile{{Name: "cert.pem", Path: s.config.TLS.Cert}, {Name: "key.pem", Path: s.config.TLS.Key}},
