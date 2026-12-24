@@ -85,24 +85,24 @@ jobs:
         env:
           ACCEPT_EULA: "Y"
           MSSQL_SA_PASSWORD: "Test-Only-Passw0rd!"
-    container:
-      image: casjaysdev/go:latest
-      options: "--user 0:0 --network host"
-    env:
-      CGO_ENABLED: "0"
-      GOFLAGS: "-buildvcs=false -mod=mod"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Prepare Go cache directories
+        run: mkdir -p "$HOME/.cache/go-build" "$HOME/go/pkg/mod"
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: |
-            /usr/local/share/go/cache
-            /usr/local/share/go/pkg/mod
+            ~/.cache/go-build
+            ~/go/pkg/mod
           key: ${{ runner.os }}-caswhois-go-${{ hashFiles('go.sum') }}
       - name: Check generated API schemas
         run: |
-          go run ./src/tools/graphql-schema -check
-          go run ./src/tools/openapi-schema -check
+          docker run --rm --network host --user 0:0 \
+            -v "$GITHUB_WORKSPACE:/app" \
+            -v "$HOME/.cache/go-build:/usr/local/share/go/cache" \
+            -v "$HOME/go/pkg/mod:/usr/local/share/go/pkg/mod" \
+            -w /app -e CGO_ENABLED=0 -e 'GOFLAGS=-buildvcs=false -mod=mod' \
+            casjaysdev/go:latest bash -c 'go run ./src/tools/graphql-schema -check && go run ./src/tools/openapi-schema -check'
       - name: Run tests and enforce coverage
         env:
           REPO_OWNER: ${{ github.repository_owner }}
@@ -115,12 +115,23 @@ jobs:
           COVDIR=$(mktemp -d "/tmp/${REPO_OWNER}/${REPO_NAME}-XXXXXX")
           chmod 0700 "$COVDIR"
           trap 'rm -rf "$COVDIR"' EXIT
-          mkdir -p "$COVDIR/data"
-          TMPDIR="$COVDIR" go test -cover ./... -args -test.gocoverdir="$COVDIR/data"
-          go tool covdata textfmt -i="$COVDIR/data" -o="$COVDIR/coverage.out"
-          PCT=$(go tool cover -func="$COVDIR/coverage.out" | awk '/^total:/ {gsub("%","",$3); print int($3)}')
-          [ "$PCT" -ge 60 ] || { echo "coverage $PCT% is below 60%" >&2; exit 1; }
-          echo "Coverage: $PCT% (minimum 60%)"
+          docker run --rm --network host --user 0:0 \
+            -v "$GITHUB_WORKSPACE:/app" \
+            -v "$COVDIR:/tmp/coverage" \
+            -v "$HOME/.cache/go-build:/usr/local/share/go/cache" \
+            -v "$HOME/go/pkg/mod:/usr/local/share/go/pkg/mod" \
+            -w /app \
+            -e CGO_ENABLED=0 -e 'GOFLAGS=-buildvcs=false -mod=mod' \
+            -e APIMGR_TEST_POSTGRES_URL -e APIMGR_TEST_MYSQL_URL -e APIMGR_TEST_MSSQL_URL \
+            casjaysdev/go:latest bash -c '
+              set -eu
+              mkdir -p /tmp/coverage/data
+              TMPDIR=/tmp/coverage go test -cover ./... -args -test.gocoverdir=/tmp/coverage/data
+              go tool covdata textfmt -i=/tmp/coverage/data -o=/tmp/coverage/coverage.out
+              PCT=$(go tool cover -func=/tmp/coverage/coverage.out | awk "/^total:/ {gsub(\"%\",\"\",\$3); print int(\$3)}")
+              [ "$PCT" -ge 60 ] || { echo "coverage $PCT% is below 60%" >&2; exit 1; }
+              echo "Coverage: $PCT% (minimum 60%)"
+            '
 
   secret-scan:
     name: Secret Scan
