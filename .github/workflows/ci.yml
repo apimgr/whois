@@ -87,7 +87,7 @@ jobs:
           MSSQL_SA_PASSWORD: "Test-Only-Passw0rd!"
     container:
       image: casjaysdev/go:latest
-      options: "--user 0:0 --add-host host.docker.internal:host-gateway"
+      options: "--user 0:0 --network host"
     env:
       CGO_ENABLED: "0"
       GOFLAGS: "-buildvcs=false -mod=mod"
@@ -107,9 +107,9 @@ jobs:
         env:
           REPO_OWNER: ${{ github.repository_owner }}
           REPO_NAME: caswhois
-          APIMGR_TEST_POSTGRES_URL: "postgres://postgres@host.docker.internal:5432/whois?sslmode=disable"
-          APIMGR_TEST_MYSQL_URL: "mysql://root@host.docker.internal:3306/whois?tls=false"
-          APIMGR_TEST_MSSQL_URL: "sqlserver://sa:Test-Only-Passw0rd!@host.docker.internal:1433?database=master&encrypt=disable"
+          APIMGR_TEST_POSTGRES_URL: "postgres://postgres@127.0.0.1:5432/whois?sslmode=disable"
+          APIMGR_TEST_MYSQL_URL: "mysql://root@127.0.0.1:3306/whois?tls=false"
+          APIMGR_TEST_MSSQL_URL: "sqlserver://sa:Test-Only-Passw0rd!@127.0.0.1:1433?database=master&encrypt=disable"
         run: |
           mkdir -p "/tmp/${REPO_OWNER}"
           COVDIR=$(mktemp -d "/tmp/${REPO_OWNER}/${REPO_NAME}-XXXXXX")
