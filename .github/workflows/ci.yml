@@ -114,7 +114,7 @@ jobs:
           mkdir -p "/tmp/${REPO_OWNER}"
           COVDIR=$(mktemp -d "/tmp/${REPO_OWNER}/${REPO_NAME}-XXXXXX")
           chmod 0700 "$COVDIR"
-          trap 'rm -rf "$COVDIR"' EXIT
+          trap 'sudo rm -rf -- "$COVDIR"' EXIT
           docker run --rm --network host --user 0:0 \
             -v "$GITHUB_WORKSPACE:/app" \
             -v "$COVDIR:/tmp/coverage" \
