@@ -56,6 +56,8 @@ jobs:
     services:
       postgres:
         image: postgres:17-alpine
+        ports:
+          - 5432:5432
         env:
           POSTGRES_HOST_AUTH_METHOD: trust
           POSTGRES_DB: whois
@@ -66,6 +68,8 @@ jobs:
           --health-retries 12
       mysql:
         image: mysql:8.4
+        ports:
+          - 3306:3306
         env:
           MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
           MYSQL_DATABASE: whois
@@ -76,12 +80,14 @@ jobs:
           --health-retries 18
       mssql:
         image: mcr.microsoft.com/mssql/server:2022-latest
+        ports:
+          - 1433:1433
         env:
           ACCEPT_EULA: "Y"
           MSSQL_SA_PASSWORD: "Test-Only-Passw0rd!"
     container:
       image: casjaysdev/go:latest
-      options: "--user 0:0"
+      options: "--user 0:0 --add-host host.docker.internal:host-gateway"
     env:
       CGO_ENABLED: "0"
       GOFLAGS: "-buildvcs=false -mod=mod"
@@ -101,9 +107,9 @@ jobs:
         env:
           REPO_OWNER: ${{ github.repository_owner }}
           REPO_NAME: caswhois
-          APIMGR_TEST_POSTGRES_URL: "postgres://postgres@postgres:5432/whois?sslmode=disable"
-          APIMGR_TEST_MYSQL_URL: "mysql://root@mysql:3306/whois?tls=false"
-          APIMGR_TEST_MSSQL_URL: "sqlserver://sa:Test-Only-Passw0rd!@mssql:1433?database=master&encrypt=disable"
+          APIMGR_TEST_POSTGRES_URL: "postgres://postgres@host.docker.internal:5432/whois?sslmode=disable"
+          APIMGR_TEST_MYSQL_URL: "mysql://root@host.docker.internal:3306/whois?tls=false"
+          APIMGR_TEST_MSSQL_URL: "sqlserver://sa:Test-Only-Passw0rd!@host.docker.internal:1433?database=master&encrypt=disable"
         run: |
           mkdir -p "/tmp/${REPO_OWNER}"
           COVDIR=$(mktemp -d "/tmp/${REPO_OWNER}/${REPO_NAME}-XXXXXX")
@@ -129,20 +135,24 @@ jobs:
       - name: Set scan range
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            echo "BASE=${{ github.event.pull_request.base.sha }}" >> "$GITHUB_ENV"
-            echo "HEAD=${{ github.event.pull_request.head.sha }}" >> "$GITHUB_ENV"
+            {
+              echo "BASE=${{ github.event.pull_request.base.sha }}"
+              echo "HEAD=${{ github.event.pull_request.head.sha }}"
+              echo "RESULTS=verified,unknown"
+            } >> "$GITHUB_ENV"
           elif [ "${{ github.event_name }}" = "push" ] && [ -n "${{ github.event.before }}" ] && [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then
-            echo "BASE=${{ github.event.before }}" >> "$GITHUB_ENV"
-            echo "HEAD=${{ github.event.after }}" >> "$GITHUB_ENV"
-            echo "RESULTS=verified,unknown" >> "$GITHUB_ENV"
+            {
+              echo "BASE=${{ github.event.before }}"
+              echo "HEAD=${{ github.event.after }}"
+              echo "RESULTS=verified,unknown"
+            } >> "$GITHUB_ENV"
           else
             # schedule / workflow_dispatch / first push on a ref - scan full history
-            echo "BASE=" >> "$GITHUB_ENV"
-            echo "HEAD=" >> "$GITHUB_ENV"
-            echo "RESULTS=verified" >> "$GITHUB_ENV"
-          fi
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            echo "RESULTS=verified,unknown" >> "$GITHUB_ENV"
+            {
+              echo "BASE="
+              echo "HEAD="
+              echo "RESULTS=verified"
+            } >> "$GITHUB_ENV"
           fi
       - name: truffleHog scan
         uses: trufflesecurity/trufflehog@b2b0a92070f206ab7b5a1105d82a7f2f48d92341  # v3.99.0
@@ -247,11 +257,13 @@ jobs:
           PROJECT_NAME=$(awk '$1 == "project_name:" {print $2; exit}' IDEA.md)
           COMMIT_ID=$(printf '%.7s' '${{ github.sha }}')
           BUILD_EPOCH=$(date -u +%s)
-          echo "PROJECT_NAME=$PROJECT_NAME" >> "$GITHUB_ENV"
-          echo "VERSION=$COMMIT_ID" >> "$GITHUB_ENV"
-          echo "COMMIT_ID=$COMMIT_ID" >> "$GITHUB_ENV"
-          echo "BUILD_EPOCH=$BUILD_EPOCH" >> "$GITHUB_ENV"
-          echo "BUILD_DATE=$(date -u -d "@$BUILD_EPOCH" +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_ENV"
+          {
+            echo "PROJECT_NAME=$PROJECT_NAME"
+            echo "VERSION=$COMMIT_ID"
+            echo "COMMIT_ID=$COMMIT_ID"
+            echo "BUILD_EPOCH=$BUILD_EPOCH"
+            echo "BUILD_DATE=$(date -u -d "@$BUILD_EPOCH" +'%Y-%m-%dT%H:%M:%SZ')"
+          } >> "$GITHUB_ENV"
           if [ -f site.txt ]; then
             echo "OFFICIAL_SITE=$(cat site.txt)" >> "$GITHUB_ENV"
           elif [ -n "${{ secrets.OFFICIAL_SITE }}" ]; then
