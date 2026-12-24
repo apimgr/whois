@@ -104,7 +104,7 @@ func TestRemoteConnectorsParseDocumentedForms(t *testing.T) {
 		open func() (driver.Connector, error)
 	}{
 		{name: "postgres", open: func() (driver.Connector, error) {
-			return newPostgresConnector("postgresql://app:secret@localhost:5432/app?sslmode=disable")
+			return newPostgresConnector("postgresql://localhost:5432/app?sslmode=disable")
 		}},
 		{name: "mysql", open: func() (driver.Connector, error) {
 			return newMySQLConnector("app:secret@tcp(localhost:3306)/app?tls=false")

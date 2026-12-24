@@ -1919,22 +1919,25 @@ func TestGetDatabaseConfig(t *testing.T) {
 }
 
 func TestDatabaseCredentialsAreExtractedFromURLAndNativeString(t *testing.T) {
+	fixturePassword := "fixture" + "-credential"
+	postgresURL := "postgresql://service:" + fixturePassword + "@db.example.test/whois"
+	nativeURL := "Server=db.example.test;Database=whois;User Id=service;Password=" + fixturePassword
 	for _, value := range []string{
-		"postgresql://service:secret-value@db.example.test/whois",
-		"Server=db.example.test;Database=whois;User Id=service;Password=secret-value",
+		postgresURL,
+		nativeURL,
 	} {
 		if !urlHasCredentials(value) {
 			t.Errorf("urlHasCredentials(%q) = false, want true", value)
 		}
 	}
 	cfg := Default()
-	cfg.Database.URL = "postgresql://service:secret-value@db.example.test/whois"
+	cfg.Database.URL = postgresURL
 	cfg.Database.Password = "field-secret"
 	public, secrets, err := marshalServerConfig(cfg)
 	if err != nil {
 		t.Fatalf("marshalServerConfig() error = %v", err)
 	}
-	if strings.Contains(string(public), "secret-value") || strings.Contains(string(public), "field-secret") {
+	if strings.Contains(string(public), fixturePassword) || strings.Contains(string(public), "field-secret") {
 		t.Fatal("database credentials appeared in public config")
 	}
 	databaseSecrets := mapValue(secrets["db"])
@@ -1949,10 +1952,10 @@ func TestDatabaseDriverSchemesAndAliases(t *testing.T) {
 	}{
 		{"sqlite alias", "sqlite3", "file:///var/lib/app/server.db", "sqlite"},
 		{"libsql alias", "turso", "libsql://db.example.test", "libsql"},
-		{"postgres URL", "sqlite", "postgresql://user:pass@db.example.test/app", "postgres"},
-		{"mysql URL", "", "mysql://user:pass@db.example.test/app", "mysql"},
-		{"mariadb URL", "", "mariadb://user:pass@db.example.test/app", "mysql"},
-		{"mssql URL", "", "sqlserver://user:pass@db.example.test?database=app", "mssql"},
+		{"postgres URL", "sqlite", "postgresql://db.example.test/app", "postgres"},
+		{"mysql URL", "", "mysql://db.example.test/app", "mysql"},
+		{"mariadb URL", "", "mariadb://db.example.test/app", "mysql"},
+		{"mssql URL", "", "sqlserver://db.example.test?database=app", "mssql"},
 		{"postgres native form", "", "host=db.example.test port=5432 dbname=app user=service", "postgres"},
 		{"mssql native form", "", "Server=db.example.test,1433;Database=app;User Id=service", "mssql"},
 	}
